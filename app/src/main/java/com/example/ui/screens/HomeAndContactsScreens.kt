@@ -409,7 +409,7 @@ private fun ChatListRow(
         )
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.Top) {
                 NameWithBadge(
                     name = title,
                     verified = !isGroup && (otherUser?.verified == true),
@@ -419,7 +419,8 @@ private fun ChatListRow(
                 Text(
                     text = formatTimestamp(chat.lastMessageAt ?: chat.updatedAt),
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
             Spacer(Modifier.height(4.dp))
@@ -585,15 +586,23 @@ fun ContactsSearchScreen(
                                                 }
                                             }
                                         }
-                                        OutlinedButton(
+                                        Spacer(Modifier.width(8.dp))
+                                        androidx.compose.material3.FilledTonalIconButton(
                                             onClick = {
                                                 chatListViewModel.startDirectChat(person.uid) { res ->
                                                     res.onSuccess(onOpenChat)
                                                         .onFailure { actionError = it.message }
                                                 }
-                                            }
+                                            },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("contact_message_${person.uid}")
                                         ) {
-                                            Text("Message")
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.Chat,
+                                                contentDescription = "Message ${person.displayName}",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
                                         }
                                     }
                                 }
@@ -643,7 +652,11 @@ fun ContactsSearchScreen(
                                         if (it) selectedIds.add(user.uid) else selectedIds.remove(user.uid)
                                     }
                                 )
-                                Text("${user.displayName} (@${user.username})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                NameWithBadge(
+                                    name = "${user.displayName} (@${user.username})",
+                                    verified = user.verified,
+                                    textStyle = MaterialTheme.typography.bodyMedium
+                                )
                             }
                         }
                     }

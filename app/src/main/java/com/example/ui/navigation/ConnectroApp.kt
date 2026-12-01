@@ -775,11 +775,13 @@ private fun ConnectroMainNavHost(
                                             chatRepo = chatRepo,
                                             userRepo = userRepo,
                                             chatId = chatId,
-                                            currentUserId = currentUser.uid
+                                            currentUserId = currentUser.uid,
+                                            appContext = context.applicationContext
                                         )
                                     }
                                 }
                             )
+                            val allStories = (chatListViewModel.storiesState.collectAsStateWithLifecycle().value as? UiState.Success)?.data ?: emptyList()
                             ChatDetailScreen(
                                 currentUser = currentUser,
                                 viewModel = detailVm,
@@ -788,7 +790,13 @@ private fun ConnectroMainNavHost(
                                     navController.navigate(ConnectroRoutes.userProfile(targetUid))
                                 },
                                 networkStatus = networkStatus,
-                                lowDataMode = lowDataMode
+                                lowDataMode = lowDataMode,
+                                allStories = allStories,
+                                onOpenStoryViewer = { stories, index ->
+                                    activeStories = stories
+                                    activeStoryIndex = index
+                                    navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                }
                             )
                         }
 

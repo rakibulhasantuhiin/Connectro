@@ -13,6 +13,23 @@ export const VerifiedBadge: React.FC<{ size?: number; className?: string }> = ({
   />
 );
 
+export const NameWithBadge: React.FC<{
+  name: string;
+  verified?: boolean;
+  className?: string;
+  badgeSize?: number;
+}> = ({ name, verified, className = '', badgeSize = 15 }) => (
+  <span className={`min-w-0 break-words leading-snug ${className}`}>
+    <span>{name || 'Connectro User'}</span>
+    {verified && (
+      <VerifiedBadge
+        size={badgeSize}
+        className="inline-block ml-1 align-text-bottom"
+      />
+    )}
+  </span>
+);
+
 export const AvatarView: React.FC<{
   avatarData?: string;
   displayName?: string;

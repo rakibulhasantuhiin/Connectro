@@ -32,7 +32,7 @@ import {
   type UserProfile,
   formatTimestamp
 } from '../types/models';
-import { AvatarView, ErrorAlert, VerifiedBadge } from './CommonUi';
+import { AvatarView, ErrorAlert, NameWithBadge } from './CommonUi';
 
 const TEXT_COLORS = [
   '#ffffff',
@@ -603,11 +603,13 @@ export const StoryViewerModal: React.FC<{
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <AvatarView avatarData={story.authorAvatar} displayName={story.authorName} size="sm" />
-            <div>
-              <div className="text-sm font-bold flex items-center gap-1">
-                <span>{story.authorName}</span>
-                {story.authorVerified && <VerifiedBadge size={14} />}
-              </div>
+            <div className="min-w-0">
+              <NameWithBadge
+                name={story.authorName}
+                verified={story.authorVerified}
+                className="text-sm font-bold block"
+                badgeSize={14}
+              />
               <div className="text-[11px] text-white/75">{formatTimestamp(story.createdAt)}</div>
             </div>
           </div>

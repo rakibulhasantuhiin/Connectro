@@ -44,8 +44,9 @@ import {
   WelcomeScreen
 } from './components/AuthScreens';
 import { CallOverlay } from './components/CallOverlay';
+import { VideoCallComponent } from './components/VideoCallComponent';
 import { ChatDetailPane } from './components/ChatDetailPane';
-import { AvatarView, LoadingSpinner, VerifiedBadge } from './components/CommonUi';
+import { AvatarView, LoadingSpinner, NameWithBadge } from './components/CommonUi';
 import { PeoplePane, SettingsAndProfilePane, AdminPane } from './components/SocialAndSettingsPanes';
 import {
   CreateStoryStudioModal,
@@ -656,12 +657,14 @@ export function App() {
                           isOnline={!isGroup && isActuallyOnline(peer)}
                         />
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-sm truncate flex items-center gap-1">
-                              <span className="truncate">{title}</span>
-                              {!isGroup && peer?.verified && <VerifiedBadge size={13} />}
-                            </span>
-                            <span className="text-[11px] text-[var(--text-secondary)] shrink-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <NameWithBadge
+                              name={title}
+                              verified={!isGroup && peer?.verified}
+                              className="font-bold text-sm"
+                              badgeSize={13}
+                            />
+                            <span className="text-[11px] text-[var(--text-secondary)] shrink-0 mt-0.5">
                               {formatTimestamp(chat.lastMessageAt || chat.updatedAt)}
                             </span>
                           </div>
@@ -700,10 +703,13 @@ export function App() {
                   chatId={selectedChatId}
                   currentUser={userProfile}
                   usersCache={usersCache}
+                  chats={chats}
                   lowDataMode={lowDataMode}
                   isOnlineNet={isOnlineNet}
                   onBack={() => setSelectedChatId(null)}
                   onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
+                  allStories={allStories}
+                  onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
                   onStartCall={(target, cId) =>
                     callControllerRef.current?.startOutgoingCall(userProfile, target, cId)
                   }
@@ -932,8 +938,13 @@ const NewGroupModal: React.FC<{
                   className="accent-[#1E6FFF]"
                 />
                 <AvatarView avatarData={u.avatarData} displayName={u.displayName} size="sm" />
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold truncate">{u.displayName}</div>
+                <div className="min-w-0 flex-1">
+                  <NameWithBadge
+                    name={u.displayName}
+                    verified={u.verified}
+                    className="text-sm font-semibold block"
+                    badgeSize={13}
+                  />
                   <div className="text-xs text-[var(--text-secondary)]">@{u.username}</div>
                 </div>
               </label>

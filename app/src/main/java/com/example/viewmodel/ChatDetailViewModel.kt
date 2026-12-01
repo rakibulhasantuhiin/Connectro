@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
@@ -25,12 +26,23 @@ class ChatDetailViewModel(
     private val chatRepo: ChatRepository,
     private val userRepo: UserRepository,
     val chatId: String,
-    val currentUserId: String
+    val currentUserId: String,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     val chatState: StateFlow<Chat?> = chatRepo.observeChat(chatId)
         .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val userChats: StateFlow<List<Chat>> = chatRepo.observeChats(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val prefs = appContext?.getSharedPreferences("connectro_deleted_for_me_$currentUserId", Context.MODE_PRIVATE)
+    private val _deletedForMeIds = MutableStateFlow<Set<String>>(
+        prefs?.getStringSet("deleted_$chatId", emptySet())?.toSet() ?: emptySet()
+    )
+    val deletedForMeIds: StateFlow<Set<String>> = _deletedForMeIds.asStateFlow()
 
     private val _olderMessages = MutableStateFlow<List<Message>>(emptyList())
     private val _hasMoreOlder = MutableStateFlow(true)
@@ -55,9 +67,12 @@ class ChatDetailViewModel(
 
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
         chatRepo.observeLatestMessages(chatId, currentUserId, pageSize = 30),
-        _olderMessages
-    ) { latest, older ->
-        val merged = (latest + older).distinctBy { it.id }
+        _olderMessages,
+        _deletedForMeIds
+    ) { latest, older, deletedForMe ->
+        val merged = (latest + older)
+            .distinctBy { it.id }
+            .filter { !deletedForMe.contains(it.id) }
         UiState.Success(merged) as UiState<List<Message>>
     }.catch { error ->
         emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load messages")))
@@ -71,6 +86,15 @@ class ChatDetailViewModel(
                     if (missing.isNotEmpty()) {
                         _memberProfiles.value = _memberProfiles.value + userRepo.getUsersByIds(missing)
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            userChats.collect { chats ->
+                val allIds = chats.flatMap { it.memberUids }.distinct()
+                val missing = allIds.filter { !_memberProfiles.value.containsKey(it) }
+                if (missing.isNotEmpty()) {
+                    _memberProfiles.value = _memberProfiles.value + userRepo.getUsersByIds(missing)
                 }
             }
         }
@@ -213,6 +237,47 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             chatRepo.deleteMessage(chatId, messageId)
                 .onFailure { err -> _actionError.value = err.message ?: "Failed to delete message" }
+        }
+    }
+
+    fun deleteMessageForEveryone(messageId: String) {
+        deleteMessage(messageId)
+    }
+
+    fun deleteMessageForMe(messageId: String) {
+        val next = _deletedForMeIds.value + messageId
+        _deletedForMeIds.value = next
+        prefs?.edit()?.putStringSet("deleted_$chatId", next)?.apply()
+    }
+
+    fun forwardMessage(
+        targetChat: Chat,
+        sender: UserProfile,
+        sourceMessage: Message,
+        onComplete: (Result<Unit>) -> Unit = {}
+    ) {
+        if (sourceMessage.deleted) {
+            onComplete(Result.failure(IllegalStateException("Cannot forward a deleted message")))
+            return
+        }
+        viewModelScope.launch {
+            val type = MessageType.safeValueOf(sourceMessage.type)
+            val res = chatRepo.sendMessage(
+                chat = targetChat,
+                sender = sender,
+                type = type,
+                text = sourceMessage.text,
+                mediaData = sourceMessage.mediaData,
+                mediaMimeType = sourceMessage.mediaMimeType,
+                fileName = sourceMessage.fileName,
+                mediaSizeBytes = sourceMessage.mediaSizeBytes,
+                audioDurationMs = sourceMessage.audioDurationMs,
+                waveform = sourceMessage.waveform
+            )
+            res.onFailure { err ->
+                _actionError.value = err.message ?: "Failed to forward message"
+            }
+            onComplete(res)
         }
     }
 

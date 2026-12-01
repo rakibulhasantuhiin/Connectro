@@ -206,7 +206,12 @@ data class Story(
     val visibility: String = "PUBLIC",
     @ServerTimestamp val createdAt: Timestamp? = null,
     val expiresAt: Timestamp? = null
-)
+) {
+    fun isExpired(): Boolean {
+        val exp = expiresAt?.toDate() ?: return false
+        return exp.before(java.util.Date())
+    }
+}
 
 @Keep
 @IgnoreExtraProperties

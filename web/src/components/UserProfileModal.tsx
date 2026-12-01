@@ -28,7 +28,7 @@ import {
   formatTimestamp,
   isActuallyOnline
 } from '../types/models';
-import { AvatarView, ErrorAlert, LoadingSpinner, VerifiedBadge } from './CommonUi';
+import { AvatarView, ErrorAlert, LoadingSpinner, NameWithBadge } from './CommonUi';
 
 export const UserProfileModal: React.FC<{
   targetUid: string;
@@ -187,10 +187,9 @@ export const UserProfileModal: React.FC<{
               isOnline={isActuallyOnline(profile)}
             />
 
-            <div className="mt-3 flex items-center gap-1.5 justify-center">
-              <h2 className="text-xl font-bold">{profile.displayName}</h2>
-              {profile.verified && <VerifiedBadge size={18} />}
-            </div>
+            <h2 className="mt-3 text-xl font-bold text-center max-w-full px-2">
+              <NameWithBadge name={profile.displayName} verified={profile.verified} badgeSize={18} />
+            </h2>
             <div className="text-sm text-[var(--text-secondary)]">@{profile.username || 'user'}</div>
             <div
               className={`text-xs font-medium mt-1 ${
@@ -369,10 +368,12 @@ export const UserProfileModal: React.FC<{
                       <div key={u.uid} className="flex items-center gap-2.5 p-2 rounded-xl bg-[var(--bg-surface-variant)]/40">
                         <AvatarView avatarData={u.avatarData} displayName={u.displayName} size="sm" isOnline={isActuallyOnline(u)} />
                         <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold truncate flex items-center gap-1">
-                            <span>{u.displayName}</span>
-                            {u.verified && <VerifiedBadge size={12} />}
-                          </div>
+                          <NameWithBadge
+                            name={u.displayName}
+                            verified={u.verified}
+                            className="text-xs font-semibold block"
+                            badgeSize={12}
+                          />
                           <div className="text-[11px] text-[var(--text-secondary)] truncate">@{u.username}</div>
                         </div>
                       </div>

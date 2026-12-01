@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Pause
@@ -43,11 +45,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.MediaUtils
 import com.example.ui.theme.CobaltPrimary
@@ -164,25 +170,60 @@ fun NameWithBadge(
     verified: Boolean,
     modifier: Modifier = Modifier,
     textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.titleMedium,
-    color: Color = MaterialTheme.colorScheme.onSurface
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    maxLines: Int = Int.MAX_VALUE
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = name.ifBlank { "Connectro User" },
-            style = textStyle,
-            color = color,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
-        )
-        if (verified) {
-            Spacer(Modifier.width(4.dp))
-            VerifiedBadge(size = 16.dp)
+    val safeName = name.ifBlank { "Connectro User" }
+    val fontSizeSp = if (textStyle.fontSize != androidx.compose.ui.unit.TextUnit.Unspecified) {
+        textStyle.fontSize.value
+    } else {
+        16f
+    }
+    val badgeSizeSp = (fontSizeSp * 1.05f).coerceIn(14f, 24f).sp
+
+    val annotated = remember(safeName, verified) {
+        buildAnnotatedString {
+            append(safeName)
+            if (verified) {
+                append(" ")
+                appendInlineContent("verified", "[verified]")
+            }
         }
     }
+    val inlineContent = remember(badgeSizeSp) {
+        mapOf(
+            "verified" to InlineTextContent(
+                Placeholder(
+                    width = badgeSizeSp,
+                    height = badgeSizeSp,
+                    placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                )
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Verified,
+                        contentDescription = "Verified account",
+                        tint = VerifiedBlue,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        )
+    }
+
+    Text(
+        text = annotated,
+        inlineContent = inlineContent,
+        style = textStyle,
+        color = color,
+        maxLines = maxLines,
+        overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
+        softWrap = true,
+        modifier = modifier
+    )
 }
 
 @Composable

@@ -167,6 +167,7 @@ export class WebCallController {
       await setDoc(doc(db, 'calls', callId), payload);
       this.attachSignaling(callId, currentUser.uid, false);
       this.startRingTimeout(callId, true);
+      this.startOutgoingTone('ringing');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Microphone or call setup failed';
       if (this.state) this.emit({ ...this.state, errorMessage: msg });
@@ -243,6 +244,25 @@ export class WebCallController {
     const spMuted = !this.state.isSpeakerMuted;
     if (this.remoteAudio) this.remoteAudio.muted = spMuted;
     this.emit({ ...this.state, isSpeakerMuted: spMuted });
+  }
+
+  getLocalStream(): MediaStream | null {
+    return this.localStream;
+  }
+
+  getRemoteStream(): MediaStream | null {
+    if (this.remoteAudio && this.remoteAudio.srcObject instanceof MediaStream) {
+      return this.remoteAudio.srcObject;
+    }
+    return null;
+  }
+
+  toggleVideo(enabled: boolean): void {
+    if (this.localStream) {
+      this.localStream.getVideoTracks().forEach((t) => {
+        t.enabled = enabled;
+      });
+    }
   }
 
   setMinimized(minimized: boolean): void {
@@ -346,6 +366,7 @@ export class WebCallController {
 
   private markConnected(): void {
     if (this.state && !this.state.connectedAtMs) {
+      this.stopOutgoingTone();
       this.emit({ ...this.state, status: 'ACCEPTED', connectedAtMs: Date.now() });
     }
   }
@@ -407,6 +428,57 @@ export class WebCallController {
     this.ringCtx = null;
   }
 
+  private outgoingIntervalId: number | null = null;
+  private outgoingCtx: AudioContext | null = null;
+
+  private startOutgoingTone(type: 'ringing' | 'calling' = 'ringing') {
+    this.stopOutgoingTone();
+    const playTone = () => {
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!this.outgoingCtx) this.outgoingCtx = new AudioCtx();
+        const ctx = this.outgoingCtx;
+        const now = ctx.currentTime;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc1.type = 'sine';
+        osc2.type = 'sine';
+        if (type === 'ringing') {
+          osc1.frequency.setValueAtTime(440, now);
+          osc2.frequency.setValueAtTime(480, now);
+        } else {
+          osc1.frequency.setValueAtTime(350, now);
+          osc2.frequency.setValueAtTime(440, now);
+        }
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(ctx.destination);
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.45);
+        osc2.stop(now + 0.45);
+      } catch {}
+    };
+    playTone();
+    this.outgoingIntervalId = window.setInterval(playTone, 3500);
+  }
+
+  private stopOutgoingTone() {
+    if (this.outgoingIntervalId) {
+      clearInterval(this.outgoingIntervalId);
+      this.outgoingIntervalId = null;
+    }
+    try {
+      this.outgoingCtx?.close();
+    } catch {}
+    this.outgoingCtx = null;
+  }
+
   private showBrowserCallNotification(call: VoiceCall): void {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
       try {
@@ -421,6 +493,7 @@ export class WebCallController {
 
   private cleanup(): void {
     this.stopRingtone();
+    this.stopOutgoingTone();
     if (this.ringTimeoutId) {
       clearTimeout(this.ringTimeoutId);
       this.ringTimeoutId = null;

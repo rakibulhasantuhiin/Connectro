@@ -60,7 +60,7 @@ import {
   isActuallyOnline
 } from '../types/models';
 import { ProfileSetupForm } from './AuthScreens';
-import { AvatarView, ErrorAlert, LoadingSpinner, VerifiedBadge } from './CommonUi';
+import { AvatarView, ErrorAlert, LoadingSpinner, NameWithBadge } from './CommonUi';
 
 export const PeoplePane: React.FC<{
   currentUser: UserProfile;
@@ -188,10 +188,12 @@ export const PeoplePane: React.FC<{
                     onClick={() => onOpenUserProfile(u.uid)}
                     className="flex-1 min-w-0 text-left cursor-pointer"
                   >
-                    <div className="font-bold text-sm truncate flex items-center gap-1">
-                      <span className="truncate">{u.displayName}</span>
-                      {u.verified && <VerifiedBadge size={14} />}
-                    </div>
+                    <NameWithBadge
+                      name={u.displayName}
+                      verified={u.verified}
+                      className="font-bold text-sm block"
+                      badgeSize={14}
+                    />
                     <div className="text-xs text-[var(--text-secondary)] truncate">
                       @{u.username} &bull; {u.followersCount} followers
                     </div>
@@ -230,7 +232,7 @@ export const PeoplePane: React.FC<{
               >
                 <AvatarView avatarData={req.fromAvatar} displayName={req.fromName} size="md" />
                 <div className="flex-1 min-w-0">
-                  <div className="font-bold text-sm truncate">{req.fromName}</div>
+                  <NameWithBadge name={req.fromName} className="font-bold text-sm block" badgeSize={14} />
                   <div className="text-xs text-[var(--text-secondary)]">@{req.fromUsername}</div>
                 </div>
                 <div className="flex gap-2">
@@ -347,9 +349,13 @@ export const SettingsAndProfilePane: React.FC<{
             isOnline
           />
           <div className="flex-1 text-center sm:text-left min-w-0">
-            <div className="flex items-center justify-center sm:justify-start gap-1.5">
-              <h2 className="text-xl font-bold truncate">{currentUser.displayName}</h2>
-              {currentUser.verified && <VerifiedBadge size={18} />}
+            <div className="flex items-center justify-center sm:justify-start">
+              <NameWithBadge
+                name={currentUser.displayName}
+                verified={currentUser.verified}
+                className="text-xl font-bold block"
+                badgeSize={18}
+              />
             </div>
             <div className="text-sm text-[var(--text-secondary)]">@{currentUser.username}</div>
             {currentUser.bio && <p className="text-sm mt-2">{currentUser.bio}</p>}
@@ -766,10 +772,12 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   <div key={profile.uid} className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-wrap items-center gap-3">
                     <AvatarView avatarData={profile.avatarData} displayName={profile.displayName} size="sm" isOnline={isActuallyOnline(profile)} />
                     <div className="flex-1 min-w-[160px]">
-                      <div className="text-sm font-bold flex items-center gap-1">
-                        <span>{profile.displayName}</span>
-                        {profile.verified && <VerifiedBadge size={14} />}
-                      </div>
+                      <NameWithBadge
+                        name={profile.displayName}
+                        verified={profile.verified}
+                        className="text-sm font-bold block"
+                        badgeSize={14}
+                      />
                       <div className="text-xs text-[var(--text-secondary)]">
                         @{profile.username} &bull; {email || profile.uid}
                       </div>

@@ -2,12 +2,16 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
+  BookOpen,
+  Camera,
   Check,
   CheckCheck,
   Clock,
   CloudOff,
+  Copy,
   FileText,
   Flag,
+  Forward,
   Image as ImageIcon,
   Mic,
   MoreVertical,
@@ -41,36 +45,44 @@ import {
 import {
   type Chat,
   type Message,
+  type Story,
   type UserProfile,
   formatDurationMs,
   formatTimestamp,
-  isActuallyOnline
+  isActuallyOnline,
+  tsToMillis
 } from '../types/models';
 import {
   AudioWaveformPlayer,
   AvatarView,
   ErrorAlert,
   LoadingSpinner,
-  VerifiedBadge
+  NameWithBadge
 } from './CommonUi';
 
 export const ChatDetailPane: React.FC<{
   chatId: string;
   currentUser: UserProfile;
   usersCache: Record<string, UserProfile>;
+  chats?: Chat[];
   lowDataMode: boolean;
   isOnlineNet: boolean;
+  allStories?: Story[];
   onBack?: () => void;
   onOpenUserProfile: (uid: string) => void;
+  onOpenStoryGroup?: (ownerUid: string) => void;
   onStartCall: (targetUser: UserProfile, chatId: string) => void;
 }> = ({
   chatId,
   currentUser,
   usersCache,
+  chats = [],
   lowDataMode,
   isOnlineNet,
+  allStories = [],
   onBack,
   onOpenUserProfile,
+  onOpenStoryGroup,
   onStartCall
 }) => {
   const [chat, setChat] = useState<Chat | null>(null);
@@ -91,6 +103,59 @@ export const ChatDetailPane: React.FC<{
   const [reportDetails, setReportDetails] = useState('');
   const [lightboxImg, setLightboxImg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [selectedMsgActions, setSelectedMsgActions] = useState<Message | null>(null);
+  const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
+  const [forwardingChatId, setForwardingChatId] = useState<string | null>(null);
+  const [toastText, setToastText] = useState<string | null>(null);
+  const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
+  const [swipeOffset, setSwipeOffset] = useState<number>(0);
+  const pointerSwipeRef = useRef<{
+    msgId: string;
+    startX: number;
+    startY: number;
+    offset: number;
+  } | null>(null);
+  const didSwipeRef = useRef(false);
+
+  const showToast = (msg: string) => {
+    setToastText(msg);
+    window.setTimeout(() => {
+      setToastText((cur) => (cur === msg ? null : cur));
+    }, 2200);
+  };
+
+  const [deletedForMeIds, setDeletedForMeIds] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(`connectro_deleted_for_me_${chatId}`);
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(`connectro_deleted_for_me_${chatId}`);
+      setDeletedForMeIds(raw ? new Set(JSON.parse(raw)) : new Set());
+    } catch {
+      setDeletedForMeIds(new Set());
+    }
+    setSelectedMsgActions(null);
+    setForwardTarget(null);
+  }, [chatId]);
+
+  const handleDeleteForMe = (messageId: string) => {
+    setDeletedForMeIds((prev) => {
+      const next = new Set(prev);
+      next.add(messageId);
+      try {
+        localStorage.setItem(`connectro_deleted_for_me_${chatId}`, JSON.stringify(Array.from(next)));
+      } catch {}
+      return next;
+    });
+    setSelectedMsgActions(null);
+  };
 
   // Voice recording state (supports both Hold-to-Record and Single-Tap Studio)
   const recorderRef = useRef<WebVoiceRecorder | null>(null);
@@ -132,12 +197,14 @@ export const ChatDetailPane: React.FC<{
 
   const combinedMessages = useMemo(() => {
     const map = new Map<string, Message>();
-    messages.forEach((m) => map.set(m.id, m));
+    messages.forEach((m) => {
+      if (!deletedForMeIds.has(m.id)) map.set(m.id, m);
+    });
     olderMessages.forEach((m) => {
-      if (!map.has(m.id)) map.set(m.id, m);
+      if (!map.has(m.id) && !deletedForMeIds.has(m.id)) map.set(m.id, m);
     });
     return Array.from(map.values()).sort((a, b) => a.id.localeCompare(b.id));
-  }, [messages, olderMessages]);
+  }, [messages, olderMessages, deletedForMeIds]);
 
   const filteredMessages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -152,6 +219,12 @@ export const ChatDetailPane: React.FC<{
   const isGroup = chat?.type === 'GROUP';
   const peerUid = chat?.memberUids.find((m) => m !== currentUser.uid) || '';
   const peerUser = peerUid ? usersCache[peerUid] : undefined;
+  const peerStories = useMemo(() => {
+    if (!peerUid || !allStories) return [];
+    const now = Date.now();
+    return allStories.filter((s) => s.userId === peerUid && tsToMillis(s.expiresAt) > now);
+  }, [allStories, peerUid]);
+  const hasActiveStory = !isGroup && peerStories.length > 0;
   const headerTitle = isGroup
     ? chat?.title || 'Group Chat'
     : peerUser?.displayName || 'Chat';
@@ -356,67 +429,114 @@ export const ChatDetailPane: React.FC<{
   return (
     <div className="flex flex-col h-full bg-[var(--bg-app)]">
       {/* Chat Header */}
-      <header className="px-3 sm:px-5 py-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center gap-3 shrink-0">
+      <header className="px-3 sm:px-5 py-2.5 min-h-[64px] bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center gap-3 shrink-0">
         {onBack && (
           <button
             type="button"
             onClick={onBack}
-            className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer"
+            className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Back to chats"
           >
             <ArrowLeft size={20} />
           </button>
         )}
 
-        <button
-          type="button"
+        <div
           onClick={() => {
             if (isGroup) setShowMembers(true);
             else if (peerUid) onOpenUserProfile(peerUid);
           }}
           className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer group"
         >
-          <AvatarView
-            avatarData={isGroup ? '' : peerUser?.avatarData || ''}
-            displayName={headerTitle}
-            size="sm"
-            isOnline={!isGroup && isActuallyOnline(peerUser)}
-          />
-          <div className="min-w-0">
-            <div className="font-bold text-sm sm:text-base truncate flex items-center gap-1 group-hover:text-[#1E6FFF] transition">
-              <span className="truncate">{headerTitle}</span>
-              {!isGroup && peerUser?.verified && <VerifiedBadge size={15} />}
-            </div>
-            <div
-              className={`text-xs truncate ${
-                typingOthers.length > 0 || (!isGroup && isActuallyOnline(peerUser))
-                  ? 'text-[#22C55E] font-medium'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              {typingOthers.length > 0
-                ? 'typing...'
-                : isGroup
-                ? `${chat?.memberUids.length || 0} members`
-                : isActuallyOnline(peerUser)
-                ? 'Online'
-                : peerUser?.lastSeenAt
-                ? `Last seen ${formatTimestamp(peerUser.lastSeenAt)}`
-                : 'Offline'}
+          <div
+            className="relative shrink-0"
+            onClick={(e) => {
+              if (hasActiveStory && onOpenStoryGroup) {
+                e.stopPropagation();
+                onOpenStoryGroup(peerUid);
+              }
+            }}
+            title={hasActiveStory ? 'View Story' : undefined}
+          >
+            <AvatarView
+              avatarData={isGroup ? '' : peerUser?.avatarData || ''}
+              displayName={headerTitle}
+              size="sm"
+              isOnline={!isGroup && isActuallyOnline(peerUser)}
+              hasStoryRing={hasActiveStory}
+            />
+            {hasActiveStory && (
+              <span
+                className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1E6FFF] text-white flex items-center justify-center ring-2 ring-white dark:ring-[#0F172A] shadow-xs"
+                title="View Story"
+              >
+                <BookOpen size={9} />
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <NameWithBadge
+              name={headerTitle}
+              verified={!isGroup && peerUser?.verified}
+              className="font-bold text-sm sm:text-base group-hover:text-[#1E6FFF] transition block"
+              badgeSize={15}
+            />
+            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+              {hasActiveStory && onOpenStoryGroup && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenStoryGroup(peerUid);
+                  }}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1E6FFF]/12 hover:bg-[#1E6FFF]/20 text-[#1E6FFF] text-[10px] font-bold cursor-pointer transition"
+                  title="Tap to view story"
+                >
+                  <BookOpen size={10} />
+                  <span>Story</span>
+                </button>
+              )}
+              <span
+                className={`text-xs truncate ${
+                  typingOthers.length > 0 || (!isGroup && isActuallyOnline(peerUser))
+                    ? 'text-[#22C55E] font-medium'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                {typingOthers.length > 0
+                  ? 'typing...'
+                  : isGroup
+                  ? `${chat?.memberUids.length || 0} members`
+                  : isActuallyOnline(peerUser)
+                  ? 'Online'
+                  : peerUser?.lastSeenAt
+                  ? `Last seen ${formatTimestamp(peerUser.lastSeenAt)}`
+                  : 'Offline'}
+              </span>
             </div>
           </div>
-        </button>
+        </div>
 
         <div className="flex items-center gap-1 relative">
           {!isGroup && peerUser && (
-            <button
-              type="button"
-              onClick={() => onStartCall(peerUser, chatId)}
-              title="Voice Call"
-              className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
-            >
-              <Phone size={19} />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onStartCall(peerUser, chatId)}
+                title="Voice Call"
+                className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+              >
+                <Phone size={19} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onStartCall(peerUser, chatId)}
+                title="Video Call"
+                className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+              >
+                <Camera size={19} />
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -455,6 +575,19 @@ export const ChatDetailPane: React.FC<{
               ) : (
                 peerUid && (
                   <>
+                    {hasActiveStory && onOpenStoryGroup && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowMenu(false);
+                          onOpenStoryGroup(peerUid);
+                        }}
+                        className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 text-[#1E6FFF] font-semibold hover:bg-[#1E6FFF]/10 cursor-pointer"
+                      >
+                        <BookOpen size={15} />
+                        <span>View Story</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -570,37 +703,107 @@ export const ChatDetailPane: React.FC<{
                     <button
                       type="button"
                       onClick={() => onOpenUserProfile(msg.senderId)}
-                      className="text-[11px] font-semibold text-[#1E6FFF] mb-0.5 px-2 flex items-center gap-1 hover:underline cursor-pointer"
+                      className="text-[11px] font-semibold text-[#1E6FFF] mb-0.5 px-2 text-left hover:underline cursor-pointer max-w-[85%]"
                     >
-                      <span>{msg.senderName}</span>
-                      {senderProf?.verified && <VerifiedBadge size={11} />}
+                      <NameWithBadge
+                        name={msg.senderName}
+                        verified={senderProf?.verified}
+                        badgeSize={11}
+                      />
                     </button>
                   )}
 
-                  <div className="flex items-end gap-1.5 max-w-[85%] sm:max-w-[70%]">
-                    {isMine && !msg.deleted && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition">
+                  <div
+                    className="relative flex items-end gap-1.5 max-w-[85%] sm:max-w-[70%] touch-pan-y"
+                    style={{
+                      transform: swipingMsgId === msg.id ? `translateX(${swipeOffset}px)` : 'none',
+                      transition: swipingMsgId === msg.id ? 'none' : 'transform 0.2s ease-out'
+                    }}
+                    onPointerDown={(e) => {
+                      if (msg.deleted || e.button > 0) return;
+                      pointerSwipeRef.current = {
+                        msgId: msg.id,
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        offset: 0
+                      };
+                      didSwipeRef.current = false;
+                    }}
+                    onPointerMove={(e) => {
+                      const state = pointerSwipeRef.current;
+                      if (!state || state.msgId !== msg.id) return;
+                      const dx = e.clientX - state.startX;
+                      const dy = e.clientY - state.startY;
+                      if (dx > 10 && dx > Math.abs(dy)) {
+                        const clamped = Math.min(72, dx);
+                        state.offset = clamped;
+                        didSwipeRef.current = true;
+                        setSwipingMsgId(msg.id);
+                        setSwipeOffset(clamped);
+                      }
+                    }}
+                    onPointerUp={() => {
+                      const state = pointerSwipeRef.current;
+                      if (state && state.msgId === msg.id && state.offset >= 46) {
+                        setReplyTo(msg);
+                      }
+                      pointerSwipeRef.current = null;
+                      setSwipingMsgId(null);
+                      setSwipeOffset(0);
+                      window.setTimeout(() => {
+                        didSwipeRef.current = false;
+                      }, 60);
+                    }}
+                    onPointerCancel={() => {
+                      pointerSwipeRef.current = null;
+                      setSwipingMsgId(null);
+                      setSwipeOffset(0);
+                      didSwipeRef.current = false;
+                    }}
+                  >
+                    {swipingMsgId === msg.id && swipeOffset > 10 && (
+                      <div className="absolute -left-10 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-[#1E6FFF] text-white flex items-center justify-center shadow-md pointer-events-none">
+                        <Reply size={16} />
+                      </div>
+                    )}
+
+                    {/* Quick action buttons on hover */}
+                    <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition">
+                      {!msg.deleted && (
                         <button
                           type="button"
-                          onClick={() => setReplyTo(msg)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReplyTo(msg);
+                          }}
                           className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] cursor-pointer"
                           title="Reply"
                         >
                           <Reply size={14} />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteMessage(chatId, msg.id)}
-                          className="p-1 rounded-full hover:bg-red-500/15 text-red-500 cursor-pointer"
-                          title="Delete"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    )}
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedMsgActions(msg);
+                        }}
+                        className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] cursor-pointer"
+                        title="Options"
+                      >
+                        <MoreVertical size={14} />
+                      </button>
+                    </div>
 
                     <div
-                      className={`px-3.5 py-2.5 shadow-xs ${
+                      onClick={() => {
+                        if (didSwipeRef.current) {
+                          didSwipeRef.current = false;
+                          return;
+                        }
+                        setSelectedMsgActions(msg);
+                      }}
+                      className={`px-3.5 py-2.5 shadow-xs cursor-pointer select-text transition active:scale-[0.99] ${
                         isMine
                           ? 'connectro-gradient text-white rounded-2xl rounded-br-sm'
                           : 'bg-[#EEF2F8] dark:bg-[#1E293B] text-[var(--text-primary)] rounded-2xl rounded-bl-sm'
@@ -626,7 +829,10 @@ export const ChatDetailPane: React.FC<{
                               : `data:image/jpeg;base64,${msg.mediaData}`
                           }
                           alt="Photo message"
-                          onClick={() => setLightboxImg(msg.mediaData)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!didSwipeRef.current) setLightboxImg(msg.mediaData);
+                          }}
                           className="max-h-64 rounded-xl object-cover cursor-pointer hover:opacity-95"
                         />
                       ) : msg.type === 'VOICE' ? (
@@ -639,7 +845,10 @@ export const ChatDetailPane: React.FC<{
                       ) : msg.type === 'FILE' ? (
                         <button
                           type="button"
-                          onClick={() => downloadFileMsg(msg)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!didSwipeRef.current) downloadFileMsg(msg);
+                          }}
                           className="flex items-center gap-2.5 text-left cursor-pointer"
                         >
                           <FileText size={20} className="shrink-0" />
@@ -924,11 +1133,13 @@ export const ChatDetailPane: React.FC<{
                     className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-surface-variant)] text-left cursor-pointer"
                   >
                     <AvatarView avatarData={m?.avatarData} displayName={m?.displayName || uid} size="sm" isOnline={isActuallyOnline(m)} />
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold truncate flex items-center gap-1">
-                        <span>{m?.displayName || 'User'}</span>
-                        {m?.verified && <VerifiedBadge size={13} />}
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      <NameWithBadge
+                        name={m?.displayName || 'User'}
+                        verified={m?.verified}
+                        className="text-sm font-semibold block"
+                        badgeSize={13}
+                      />
                       <div className="text-xs text-[var(--text-secondary)]">@{m?.username || uid.slice(0, 8)}</div>
                     </div>
                   </button>
@@ -985,6 +1196,263 @@ export const ChatDetailPane: React.FC<{
               </button>
             </div>
           </form>
+        </div>
+      )}
+      {/* Compact Message Options Dialog */}
+      {selectedMsgActions && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setSelectedMsgActions(null)}
+        >
+          <div
+            className="w-full max-w-[290px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 shadow-2xl space-y-2.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Compact 1-line snippet */}
+            <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)]">
+              <div className="text-[11px] font-bold text-[#1E6FFF] truncate">
+                {selectedMsgActions.senderId === currentUser.uid
+                  ? 'You'
+                  : selectedMsgActions.senderName || 'Connectro User'}
+              </div>
+              <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                {selectedMsgActions.deleted
+                  ? 'Message deleted'
+                  : selectedMsgActions.type === 'IMAGE'
+                  ? 'Photo message'
+                  : selectedMsgActions.type === 'VOICE'
+                  ? 'Voice note'
+                  : selectedMsgActions.type === 'FILE'
+                  ? selectedMsgActions.fileName || 'Attachment'
+                  : selectedMsgActions.text}
+              </div>
+            </div>
+
+            {/* Quick action icon bar: Reply, Forward, Copy */}
+            {!selectedMsgActions.deleted && (
+              <div className="flex items-center justify-around py-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplyTo(selectedMsgActions);
+                    setSelectedMsgActions(null);
+                  }}
+                  className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                >
+                  <span className="w-9 h-9 rounded-full bg-[#1E6FFF]/15 text-[#1E6FFF] group-hover:bg-[#1E6FFF]/25 flex items-center justify-center transition">
+                    <Reply size={17} />
+                  </span>
+                  <span>Reply</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedMsgActions;
+                    setSelectedMsgActions(null);
+                    setForwardTarget(target);
+                  }}
+                  className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                >
+                  <span className="w-9 h-9 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 group-hover:bg-cyan-500/25 flex items-center justify-center transition">
+                    <Forward size={17} />
+                  </span>
+                  <span>Forward</span>
+                </button>
+
+                {(selectedMsgActions.text || selectedMsgActions.fileName) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(
+                        selectedMsgActions.text || selectedMsgActions.fileName || ''
+                      );
+                      showToast('Message text copied');
+                      setSelectedMsgActions(null);
+                    }}
+                    className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] flex items-center justify-center transition">
+                      <Copy size={17} />
+                    </span>
+                    <span>Copy</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="h-px bg-[var(--border-subtle)]" />
+
+            {/* Compact Delete Message section */}
+            <div className="space-y-0.5">
+              <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Delete Message
+              </div>
+
+              {selectedMsgActions.senderId === currentUser.uid && !selectedMsgActions.deleted && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteMessage(chatId, selectedMsgActions.id);
+                    setSelectedMsgActions(null);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-red-500/10 text-left transition text-red-500 cursor-pointer"
+                >
+                  <Trash2 size={15} className="shrink-0" />
+                  <span className="text-xs font-semibold">Delete for everyone</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => handleDeleteForMe(selectedMsgActions.id)}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-red-500/10 text-left transition text-red-500 cursor-pointer"
+              >
+                <Trash2 size={15} className="shrink-0" />
+                <span className="text-xs font-semibold">Delete for me</span>
+              </button>
+
+              {selectedMsgActions.senderId !== currentUser.uid && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportTarget(selectedMsgActions);
+                    setSelectedMsgActions(null);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-surface-variant)] text-left transition cursor-pointer"
+                >
+                  <Flag size={15} className="shrink-0 text-[var(--text-secondary)]" />
+                  <span className="text-xs font-semibold">Report message</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSelectedMsgActions(null)}
+              className="w-full py-1.5 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-[var(--bg-surface-variant)] transition cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Forward to Chat Modal */}
+      {forwardTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setForwardTarget(null)}
+        >
+          <div
+            className="w-full max-w-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 shadow-2xl space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm">Forward to...</h3>
+              <button
+                type="button"
+                onClick={() => setForwardTarget(null)}
+                className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {chats.length === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)] py-3 text-center">
+                No conversations available.
+              </p>
+            ) : (
+              <div className="max-h-60 overflow-y-auto space-y-1">
+                {chats.map((targetChat) => {
+                  const isGrp = targetChat.type === 'GROUP';
+                  const pUid = targetChat.memberUids.find((u) => u !== currentUser.uid) || '';
+                  const pUser = pUid ? usersCache[pUid] : undefined;
+                  const cTitle = isGrp ? targetChat.title || 'Group Chat' : pUser?.displayName || 'Chat';
+                  const busy = forwardingChatId === targetChat.id;
+
+                  return (
+                    <button
+                      key={targetChat.id}
+                      type="button"
+                      disabled={Boolean(forwardingChatId)}
+                      onClick={async () => {
+                        setForwardingChatId(targetChat.id);
+                        try {
+                          await sendMessage({
+                            chat: targetChat,
+                            sender: currentUser,
+                            type: forwardTarget.type,
+                            text: forwardTarget.text,
+                            mediaData: forwardTarget.mediaData,
+                            mediaMimeType: forwardTarget.mediaMimeType,
+                            fileName: forwardTarget.fileName,
+                            mediaSizeBytes: forwardTarget.mediaSizeBytes,
+                            audioDurationMs: forwardTarget.audioDurationMs,
+                            waveform: forwardTarget.waveform
+                          });
+                          setForwardTarget(null);
+                          showToast(`Forwarded to ${cTitle}`);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Failed to forward message');
+                        } finally {
+                          setForwardingChatId(null);
+                        }
+                      }}
+                      className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-[var(--bg-surface-variant)] text-left transition cursor-pointer disabled:opacity-60"
+                    >
+                      <AvatarView
+                        avatarData={isGrp ? '' : pUser?.avatarData}
+                        displayName={cTitle}
+                        size="sm"
+                        isOnline={!isGrp && isActuallyOnline(pUser)}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <NameWithBadge
+                          name={cTitle}
+                          verified={!isGrp && pUser?.verified}
+                          className="text-xs font-semibold block"
+                          badgeSize={12}
+                        />
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {busy
+                            ? 'Sending...'
+                            : isGrp
+                            ? `${targetChat.memberUids.length} members`
+                            : `@${pUser?.username || 'user'}`}
+                        </div>
+                      </div>
+                      <Forward size={15} className="text-[#1E6FFF] shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const shareText = forwardTarget.text || forwardTarget.fileName || '';
+                if (navigator.share && shareText) {
+                  navigator.share({ text: shareText }).catch(() => {});
+                } else if (shareText) {
+                  navigator.clipboard.writeText(shareText);
+                  showToast('Copied for sharing');
+                }
+                setForwardTarget(null);
+              }}
+              className="w-full py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-[var(--bg-surface-variant)] transition cursor-pointer"
+            >
+              Share externally
+            </button>
+          </div>
+        </div>
+      )}
+
+      {toastText && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-xl">
+          {toastText}
         </div>
       )}
     </div>

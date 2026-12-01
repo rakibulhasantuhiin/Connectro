@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import type { WebCallController, WebCallState } from '../services/webCallManager';
 import { formatDurationMs } from '../types/models';
-import { AvatarView, VerifiedBadge } from './CommonUi';
+import { AvatarView, NameWithBadge } from './CommonUi';
 
 export const CallOverlay: React.FC<{
   call: WebCallState | null;
@@ -54,10 +54,12 @@ export const CallOverlay: React.FC<{
           onClick={() => controller.setMinimized(false)}
           className="flex-1 min-w-0 text-left cursor-pointer"
         >
-          <div className="text-sm font-bold truncate flex items-center gap-1">
-            <span>{call.peerName}</span>
-            {call.peerVerified && <VerifiedBadge size={13} />}
-          </div>
+          <NameWithBadge
+            name={call.peerName}
+            verified={call.peerVerified}
+            className="text-sm font-bold block"
+            badgeSize={13}
+          />
           <div className="text-xs text-[#66E8D6] truncate">{statusLabel}</div>
         </button>
 
@@ -146,10 +148,12 @@ export const CallOverlay: React.FC<{
           <AvatarView avatarData={call.peerAvatar} displayName={call.peerName} size="xl" isOnline />
         </div>
 
-        <div className="text-2xl font-bold flex items-center gap-1.5">
-          <span>{call.peerName}</span>
-          {call.peerVerified && <VerifiedBadge size={20} />}
-        </div>
+        <NameWithBadge
+          name={call.peerName}
+          verified={call.peerVerified}
+          className="text-2xl font-bold text-center max-w-md px-2 block"
+          badgeSize={20}
+        />
         {call.peerUsername && <div className="text-sm text-white/65 mt-0.5">@{call.peerUsername}</div>}
         <div className="mt-3 px-4 py-1.5 rounded-full bg-white/10 text-sm font-semibold text-[#66E8D6]">
           {statusLabel}
