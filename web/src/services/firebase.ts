@@ -1,14 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
+  getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
-  persistentMultipleTabManager
+  persistentMultipleTabManager,
+  type Firestore
 } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 // Matches Android app's provisioned Firebase project and Firestore named database.
-// Optional VITE_FIREBASE_* env vars allow overriding cleanly on Vercel if desired.
 export const FIREBASE_CONFIG = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyDMm9ry6Y773ihqD7abEUjVADH9FTBKGDs',
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'gen-lang-client-0530890989.firebaseapp.com',
@@ -27,16 +29,35 @@ export const ADMIN_EMAIL = 'rakibulhasantohin@gmail.com';
 export const firebaseApp = initializeApp(FIREBASE_CONFIG);
 export const auth = getAuth(firebaseApp);
 
-export const db = initializeFirestore(
-  firebaseApp,
-  {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    })
-  },
-  FIRESTORE_DATABASE_ID
-);
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        }),
+        experimentalAutoDetectLongPolling: true
+      },
+      FIRESTORE_DATABASE_ID
+    );
+  } catch {
+    try {
+      return initializeFirestore(
+        firebaseApp,
+        {
+          localCache: memoryLocalCache(),
+          experimentalAutoDetectLongPolling: true
+        },
+        FIRESTORE_DATABASE_ID
+      );
+    } catch {
+      return getFirestore(firebaseApp, FIRESTORE_DATABASE_ID);
+    }
+  }
+}
 
+export const db = createFirestoreInstance();
 export const storage = getStorage(firebaseApp);
 
 export const googleProvider = new GoogleAuthProvider();

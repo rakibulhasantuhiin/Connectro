@@ -132,46 +132,51 @@ export async function ensureUserBootstrap(firebaseUser: FirebaseUser): Promise<v
   }
 
   const privateRef = doc(db, 'userPrivate', uid);
-  const privateSnap = await getDoc(privateRef);
-  if (!privateSnap.exists()) {
-    await setDoc(privateRef, {
-      userId: uid,
-      email,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-  } else if (email && privateSnap.data()?.email !== email) {
-    await updateDoc(privateRef, {
-      email,
-      updatedAt: serverTimestamp()
-    });
-  }
-
-  if (email === ADMIN_EMAIL && firebaseUser.emailVerified) {
-    const adminRef = doc(db, 'admins', uid);
-    const adminSnap = await getDoc(adminRef);
-    if (!adminSnap.exists()) {
-      await setDoc(adminRef, {
+  try {
+    const privateSnap = await getDoc(privateRef);
+    if (!privateSnap.exists()) {
+      await setDoc(privateRef, {
         userId: uid,
-        email: ADMIN_EMAIL,
-        role: 'ADMIN',
-        createdAt: serverTimestamp()
+        email,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
+    } else if (email && privateSnap.data()?.email !== email) {
+      await updateDoc(privateRef, {
+        email,
+        updatedAt: serverTimestamp()
       });
     }
-  }
+  } catch {}
 
-  if (email) {
+  if (email === ADMIN_EMAIL && firebaseUser.emailVerified) {
     try {
-      const hash = await hashEmailSha256(email);
-      const regRef = doc(db, 'emailRegistry', hash);
-      if (!(await getDoc(regRef)).exists()) {
-        await setDoc(regRef, {
-          ownerUid: uid,
-          registered: true,
+      const adminRef = doc(db, 'admins', uid);
+      const adminSnap = await getDoc(adminRef);
+      if (!adminSnap.exists()) {
+        await setDoc(adminRef, {
+          userId: uid,
+          email: ADMIN_EMAIL,
+          role: 'ADMIN',
           createdAt: serverTimestamp()
         });
       }
     } catch {}
+  }
+
+  if (email) {
+    hashEmailSha256(email)
+      .then(async (hash) => {
+        const regRef = doc(db, 'emailRegistry', hash);
+        if (!(await getDoc(regRef)).exists()) {
+          await setDoc(regRef, {
+            ownerUid: uid,
+            registered: true,
+            createdAt: serverTimestamp()
+          });
+        }
+      })
+      .catch(() => {});
   }
 }
 
@@ -188,10 +193,20 @@ export async function checkIsAdmin(uid: string): Promise<boolean> {
   }
 }
 
-export function observeUser(uid: string, cb: (user: UserProfile | null) => void): Unsubscribe {
-  return onSnapshot(doc(db, 'users', uid), (snap) => {
-    cb(snap.exists() ? docToModel<UserProfile>(snap) : null);
-  });
+export function observeUser(
+  uid: string,
+  cb: (user: UserProfile | null) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'users', uid),
+    (snap) => {
+      cb(snap.exists() ? docToModel<UserProfile>(snap) : null);
+    },
+    (err) => {
+      onError?.(err);
+    }
+  );
 }
 
 export async function getUser(uid: string): Promise<UserProfile | null> {
@@ -617,33 +632,45 @@ export async function sendNotification(
 }
 
 export function observeChats(uid: string, cb: (chats: Chat[]) => void): Unsubscribe {
-  return onSnapshot(query(collection(db, 'chats'), where('memberUids', 'array-contains', uid)), (snap) => {
-    const list = snap.docs
-      .map((d) => docToModel<Chat>(d))
-      .sort((a, b) => {
-        const ta = tsToMillis(a.lastMessageAt) || tsToMillis(a.updatedAt) || tsToMillis(a.createdAt);
-        const tb = tsToMillis(b.lastMessageAt) || tsToMillis(b.updatedAt) || tsToMillis(b.createdAt);
-        return tb - ta;
-      });
-    cb(list);
-  });
+  return onSnapshot(
+    query(collection(db, 'chats'), where('memberUids', 'array-contains', uid)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => docToModel<Chat>(d))
+        .sort((a, b) => {
+          const ta = tsToMillis(a.lastMessageAt) || tsToMillis(a.updatedAt) || tsToMillis(a.createdAt);
+          const tb = tsToMillis(b.lastMessageAt) || tsToMillis(b.updatedAt) || tsToMillis(b.createdAt);
+          return tb - ta;
+        });
+      cb(list);
+    },
+    () => cb([])
+  );
 }
 
 export function observeChat(chatId: string, cb: (chat: Chat | null) => void): Unsubscribe {
-  return onSnapshot(doc(db, 'chats', chatId), (snap) => {
-    cb(snap.exists() ? docToModel<Chat>(snap) : null);
-  });
+  return onSnapshot(
+    doc(db, 'chats', chatId),
+    (snap) => {
+      cb(snap.exists() ? docToModel<Chat>(snap) : null);
+    },
+    () => cb(null)
+  );
 }
 
 export function observeChatMembers(uid: string, cb: (members: Record<string, ChatMember>) => void): Unsubscribe {
-  return onSnapshot(query(collection(db, 'chatMembers'), where('userId', '==', uid)), (snap) => {
-    const map: Record<string, ChatMember> = {};
-    snap.docs.forEach((d) => {
-      const m = docToModel<ChatMember>(d);
-      map[m.chatId] = m;
-    });
-    cb(map);
-  });
+  return onSnapshot(
+    query(collection(db, 'chatMembers'), where('userId', '==', uid)),
+    (snap) => {
+      const map: Record<string, ChatMember> = {};
+      snap.docs.forEach((d) => {
+        const m = docToModel<ChatMember>(d);
+        map[m.chatId] = m;
+      });
+      cb(map);
+    },
+    () => cb({})
+  );
 }
 
 export async function getOrCreateDirectChat(otherUid: string): Promise<string> {
@@ -930,25 +957,33 @@ export async function reportUser(params: {
 }
 
 export function observePublicStories(cb: (stories: Story[]) => void): Unsubscribe {
-  return onSnapshot(query(collection(db, 'stories'), where('visibility', '==', 'PUBLIC'), limit(80)), (snap) => {
-    const now = Date.now();
-    const list = snap.docs
-      .map((d) => docToModel<Story>(d))
-      .filter((s) => tsToMillis(s.expiresAt) > now)
-      .sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
-    cb(list);
-  });
+  return onSnapshot(
+    query(collection(db, 'stories'), where('visibility', '==', 'PUBLIC'), limit(80)),
+    (snap) => {
+      const now = Date.now();
+      const list = snap.docs
+        .map((d) => docToModel<Story>(d))
+        .filter((s) => tsToMillis(s.expiresAt) > now)
+        .sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
+      cb(list);
+    },
+    () => cb([])
+  );
 }
 
 export function observeOwnStories(uid: string, cb: (stories: Story[]) => void): Unsubscribe {
-  return onSnapshot(query(collection(db, 'stories'), where('userId', '==', uid), limit(40)), (snap) => {
-    const now = Date.now();
-    const list = snap.docs
-      .map((d) => docToModel<Story>(d))
-      .filter((s) => tsToMillis(s.expiresAt) > now)
-      .sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
-    cb(list);
-  });
+  return onSnapshot(
+    query(collection(db, 'stories'), where('userId', '==', uid), limit(40)),
+    (snap) => {
+      const now = Date.now();
+      const list = snap.docs
+        .map((d) => docToModel<Story>(d))
+        .filter((s) => tsToMillis(s.expiresAt) > now)
+        .sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
+      cb(list);
+    },
+    () => cb([])
+  );
 }
 
 export async function loadFollowedPrivateStories(uid: string): Promise<Story[]> {

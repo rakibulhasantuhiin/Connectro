@@ -115,7 +115,7 @@ export const StoriesTray: React.FC<{
                 onClick={() => onOpenStoryGroup(uid)}
               />
               <span className="text-[11px] font-medium max-w-[64px] truncate">
-                {first.authorName.split(' ')[0]}
+                {(first.authorName || 'User').split(' ')[0]}
               </span>
             </div>
           );

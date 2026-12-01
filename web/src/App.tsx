@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { getRedirectResult, onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import { getRedirectResult, onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
   Bell,
   CloudOff,
   MessageSquare,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Users,
@@ -59,10 +60,15 @@ const LOW_DATA_KEY = 'connectro_low_data_mode';
 export function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [showWelcome, setShowWelcome] = useState(true);
+  const [showWelcome, setShowWelcome] = useState(
+    () => sessionStorage.getItem('connectro_redirect_pending') !== '1'
+  );
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>(
@@ -146,41 +152,130 @@ export function App() {
     };
   }, []);
 
-  // Auth listener
+  // Auth listener + redirect result inspection
   useEffect(() => {
-    getRedirectResult(auth).catch(() => {});
-    const unsub = onAuthStateChanged(auth, async (user) => {
+    let active = true;
+    const hadRedirectPending = sessionStorage.getItem('connectro_redirect_pending') === '1';
+
+    getRedirectResult(auth)
+      .then((res) => {
+        if (!active) return;
+        if (res?.user) {
+          sessionStorage.removeItem('connectro_redirect_pending');
+          if (res.user.email) {
+            localStorage.setItem('connectro_last_signed_in_email', res.user.email.toLowerCase());
+          }
+          setAuthError(null);
+        } else if (hadRedirectPending && !auth.currentUser) {
+          sessionStorage.removeItem('connectro_redirect_pending');
+          setShowWelcome(false);
+          setAuthError(
+            'Your browser blocked the Google redirect session (3rd-party cookies). Please allow popups for this site and tap "Continue with Google" again, or open this link in Chrome/Safari.'
+          );
+        }
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        sessionStorage.removeItem('connectro_redirect_pending');
+        setShowWelcome(false);
+        const code = (err as { code?: string })?.code || '';
+        if (code === 'auth/unauthorized-domain') {
+          setAuthError(
+            `Domain "${window.location.hostname}" is not authorized in Firebase Auth. Add "${window.location.hostname}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`
+          );
+        } else {
+          setAuthError(err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.');
+        }
+      });
+
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (!active) return;
       setFirebaseUser(user);
       setAuthReady(true);
       if (user) {
-        setProfileLoading(true);
-        try {
-          await ensureUserBootstrap(user);
-          const adminOk = await checkIsAdmin(user.uid);
-          setIsAdmin(adminOk);
-        } catch {}
-        setProfileLoading(false);
+        sessionStorage.removeItem('connectro_redirect_pending');
+        setAuthError(null);
+        if (user.email) {
+          localStorage.setItem('connectro_last_signed_in_email', user.email.toLowerCase());
+        }
       } else {
         setUserProfile(null);
+        setProfileError(null);
+        setProfileLoading(false);
         setIsAdmin(false);
         setShowAdmin(false);
         setSelectedChatId(null);
       }
     });
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
-  // Observe user profile
+  // Bootstrap & observe user profile with visible error recovery (never stuck silently)
   useEffect(() => {
     if (!firebaseUser) return;
-    const unsub = observeUser(firebaseUser.uid, (prof) => {
-      setUserProfile(prof);
-      if (prof) {
-        setUsersCache((prev) => ({ ...prev, [prof.uid]: prof }));
+    let cancelled = false;
+    setProfileLoading(true);
+    setProfileError(null);
+
+    const timeoutId = window.setTimeout(() => {
+      if (!cancelled) {
+        setProfileLoading(false);
+        setProfileError((prev) =>
+          prev ||
+          'Taking longer than expected to connect to Firebase Firestore. Check your internet connection and tap Retry.'
+        );
       }
-    });
-    return unsub;
-  }, [firebaseUser]);
+    }, 12_000);
+
+    Promise.race([
+      ensureUserBootstrap(firebaseUser),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Connection to Connectro database timed out. Please retry.')), 10_000)
+      )
+    ])
+      .then(async () => {
+        if (cancelled) return;
+        const adminOk = await checkIsAdmin(firebaseUser.uid).catch(() => false);
+        if (!cancelled) setIsAdmin(adminOk);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        const msg = err instanceof Error ? err.message : 'Could not load your Connectro profile.';
+        setProfileError(msg);
+      })
+      .finally(() => {
+        if (!cancelled) setProfileLoading(false);
+      });
+
+    const unsub = observeUser(
+      firebaseUser.uid,
+      (prof) => {
+        if (cancelled) return;
+        if (prof) {
+          clearTimeout(timeoutId);
+          setProfileError(null);
+          setUserProfile(prof);
+          setUsersCache((prev) => ({ ...prev, [prof.uid]: prof }));
+        } else {
+          setUserProfile(null);
+        }
+      },
+      (err) => {
+        if (cancelled) return;
+        clearTimeout(timeoutId);
+        setProfileError(err.message || 'Unable to sync profile from Firestore.');
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      unsub();
+    };
+  }, [firebaseUser, bootstrapAttempt]);
 
   // Presence heartbeat + Calls listener + Chats/Stories listeners
   useEffect(() => {
@@ -282,7 +377,7 @@ export function App() {
       return (
         (peer?.displayName || '').toLowerCase().includes(q) ||
         (peer?.username || '').toLowerCase().includes(q) ||
-        c.lastMessageText.toLowerCase().includes(q)
+        (c.lastMessageText || '').toLowerCase().includes(q)
       );
     });
   }, [chats, chatSearch, userProfile?.uid, usersCache]);
@@ -292,7 +387,7 @@ export function App() {
     [chatMembers]
   );
 
-  if (!authReady || profileLoading) {
+  if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg-app)]">
         <LoadingSpinner label="Starting Connectro..." />
@@ -304,14 +399,58 @@ export function App() {
     return showWelcome ? (
       <WelcomeScreen onGetStarted={() => setShowWelcome(false)} />
     ) : (
-      <GoogleSignInScreen onBack={() => setShowWelcome(true)} />
+      <GoogleSignInScreen
+        onBack={() => setShowWelcome(true)}
+        externalError={authError}
+        onClearExternalError={() => setAuthError(null)}
+      />
     );
   }
 
   if (!userProfile) {
+    if (profileError && !profileLoading) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-5 bg-[var(--bg-app)]">
+          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-6 sm:p-7 shadow-xl space-y-4 text-center">
+            <h2 className="text-xl font-bold">Could Not Load Profile</h2>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+              Signed in as <span className="font-semibold text-[var(--text-primary)]">{firebaseUser.email}</span>, but Firestore could not load your profile.
+            </p>
+            <div className="p-3 rounded-xl bg-red-500/12 border border-red-500/30 text-red-600 dark:text-red-300 text-xs text-left break-words">
+              {profileError}
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setBootstrapAttempt((n) => n + 1)}
+                className="flex-1 py-2.5 rounded-xl bg-[#1E6FFF] hover:bg-[#1558D6] text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw size={15} />
+                <span>Retry</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => signOut(auth)}
+                className="flex-1 py-2.5 rounded-xl border border-[var(--border-subtle)] text-sm font-semibold cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-app)]">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[var(--bg-app)] gap-4 p-5">
         <LoadingSpinner label="Loading your Connectro profile..." />
+        <button
+          type="button"
+          onClick={() => signOut(auth)}
+          className="text-xs font-semibold text-[var(--text-secondary)] underline cursor-pointer"
+        >
+          Cancel &amp; Sign Out
+        </button>
       </div>
     );
   }

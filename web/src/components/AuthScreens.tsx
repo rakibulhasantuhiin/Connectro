@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { auth, googleProvider } from '../services/firebase';
 import {
-  isEmailRegisteredInRegistry,
   isUsernameAvailable,
   saveProfileAndReserveUsername
 } from '../services/connectroService';
@@ -111,16 +110,21 @@ export const WelcomeScreen: React.FC<{ onGetStarted: () => void }> = ({ onGetSta
   </div>
 );
 
-export const GoogleSignInScreen: React.FC<{ onBack: () => void }> = ({ onBack }) => {
+export const GoogleSignInScreen: React.FC<{
+  onBack: () => void;
+  externalError?: string | null;
+  onClearExternalError?: () => void;
+}> = ({ onBack, externalError, onClearExternalError }) => {
   const [quickEmail, setQuickEmail] = useState(() => localStorage.getItem(LAST_EMAIL_KEY) || '');
   const [loading, setLoading] = useState(false);
   const [quickLoading, setQuickLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [needsRegMsg, setNeedsRegMsg] = useState<string | null>(null);
+
+  const displayError = error || externalError || null;
 
   const launchGoogleAuth = async (loginHint?: string) => {
     setError(null);
-    setNeedsRegMsg(null);
+    onClearExternalError?.();
     const provider = googleProvider;
     if (loginHint) {
       provider.setCustomParameters({ prompt: 'select_account', login_hint: loginHint });
@@ -129,27 +133,35 @@ export const GoogleSignInScreen: React.FC<{ onBack: () => void }> = ({ onBack })
     }
 
     try {
+      // Call signInWithPopup immediately inside the user click/submit event so browsers do not block the popup!
       const cred = await signInWithPopup(auth, provider);
+      sessionStorage.removeItem('connectro_redirect_pending');
       if (cred.user.email) {
         localStorage.setItem(LAST_EMAIL_KEY, cred.user.email.toLowerCase());
       }
       if (loginHint && cred.user.email && cred.user.email.toLowerCase() !== loginHint.toLowerCase()) {
         await signOut(auth);
         setError(
-          `You selected "${cred.user.email}" instead of "${loginHint}". Please select "${loginHint}" or sign in via Continue with Google.`
+          `You selected "${cred.user.email}" instead of "${loginHint}". Please select "${loginHint}" or use Continue with Google.`
         );
       }
     } catch (err: unknown) {
       const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
       if (code === 'auth/popup-blocked') {
-        await signInWithRedirect(auth, provider);
+        sessionStorage.setItem('connectro_redirect_pending', '1');
+        try {
+          await signInWithRedirect(auth, provider);
+        } catch (redErr: unknown) {
+          sessionStorage.removeItem('connectro_redirect_pending');
+          setError(redErr instanceof Error ? redErr.message : 'Popup was blocked by your browser. Please allow popups and try again.');
+        }
       } else if (code === 'auth/unauthorized-domain') {
         setError(
           `Domain "${window.location.hostname}" is not yet authorized in Firebase Auth. Add "${window.location.hostname}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`
         );
       } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setError('Sign-in was cancelled. Click Continue with Google to try again.');
+        setError('Sign-in popup was closed. Click Continue with Google to try again.');
       } else {
         setError(msg);
       }
@@ -166,22 +178,13 @@ export const GoogleSignInScreen: React.FC<{ onBack: () => void }> = ({ onBack })
     e.preventDefault();
     const normalized = quickEmail.trim().toLowerCase();
     setError(null);
-    setNeedsRegMsg(null);
+    onClearExternalError?.();
     if (!normalized || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
       setError('Please enter a valid Gmail address.');
       return;
     }
     setQuickLoading(true);
-    const known =
-      localStorage.getItem(LAST_EMAIL_KEY)?.toLowerCase() === normalized ||
-      (await isEmailRegisteredInRegistry(normalized));
-    if (!known) {
-      setQuickLoading(false);
-      setNeedsRegMsg(
-        `"${normalized}" is not registered yet. Please register once using "Continue with Google" above — after that, you can sign in anytime with just your Gmail.`
-      );
-      return;
-    }
+    // Keep popup triggered synchronously on form submit so mobile/Safari/Chrome never blocks it!
     await launchGoogleAuth(normalized);
     setQuickLoading(false);
   };
@@ -240,7 +243,7 @@ export const GoogleSignInScreen: React.FC<{ onBack: () => void }> = ({ onBack })
           className="p-4 rounded-2xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] space-y-3"
         >
           <div>
-            <div className="text-sm font-semibold">Already registered? Enter your Gmail</div>
+            <div className="text-sm font-semibold">Sign in directly with your Gmail</div>
             <p className="text-xs text-[var(--text-secondary)] mt-0.5">
               Loads all your chats, profile, stories &amp; database instantly.
             </p>
@@ -253,7 +256,7 @@ export const GoogleSignInScreen: React.FC<{ onBack: () => void }> = ({ onBack })
               onChange={(e) => {
                 setQuickEmail(e.target.value);
                 setError(null);
-                setNeedsRegMsg(null);
+                onClearExternalError?.();
               }}
               placeholder="example@gmail.com"
               className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
@@ -264,16 +267,19 @@ export const GoogleSignInScreen: React.FC<{ onBack: () => void }> = ({ onBack })
             disabled={loading || quickLoading}
             className="w-full py-2.5 rounded-xl border border-[#1E6FFF] text-[#1E6FFF] hover:bg-[#1E6FFF]/10 font-semibold text-sm transition cursor-pointer"
           >
-            {quickLoading ? 'Verifying...' : 'Login with Gmail'}
+            {quickLoading ? 'Connecting...' : 'Login with Gmail'}
           </button>
         </form>
 
-        {needsRegMsg && (
-          <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs">
-            {needsRegMsg}
-          </div>
+        {displayError && (
+          <ErrorAlert
+            message={displayError}
+            onDismiss={() => {
+              setError(null);
+              onClearExternalError?.();
+            }}
+          />
         )}
-        {error && <ErrorAlert message={error} onDismiss={() => setError(null)} />}
       </div>
     </div>
   );
