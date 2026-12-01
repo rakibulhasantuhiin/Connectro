@@ -332,6 +332,11 @@ object ConnectroNotificationManager {
 
         if (latestAvatar != null) {
             builder.setLargeIcon(latestAvatar)
+        } else {
+            val fallbackAvatar = buffer.lastOrNull()?.avatarBitmap
+            if (fallbackAvatar != null) {
+                builder.setLargeIcon(fallbackAvatar)
+            }
         }
 
         try {
