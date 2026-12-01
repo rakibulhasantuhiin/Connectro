@@ -120,10 +120,13 @@ export const GoogleSignInScreen: React.FC<{
   const [quickLoading, setQuickLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [popupBlockedHint, setPopupBlockedHint] = useState(false);
+
   const displayError = error || externalError || null;
 
   const launchGoogleAuth = async (loginHint?: string) => {
     setError(null);
+    setPopupBlockedHint(false);
     onClearExternalError?.();
     const provider = googleProvider;
     if (loginHint) {
@@ -133,7 +136,6 @@ export const GoogleSignInScreen: React.FC<{
     }
 
     try {
-      // Call signInWithPopup immediately inside the user click/submit event so browsers do not block the popup!
       const cred = await signInWithPopup(auth, provider);
       sessionStorage.removeItem('connectro_redirect_pending');
       if (cred.user.email) {
@@ -149,13 +151,10 @@ export const GoogleSignInScreen: React.FC<{
       const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
       if (code === 'auth/popup-blocked') {
-        sessionStorage.setItem('connectro_redirect_pending', '1');
-        try {
-          await signInWithRedirect(auth, provider);
-        } catch (redErr: unknown) {
-          sessionStorage.removeItem('connectro_redirect_pending');
-          setError(redErr instanceof Error ? redErr.message : 'Popup was blocked by your browser. Please allow popups and try again.');
-        }
+        setPopupBlockedHint(true);
+        setError(
+          'Your browser blocked the Google sign-in popup. Please allow popups for this site (click the popup icon in the address bar) and tap "Continue with Google" again.'
+        );
       } else if (code === 'auth/unauthorized-domain') {
         setError(
           `Domain "${window.location.hostname}" is not yet authorized in Firebase Auth. Add "${window.location.hostname}" under Firebase Console -> Authentication -> Settings -> Authorized domains.`
@@ -165,6 +164,18 @@ export const GoogleSignInScreen: React.FC<{
       } else {
         setError(msg);
       }
+    }
+  };
+
+  const handleExplicitRedirect = async () => {
+    setError(null);
+    onClearExternalError?.();
+    sessionStorage.setItem('connectro_redirect_pending', '1');
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (redErr: unknown) {
+      sessionStorage.removeItem('connectro_redirect_pending');
+      setError(redErr instanceof Error ? redErr.message : 'Redirect sign-in failed.');
     }
   };
 
@@ -276,9 +287,20 @@ export const GoogleSignInScreen: React.FC<{
             message={displayError}
             onDismiss={() => {
               setError(null);
+              setPopupBlockedHint(false);
               onClearExternalError?.();
             }}
           />
+        )}
+
+        {popupBlockedHint && (
+          <button
+            type="button"
+            onClick={handleExplicitRedirect}
+            className="w-full py-2.5 rounded-xl bg-[var(--bg-surface-variant)] hover:bg-[var(--bg-surface-variant)]/80 text-xs font-semibold text-[var(--text-primary)] transition cursor-pointer"
+          >
+            Still blocked? Try Redirect Sign-In instead
+          </button>
         )}
       </div>
     </div>
