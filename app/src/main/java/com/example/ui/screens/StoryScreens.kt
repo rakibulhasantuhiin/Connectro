@@ -1,0 +1,1324 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.example.data.MediaUtils
+import com.example.data.StoryStickerOverlay
+import com.example.data.StoryTextOverlay
+import com.example.data.StoryTextStyle
+import com.example.model.Story
+import com.example.model.StoryMediaType
+import com.example.model.UserProfile
+import com.example.ui.components.AvatarView
+import com.example.ui.components.ErrorBanner
+import com.example.ui.components.NameWithBadge
+import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.CyanPulse
+import com.example.viewmodel.ChatListViewModel
+import com.example.viewmodel.SocialViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.UUID
+import kotlin.math.roundToInt
+
+private val STORY_TEXT_COLORS = listOf(
+    Color.White,
+    Color(0xFF0F172A),
+    Color(0xFF38BDF8),
+    Color(0xFF2563EB),
+    Color(0xFFF43F5E),
+    Color(0xFFF59E0B),
+    Color(0xFF10B981),
+    Color(0xFFA855F7)
+)
+
+private val STORY_BADGE_STICKERS = listOf(
+    "VIBES ✨" to android.graphics.Color.parseColor("#FF2563EB"),
+    "LOVE ❤️" to android.graphics.Color.parseColor("#FFE11D48"),
+    "MOOD 🔥" to android.graphics.Color.parseColor("#FFEA580C"),
+    "TODAY 📍" to android.graphics.Color.parseColor("#FF0D9488"),
+    "NEW 🌟" to android.graphics.Color.parseColor("#FF7C3AED"),
+    "CHILL ☕" to android.graphics.Color.parseColor("#FF475569"),
+    "HELLO 👋" to android.graphics.Color.parseColor("#FF0284C7"),
+    "CELEBRATE 🎉" to android.graphics.Color.parseColor("#FFD97706")
+)
+
+private val STORY_EMOJI_STICKERS = listOf(
+    "❤️", "🔥", "😂", "😍", "✨", "🎉", "💯", "🥰",
+    "😎", "🙌", "👏", "🌟", "⚡", "🌈", "💫", "🎵",
+    "☕", "🌸", "🦋", "🚀", "🏆", "💬", "📸", "🫶",
+    "😭", "🤯", "🥳", "🤩", "💎", "🌙", "☀️", "🌊"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CreateStoryScreen(
+    currentUser: UserProfile,
+    chatListViewModel: ChatListViewModel,
+    onBack: () -> Unit,
+    onPublished: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    var selectedType by remember { mutableStateOf(StoryMediaType.IMAGE) }
+    var fullHdBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var videoData by remember { mutableStateOf("") }
+    var caption by remember { mutableStateOf("") }
+    var isPublishing by remember { mutableStateOf(false) }
+    var isDecoding by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var cropFill by remember { mutableStateOf(false) }
+    var hasAutoLaunchedPicker by rememberSaveable { mutableStateOf(false) }
+
+    val textOverlays = remember { mutableStateListOf<StoryTextOverlay>() }
+    val stickerOverlays = remember { mutableStateListOf<StoryStickerOverlay>() }
+    var selectedTextId by remember { mutableStateOf<String?>(null) }
+    var selectedStickerId by remember { mutableStateOf<String?>(null) }
+
+    var showTextEditor by remember { mutableStateOf(false) }
+    var editingTextId by remember { mutableStateOf<String?>(null) }
+    var editorTextValue by remember { mutableStateOf("") }
+    var editorTextColor by remember { mutableStateOf(Color.White) }
+    var editorTextStyle by remember { mutableStateOf(StoryTextStyle.PILL) }
+    var editorTextScale by remember { mutableFloatStateOf(1f) }
+    var showStickerSheet by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            fullHdBitmap?.recycle()
+            fullHdBitmap = null
+        }
+    }
+
+    val mediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                errorMsg = null
+                isDecoding = true
+                val mime = context.contentResolver.getType(uri).orEmpty()
+                if (mime.startsWith("video/")) {
+                    selectedType = StoryMediaType.VIDEO
+                    fullHdBitmap?.recycle()
+                    fullHdBitmap = null
+                    textOverlays.clear()
+                    stickerOverlays.clear()
+                    MediaUtils.encodeAttachment(context, uri, maxRawBytes = 560_000)
+                        .onSuccess { videoData = it.dataUriOrBase64 }
+                        .onFailure { errorMsg = "Short video must be under 560 KB to publish." }
+                } else {
+                    selectedType = StoryMediaType.IMAGE
+                    videoData = ""
+                    MediaUtils.decodeFullHdBitmap(context, uri, maxDimension = 1920)
+                        .onSuccess { bmp ->
+                            val previous = fullHdBitmap
+                            fullHdBitmap = bmp
+                            if (previous != null && previous != bmp) previous.recycle()
+                        }
+                        .onFailure { errorMsg = it.message ?: "Failed to load Full HD image" }
+                }
+                isDecoding = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasAutoLaunchedPicker && fullHdBitmap == null && videoData.isBlank()) {
+            hasAutoLaunchedPicker = true
+            mediaPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+            )
+        }
+    }
+
+    fun openNewTextEditor() {
+        editingTextId = null
+        editorTextValue = ""
+        editorTextColor = Color.White
+        editorTextStyle = StoryTextStyle.PILL
+        editorTextScale = 1f
+        showTextEditor = true
+    }
+
+    fun openEditTextEditor(overlay: StoryTextOverlay) {
+        editingTextId = overlay.id
+        editorTextValue = overlay.text
+        editorTextColor = Color(overlay.colorArgb)
+        editorTextStyle = overlay.style
+        editorTextScale = overlay.scale
+        showTextEditor = true
+    }
+
+    val hasMedia = (selectedType == StoryMediaType.IMAGE && fullHdBitmap != null) ||
+        (selectedType == StoryMediaType.VIDEO && videoData.isNotBlank())
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF070B14))
+    ) {
+        if (!hasMedia) {
+            // Sleek Full-Screen Story Studio Empty Landing
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF0B162C), Color(0xFF070B14), Color(0xFF0F172A))
+                        )
+                    )
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.12f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                if (currentUser.isPrivateAccount()) Icons.Filled.Lock else Icons.Filled.Public,
+                                contentDescription = null,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (currentUser.isPrivateAccount()) "Followers Only • 24h" else "Public • 24h",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .widthIn(max = 360.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(92.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(CobaltPrimary, CyanPulse)))
+                            .clickable {
+                                mediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            }
+                            .testTag("story_media_picker"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isDecoding) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                        } else {
+                            Icon(
+                                Icons.Filled.AddPhotoAlternate,
+                                contentDescription = "Select story media",
+                                tint = Color.White,
+                                modifier = Modifier.size(40.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        text = "Create a Full HD Story",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Select a photo to customize full-screen with draggable text, expressive stickers, and crisp Full HD quality.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.74f),
+                        textAlign = TextAlign.Center
+                    )
+                    if (errorMsg != null) {
+                        Spacer(Modifier.height(14.dp))
+                        ErrorBanner(errorMsg!!)
+                    }
+                    Spacer(Modifier.height(24.dp))
+                    Button(
+                        onClick = {
+                            mediaPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                            )
+                        },
+                        enabled = !isDecoding,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Choose Photo or Video", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        } else {
+            // Full-Screen Interactive Story Editor Canvas
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        selectedTextId = null
+                        selectedStickerId = null
+                    }
+            ) {
+                val canvasWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                val canvasHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+
+                if (selectedType == StoryMediaType.IMAGE && fullHdBitmap != null) {
+                    val previewBitmap = remember(fullHdBitmap) { fullHdBitmap!!.asImageBitmap() }
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = "Full HD Story Canvas",
+                        contentScale = if (cropFill) ContentScale.Crop else ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Sticker Overlays Layer
+                    stickerOverlays.forEach { sticker ->
+                        val isSelected = selectedStickerId == sticker.id
+                        val centerX = sticker.xFraction * canvasWidthPx
+                        val centerY = sticker.yFraction * canvasHeightPx
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (centerX - with(density) { 48.dp.toPx() }).roundToInt(),
+                                        (centerY - with(density) { 36.dp.toPx() }).roundToInt()
+                                    )
+                                }
+                                .pointerInput(sticker.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            selectedStickerId = sticker.id
+                                            selectedTextId = null
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val idx = stickerOverlays.indexOfFirst { it.id == sticker.id }
+                                            if (idx >= 0) {
+                                                val cur = stickerOverlays[idx]
+                                                stickerOverlays[idx] = cur.copy(
+                                                    xFraction = (cur.xFraction + dragAmount.x / canvasWidthPx).coerceIn(0.08f, 0.92f),
+                                                    yFraction = (cur.yFraction + dragAmount.y / canvasHeightPx).coerceIn(0.12f, 0.86f)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                                .clickable {
+                                    selectedStickerId = sticker.id
+                                    selectedTextId = null
+                                }
+                                .then(
+                                    if (isSelected) {
+                                        Modifier
+                                            .border(1.5.dp, CyanPulse, RoundedCornerShape(14.dp))
+                                            .padding(6.dp)
+                                    } else {
+                                        Modifier.padding(6.dp)
+                                    }
+                                )
+                        ) {
+                            if (sticker.isBadge) {
+                                Surface(
+                                    color = Color(sticker.badgeColorArgb),
+                                    shape = RoundedCornerShape(50),
+                                    shadowElevation = 6.dp
+                                ) {
+                                    Text(
+                                        text = sticker.content,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = (18f * sticker.scale).sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = sticker.content,
+                                    fontSize = (42f * sticker.scale).sp
+                                )
+                            }
+                        }
+                    }
+
+                    // Text Overlays Layer
+                    textOverlays.forEach { overlay ->
+                        val isSelected = selectedTextId == overlay.id
+                        val centerX = overlay.xFraction * canvasWidthPx
+                        val centerY = overlay.yFraction * canvasHeightPx
+                        val textColor = Color(overlay.colorArgb)
+                        val isLightText = (0.299f * textColor.red + 0.587f * textColor.green + 0.114f * textColor.blue) > 0.55f
+
+                        Box(
+                            modifier = Modifier
+                                .offset {
+                                    IntOffset(
+                                        (centerX - with(density) { 120.dp.toPx() }).roundToInt(),
+                                        (centerY - with(density) { 28.dp.toPx() }).roundToInt()
+                                    )
+                                }
+                                .widthIn(min = 120.dp, max = 260.dp)
+                                .pointerInput(overlay.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            selectedTextId = overlay.id
+                                            selectedStickerId = null
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val idx = textOverlays.indexOfFirst { it.id == overlay.id }
+                                            if (idx >= 0) {
+                                                val cur = textOverlays[idx]
+                                                textOverlays[idx] = cur.copy(
+                                                    xFraction = (cur.xFraction + dragAmount.x / canvasWidthPx).coerceIn(0.08f, 0.92f),
+                                                    yFraction = (cur.yFraction + dragAmount.y / canvasHeightPx).coerceIn(0.12f, 0.86f)
+                                                )
+                                            }
+                                        }
+                                    )
+                                }
+                                .clickable {
+                                    if (isSelected) {
+                                        openEditTextEditor(overlay)
+                                    } else {
+                                        selectedTextId = overlay.id
+                                        selectedStickerId = null
+                                    }
+                                }
+                                .then(
+                                    if (isSelected) {
+                                        Modifier
+                                            .border(1.5.dp, CyanPulse, RoundedCornerShape(14.dp))
+                                            .padding(4.dp)
+                                    } else {
+                                        Modifier.padding(4.dp)
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val bgColor = when (overlay.style) {
+                                StoryTextStyle.CLASSIC -> Color.Transparent
+                                StoryTextStyle.PILL -> if (isLightText) Color(0xEB121622) else Color(0xF2FFFFFF)
+                                StoryTextStyle.TRANSLUCENT -> Color(0x960A0E18)
+                                StoryTextStyle.NEON -> Color(0x66000000)
+                            }
+                            Surface(
+                                color = bgColor,
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = if (overlay.style == StoryTextStyle.CLASSIC) 0.dp else 4.dp
+                            ) {
+                                Text(
+                                    text = overlay.text,
+                                    color = textColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (21f * overlay.scale).sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF0F172A)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Filled.EmojiEmotions,
+                                contentDescription = null,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(56.dp)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = "Video clip ready to share",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Top Studio Toolbar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent))
+                        )
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Close editor", tint = Color.White)
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (selectedType == StoryMediaType.IMAGE) {
+                            IconButton(
+                                onClick = { openNewTextEditor() },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.5f))
+                                    .testTag("story_add_text_button")
+                            ) {
+                                Icon(Icons.Filled.TextFields, contentDescription = "Add text", tint = Color.White)
+                            }
+                            IconButton(
+                                onClick = { showStickerSheet = true },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.5f))
+                                    .testTag("story_add_sticker_button")
+                            ) {
+                                Icon(Icons.Filled.EmojiEmotions, contentDescription = "Add sticker", tint = Color.White)
+                            }
+                            IconButton(
+                                onClick = { cropFill = !cropFill },
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.5f))
+                            ) {
+                                Icon(Icons.Filled.AspectRatio, contentDescription = "Toggle fit or fill", tint = Color.White)
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                mediaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                                )
+                            },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.5f))
+                                .testTag("story_media_picker")
+                        ) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = "Change media", tint = Color.White)
+                        }
+                    }
+                }
+
+                // Floating Selection Controls Pill (Resize / Edit / Delete active overlay)
+                val activeText = textOverlays.firstOrNull { it.id == selectedTextId }
+                val activeSticker = stickerOverlays.firstOrNull { it.id == selectedStickerId }
+                if (!showTextEditor && (activeText != null || activeSticker != null)) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 64.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            IconButton(onClick = {
+                                if (activeText != null) {
+                                    val i = textOverlays.indexOfFirst { it.id == activeText.id }
+                                    if (i >= 0) textOverlays[i] = activeText.copy(scale = (activeText.scale - 0.15f).coerceAtLeast(0.6f))
+                                } else if (activeSticker != null) {
+                                    val i = stickerOverlays.indexOfFirst { it.id == activeSticker.id }
+                                    if (i >= 0) stickerOverlays[i] = activeSticker.copy(scale = (activeSticker.scale - 0.15f).coerceAtLeast(0.6f))
+                                }
+                            }) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Smaller", tint = Color.White)
+                            }
+                            IconButton(onClick = {
+                                if (activeText != null) {
+                                    val i = textOverlays.indexOfFirst { it.id == activeText.id }
+                                    if (i >= 0) textOverlays[i] = activeText.copy(scale = (activeText.scale + 0.15f).coerceAtMost(2.0f))
+                                } else if (activeSticker != null) {
+                                    val i = stickerOverlays.indexOfFirst { it.id == activeSticker.id }
+                                    if (i >= 0) stickerOverlays[i] = activeSticker.copy(scale = (activeSticker.scale + 0.15f).coerceAtMost(2.2f))
+                                }
+                            }) {
+                                Icon(Icons.Filled.Add, contentDescription = "Larger", tint = Color.White)
+                            }
+                            if (activeText != null) {
+                                IconButton(onClick = { openEditTextEditor(activeText) }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Edit text", tint = CyanPulse)
+                                }
+                            }
+                            IconButton(onClick = {
+                                if (activeText != null) {
+                                    textOverlays.removeAll { it.id == activeText.id }
+                                    selectedTextId = null
+                                } else if (activeSticker != null) {
+                                    stickerOverlays.removeAll { it.id == activeSticker.id }
+                                    selectedStickerId = null
+                                }
+                            }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Remove overlay", tint = Color(0xFFF87171))
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Caption & Share Bar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)))
+                        )
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    if (errorMsg != null) {
+                        ErrorBanner(errorMsg!!, modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = caption,
+                            onValueChange = { caption = it.take(300) },
+                            placeholder = { Text("Add a caption...", color = Color.White.copy(alpha = 0.65f)) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = CyanPulse,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.35f),
+                                focusedContainerColor = Color.Black.copy(alpha = 0.45f),
+                                unfocusedContainerColor = Color.Black.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                isPublishing = true
+                                errorMsg = null
+                                selectedTextId = null
+                                selectedStickerId = null
+                                if (selectedType == StoryMediaType.IMAGE && fullHdBitmap != null) {
+                                    chatListViewModel.publishFullHdStoryImage(
+                                        author = currentUser,
+                                        sourceBitmap = fullHdBitmap!!,
+                                        textOverlays = textOverlays.toList(),
+                                        stickerOverlays = stickerOverlays.toList(),
+                                        caption = caption
+                                    ) { res ->
+                                        isPublishing = false
+                                        res.onSuccess { onPublished() }
+                                            .onFailure { errorMsg = it.message ?: "Failed to publish story" }
+                                    }
+                                } else {
+                                    chatListViewModel.createStory(currentUser, selectedType, videoData, caption) { res ->
+                                        isPublishing = false
+                                        res.onSuccess { onPublished() }
+                                            .onFailure { errorMsg = it.message ?: "Failed to publish story" }
+                                    }
+                                }
+                            },
+                            enabled = !isPublishing && !isDecoding,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = CobaltPrimary),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("publish_story_button")
+                        ) {
+                            if (isPublishing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = Color.White)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Share", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Full HD quality • Tap Aa for text or 😊 for stickers • Drag to move",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
+            }
+        }
+
+        // Full-Screen Text Overlay Composer
+        if (showTextEditor) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.82f))
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { showTextEditor = false }) {
+                        Text("Cancel", color = Color.White)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StoryTextStyle.entries.forEach { st ->
+                            FilterChip(
+                                selected = editorTextStyle == st,
+                                onClick = { editorTextStyle = st },
+                                label = { Text(st.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            val clean = editorTextValue.trim()
+                            if (clean.isNotEmpty()) {
+                                val targetId = editingTextId
+                                if (targetId != null) {
+                                    val idx = textOverlays.indexOfFirst { it.id == targetId }
+                                    if (idx >= 0) {
+                                        textOverlays[idx] = textOverlays[idx].copy(
+                                            text = clean,
+                                            colorArgb = editorTextColor.toArgb(),
+                                            style = editorTextStyle,
+                                            scale = editorTextScale
+                                        )
+                                    }
+                                } else {
+                                    val newId = "txt_${UUID.randomUUID().toString().take(8)}"
+                                    textOverlays.add(
+                                        StoryTextOverlay(
+                                            id = newId,
+                                            text = clean,
+                                            colorArgb = editorTextColor.toArgb(),
+                                            style = editorTextStyle,
+                                            scale = editorTextScale,
+                                            xFraction = 0.5f,
+                                            yFraction = 0.42f
+                                        )
+                                    )
+                                    selectedTextId = newId
+                                }
+                            }
+                            showTextEditor = false
+                        }
+                    ) {
+                        Text("Done")
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BasicTextField(
+                        value = editorTextValue,
+                        onValueChange = { editorTextValue = it.take(140) },
+                        textStyle = TextStyle(
+                            color = editorTextColor,
+                            fontSize = (24f * editorTextScale).sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        ),
+                        cursorBrush = SolidColor(CyanPulse),
+                        decorationBox = { inner ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        when (editorTextStyle) {
+                                            StoryTextStyle.CLASSIC -> Color.Transparent
+                                            StoryTextStyle.PILL -> Color(0xEB121622)
+                                            StoryTextStyle.TRANSLUCENT -> Color(0x960A0E18)
+                                            StoryTextStyle.NEON -> Color(0x55000000)
+                                        }
+                                    )
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (editorTextValue.isEmpty()) {
+                                    Text(
+                                        text = "Type story text...",
+                                        color = Color.White.copy(alpha = 0.45f),
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                inner()
+                            }
+                        }
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                    ) {
+                        STORY_TEXT_COLORS.forEach { c ->
+                            val active = c == editorTextColor
+                            Box(
+                                modifier = Modifier
+                                    .size(if (active) 36.dp else 30.dp)
+                                    .clip(CircleShape)
+                                    .background(c)
+                                    .border(
+                                        width = if (active) 3.dp else 1.5.dp,
+                                        color = if (active) CyanPulse else Color.White,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { editorTextColor = c }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Text("Size", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        Spacer(Modifier.width(10.dp))
+                        Slider(
+                            value = editorTextScale,
+                            onValueChange = { editorTextScale = it },
+                            valueRange = 0.7f..1.8f,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showStickerSheet) {
+        ModalBottomSheet(onDismissRequest = { showStickerSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+            ) {
+                Text("Stickers & Mood Badges", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    STORY_BADGE_STICKERS.forEach { (label, argb) ->
+                        Surface(
+                            color = Color(argb),
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    val newId = "stk_${UUID.randomUUID().toString().take(8)}"
+                                    stickerOverlays.add(
+                                        StoryStickerOverlay(
+                                            id = newId,
+                                            content = label,
+                                            isBadge = true,
+                                            badgeColorArgb = argb,
+                                            xFraction = 0.5f,
+                                            yFraction = 0.52f
+                                        )
+                                    )
+                                    selectedStickerId = newId
+                                    showStickerSheet = false
+                                }
+                        ) {
+                            Text(
+                                text = label,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Text("Emojis", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(6),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.height(250.dp)
+                ) {
+                    items(STORY_EMOJI_STICKERS) { emoji ->
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val newId = "stk_${UUID.randomUUID().toString().take(8)}"
+                                    stickerOverlays.add(
+                                        StoryStickerOverlay(
+                                            id = newId,
+                                            content = emoji,
+                                            isBadge = false,
+                                            xFraction = 0.5f,
+                                            yFraction = 0.52f
+                                        )
+                                    )
+                                    selectedStickerId = newId
+                                    showStickerSheet = false
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(emoji, fontSize = 28.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StoriesViewerScreen(
+    stories: List<Story>,
+    initialIndex: Int,
+    currentUser: UserProfile,
+    socialViewModel: SocialViewModel,
+    onClose: () -> Unit,
+    onOpenUserProfile: (String) -> Unit
+) {
+    val context = LocalContext.current
+    if (stories.isEmpty()) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
+    var index by remember { mutableIntStateOf(initialIndex.coerceIn(0, stories.lastIndex)) }
+    val currentStory = stories[index]
+    var progress by remember(index) { mutableFloatStateOf(0f) }
+    var showViewersSheet by remember { mutableStateOf(false) }
+    val viewers by socialViewModel.storyViewers.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(currentStory.id) {
+        socialViewModel.recordStoryView(currentStory, currentUser)
+        if (currentStory.userId == currentUser.uid) {
+            socialViewModel.loadStoryViewers(currentStory.id)
+        }
+        progress = 0f
+        while (progress < 1f) {
+            delay(60L)
+            if (isResumed && !showViewersSheet) {
+                progress += 0.012f
+            }
+        }
+        if (index < stories.lastIndex) {
+            index++
+        } else {
+            onClose()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        if (StoryMediaType.safeValueOf(currentStory.mediaType) == StoryMediaType.VIDEO) {
+            val videoFile = remember(currentStory.id) {
+                MediaUtils.writeBase64ToTempFile(context, currentStory.mediaData, "story_${currentStory.id}.mp4")
+            }
+            if (videoFile != null) {
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setVideoURI(Uri.fromFile(videoFile))
+                            setOnPreparedListener { mp ->
+                                mp.isLooping = true
+                                start()
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else if (currentStory.mediaData.startsWith("http://") || currentStory.mediaData.startsWith("https://")) {
+            AsyncImage(
+                model = currentStory.mediaData,
+                contentDescription = "Full HD Story photo",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val bmp = remember(currentStory.mediaData) {
+                MediaUtils.decodeBase64ToImageBitmap(currentStory.mediaData)
+            }
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = "Story photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // Left / right tap navigation zones
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .clickable {
+                        if (index > 0) index--
+                    }
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .clickable {
+                        if (index < stories.lastIndex) index++ else onClose()
+                    }
+            )
+        }
+
+        // Top overlay: progress bars + clickable author info
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)))
+                .padding(14.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                stories.forEachIndexed { idx, _ ->
+                    LinearProgressIndicator(
+                        progress = {
+                            when {
+                                idx < index -> 1f
+                                idx == index -> progress
+                                else -> 0f
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.dp),
+                        color = Color.White,
+                        trackColor = Color.White.copy(alpha = 0.35f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable {
+                            onOpenUserProfile(currentStory.userId)
+                        }
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
+                        .testTag("story_author_profile_button")
+                ) {
+                    AvatarView(
+                        avatarData = currentStory.authorAvatar,
+                        displayName = currentStory.authorName,
+                        size = 40.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                        NameWithBadge(
+                            name = currentStory.authorName,
+                            verified = currentStory.authorVerified,
+                            color = Color.White,
+                            textStyle = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "@${currentStory.authorUsername} • ${formatTimestamp(currentStory.createdAt)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.8f)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "Profile",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (currentStory.userId == currentUser.uid) {
+                    IconButton(onClick = {
+                        socialViewModel.deleteStory(currentStory.id, onDeleted = onClose)
+                    }) {
+                        Icon(Icons.Filled.Delete, contentDescription = "Delete story", tint = Color.White)
+                    }
+                }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close story", tint = Color.White)
+                }
+            }
+        }
+
+        // Bottom overlay: caption + viewers trigger for owner
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
+                .padding(18.dp)
+        ) {
+            if (currentStory.caption.isNotBlank()) {
+                Text(
+                    text = currentStory.caption,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+            if (currentStory.userId == currentUser.uid) {
+                OutlinedButton(
+                    onClick = {
+                        socialViewModel.loadStoryViewers(currentStory.id)
+                        showViewersSheet = true
+                    }
+                ) {
+                    Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(6.dp))
+                    Text("${viewers.size} Viewers", color = Color.White)
+                }
+            }
+        }
+    }
+
+    if (showViewersSheet) {
+        ModalBottomSheet(onDismissRequest = { showViewersSheet = false }) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text("Story Viewers (${viewers.size})", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(12.dp))
+                if (viewers.isEmpty()) {
+                    Text(
+                        "No viewers yet.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 24.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.height(260.dp)) {
+                        items(viewers, key = { it.id }) { viewer ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showViewersSheet = false
+                                        onOpenUserProfile(viewer.viewerId)
+                                    }
+                                    .padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AvatarView(
+                                    avatarData = viewer.viewerAvatar,
+                                    displayName = viewer.viewerName,
+                                    size = 40.dp
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(viewer.viewerName, style = MaterialTheme.typography.titleSmall)
+                                    Text("@${viewer.viewerUsername}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                Text(formatTimestamp(viewer.viewedAt), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

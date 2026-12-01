@@ -1,0 +1,244 @@
+package com.example.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.ChatRepository
+import com.example.data.UserRepository
+import com.example.data.unwrapFirestoreMessage
+import com.example.model.Chat
+import com.example.model.Message
+import com.example.model.MessageType
+import com.example.model.UiState
+import com.example.model.UserProfile
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class ChatDetailViewModel(
+    private val chatRepo: ChatRepository,
+    private val userRepo: UserRepository,
+    val chatId: String,
+    val currentUserId: String
+) : ViewModel() {
+
+    val chatState: StateFlow<Chat?> = chatRepo.observeChat(chatId)
+        .catch { emit(null) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _olderMessages = MutableStateFlow<List<Message>>(emptyList())
+    private val _hasMoreOlder = MutableStateFlow(true)
+    val hasMoreOlder: StateFlow<Boolean> = _hasMoreOlder.asStateFlow()
+
+    private val _loadingOlder = MutableStateFlow(false)
+    val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
+
+    private val _memberProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    val memberProfiles: StateFlow<Map<String, UserProfile>> = _memberProfiles.asStateFlow()
+
+    private val _replyTo = MutableStateFlow<Message?>(null)
+    val replyTo: StateFlow<Message?> = _replyTo.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _actionError = MutableStateFlow<String?>(null)
+    val actionError: StateFlow<String?> = _actionError.asStateFlow()
+
+    private var typingResetJob: Job? = null
+
+    val messagesState: StateFlow<UiState<List<Message>>> = combine(
+        chatRepo.observeLatestMessages(chatId, currentUserId, pageSize = 30),
+        _olderMessages
+    ) { latest, older ->
+        val merged = (latest + older).distinctBy { it.id }
+        UiState.Success(merged) as UiState<List<Message>>
+    }.catch { error ->
+        emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load messages")))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    init {
+        viewModelScope.launch {
+            chatState.collect { chat ->
+                if (chat != null) {
+                    val missing = chat.memberUids.filter { !_memberProfiles.value.containsKey(it) }
+                    if (missing.isNotEmpty()) {
+                        _memberProfiles.value = _memberProfiles.value + userRepo.getUsersByIds(missing)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            messagesState.collect { state ->
+                if (state is UiState.Success && state.data.isNotEmpty()) {
+                    chatRepo.markChatSeen(chatId, state.data)
+                }
+            }
+        }
+    }
+
+    fun loadMoreOlderMessages(currentMessages: List<Message>) {
+        if (_loadingOlder.value || !_hasMoreOlder.value) return
+        val lastId = currentMessages.lastOrNull()?.id ?: return
+        viewModelScope.launch {
+            _loadingOlder.value = true
+            chatRepo.loadOlderMessages(chatId, currentUserId, lastId, pageSize = 30)
+                .onSuccess { older ->
+                    if (older.size < 30) _hasMoreOlder.value = false
+                    _olderMessages.value = (_olderMessages.value + older).distinctBy { it.id }
+                }
+                .onFailure { err ->
+                    _actionError.value = err.message ?: "Failed to load older messages"
+                }
+            _loadingOlder.value = false
+        }
+    }
+
+    fun setReplyTarget(message: Message?) {
+        _replyTo.value = message
+    }
+
+    fun setSearchQuery(q: String) {
+        _searchQuery.value = q
+    }
+
+    fun onTypingChanged(text: String) {
+        typingResetJob?.cancel()
+        if (text.isNotBlank()) {
+            viewModelScope.launch { chatRepo.setTyping(chatId, true) }
+            typingResetJob = viewModelScope.launch {
+                delay(3500L)
+                chatRepo.setTyping(chatId, false)
+            }
+        } else {
+            viewModelScope.launch { chatRepo.setTyping(chatId, false) }
+        }
+    }
+
+    fun sendText(sender: UserProfile, text: String) {
+        val chat = chatState.value ?: return
+        viewModelScope.launch {
+            chatRepo.setTyping(chatId, false)
+            chatRepo.sendMessage(
+                chat = chat,
+                sender = sender,
+                type = MessageType.TEXT,
+                text = text,
+                replyTo = _replyTo.value
+            ).onSuccess {
+                _replyTo.value = null
+            }.onFailure { err ->
+                _actionError.value = err.message ?: "Failed to send message"
+            }
+        }
+    }
+
+    fun sendVoice(sender: UserProfile, audioBytes: ByteArray, durationMs: Long, waveform: List<Long>) {
+        val chat = chatState.value ?: return
+        viewModelScope.launch {
+            val storageRepo = com.example.data.StorageRepository()
+            storageRepo.uploadVoiceMessage(chat.id, audioBytes)
+                .onSuccess { downloadUrl ->
+                    chatRepo.sendMessage(
+                        chat = chat,
+                        sender = sender,
+                        type = MessageType.VOICE,
+                        text = "Voice message",
+                        mediaData = downloadUrl,
+                        mediaMimeType = "audio/mp4",
+                        mediaSizeBytes = audioBytes.size.toLong(),
+                        audioDurationMs = durationMs,
+                        waveform = waveform,
+                        replyTo = _replyTo.value
+                    ).onSuccess {
+                        _replyTo.value = null
+                    }.onFailure { err ->
+                        _actionError.value = err.message ?: "Failed to send voice message"
+                    }
+                }
+                .onFailure { err ->
+                    _actionError.value = err.message ?: "Failed to upload voice message to Firebase Storage"
+                }
+        }
+    }
+
+    fun sendImage(sender: UserProfile, dataUri: String, sizeBytes: Long) {
+        val chat = chatState.value ?: return
+        viewModelScope.launch {
+            chatRepo.sendMessage(
+                chat = chat,
+                sender = sender,
+                type = MessageType.IMAGE,
+                text = "Photo",
+                mediaData = dataUri,
+                mediaMimeType = "image/jpeg",
+                mediaSizeBytes = sizeBytes,
+                replyTo = _replyTo.value
+            ).onSuccess {
+                _replyTo.value = null
+            }.onFailure { err ->
+                _actionError.value = err.message ?: "Failed to send photo"
+            }
+        }
+    }
+
+    fun sendFile(sender: UserProfile, base64: String, fileName: String, mimeType: String, sizeBytes: Long) {
+        val chat = chatState.value ?: return
+        viewModelScope.launch {
+            chatRepo.sendMessage(
+                chat = chat,
+                sender = sender,
+                type = MessageType.FILE,
+                text = fileName,
+                mediaData = base64,
+                mediaMimeType = mimeType,
+                fileName = fileName,
+                mediaSizeBytes = sizeBytes,
+                replyTo = _replyTo.value
+            ).onSuccess {
+                _replyTo.value = null
+            }.onFailure { err ->
+                _actionError.value = err.message ?: "Failed to send file"
+            }
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        viewModelScope.launch {
+            chatRepo.deleteMessage(chatId, messageId)
+                .onFailure { err -> _actionError.value = err.message ?: "Failed to delete message" }
+        }
+    }
+
+    fun blockUser(target: UserProfile, onBlocked: () -> Unit) {
+        viewModelScope.launch {
+            userRepo.blockUser(target)
+                .onSuccess { onBlocked() }
+                .onFailure { err -> _actionError.value = err.message ?: "Failed to block user" }
+        }
+    }
+
+    fun reportUser(target: UserProfile, reason: String, details: String, messageId: String = "", onReported: () -> Unit) {
+        viewModelScope.launch {
+            chatRepo.reportUser(
+                reportedUid = target.uid,
+                reportedUsername = target.username,
+                reason = reason,
+                details = details,
+                chatId = chatId,
+                messageId = messageId
+            ).onSuccess { onReported() }
+                .onFailure { err -> _actionError.value = err.message ?: "Failed to submit report" }
+        }
+    }
+
+    fun clearError() {
+        _actionError.value = null
+    }
+}

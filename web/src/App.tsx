@@ -1,0 +1,816 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { getRedirectResult, onAuthStateChanged, type User as FirebaseUser } from 'firebase/auth';
+import {
+  Bell,
+  CloudOff,
+  MessageSquare,
+  Plus,
+  Search,
+  Settings,
+  Users,
+  X
+} from 'lucide-react';
+import { auth } from './services/firebase';
+import {
+  checkIsAdmin,
+  createGroupChat,
+  ensureUserBootstrap,
+  getUsersByIds,
+  loadFollowedPrivateStories,
+  observeChatMembers,
+  observeChats,
+  observeOwnStories,
+  observePublicStories,
+  observeUser,
+  searchDiscoverableUsers,
+  updatePresence
+} from './services/connectroService';
+import { WebCallController, type WebCallState } from './services/webCallManager';
+import {
+  type Chat,
+  type ChatMember,
+  type Story,
+  type ThemeMode,
+  type UserProfile,
+  formatTimestamp,
+  isActuallyOnline,
+  tsToMillis
+} from './types/models';
+import {
+  BannedScreen,
+  GoogleSignInScreen,
+  ProfileSetupForm,
+  WelcomeScreen
+} from './components/AuthScreens';
+import { CallOverlay } from './components/CallOverlay';
+import { ChatDetailPane } from './components/ChatDetailPane';
+import { AvatarView, LoadingSpinner, VerifiedBadge } from './components/CommonUi';
+import { PeoplePane, SettingsAndProfilePane, AdminPane } from './components/SocialAndSettingsPanes';
+import {
+  CreateStoryStudioModal,
+  StoriesTray,
+  StoryViewerModal
+} from './components/StoriesView';
+import { UserProfileModal } from './components/UserProfileModal';
+
+const THEME_KEY = 'connectro_theme_mode';
+const LOW_DATA_KEY = 'connectro_low_data_mode';
+
+export function App() {
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(true);
+
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  const [themeMode, setThemeMode] = useState<ThemeMode>(
+    () => (localStorage.getItem(THEME_KEY) as ThemeMode) || 'SYSTEM'
+  );
+  const [lowDataMode, setLowDataMode] = useState<boolean>(
+    () => localStorage.getItem(LOW_DATA_KEY) === 'true'
+  );
+  const [isOnlineNet, setIsOnlineNet] = useState<boolean>(() => navigator.onLine);
+
+  const [mainTab, setMainTab] = useState<'CHATS' | 'PEOPLE' | 'SETTINGS'>('CHATS');
+  const [showAdmin, setShowAdmin] = useState(false);
+  const [selectedChatId, setSelectedChatId] = useState<string | null>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('chat');
+  });
+  const [viewingProfileUid, setViewingProfileUid] = useState<string | null>(null);
+
+  // Conversations & Stories
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [chatMembers, setChatMembers] = useState<Record<string, ChatMember>>({});
+  const [usersCache, setUsersCache] = useState<Record<string, UserProfile>>({});
+  const [chatSearch, setChatSearch] = useState('');
+  const [publicStories, setPublicStories] = useState<Story[]>([]);
+  const [ownStories, setOwnStories] = useState<Story[]>([]);
+  const [followedStories, setFollowedStories] = useState<Story[]>([]);
+  const [showCreateStory, setShowCreateStory] = useState(false);
+  const [viewingStoryOwnerUid, setViewingStoryOwnerUid] = useState<string | null>(null);
+  const [showNewGroup, setShowNewGroup] = useState(false);
+
+  // Toast alert for incoming message in another chat
+  const [toastMsg, setToastMsg] = useState<{ title: string; body: string; chatId: string } | null>(null);
+  const lastChatSummaryRef = useRef<Record<string, string>>({});
+
+  // WebRTC Voice Call controller
+  const [activeCall, setActiveCall] = useState<WebCallState | null>(null);
+  const callControllerRef = useRef<WebCallController | null>(null);
+  if (!callControllerRef.current) {
+    callControllerRef.current = new WebCallController(setActiveCall);
+  }
+
+  const sessionIdRef = useRef(`web_${Math.random().toString(36).slice(2, 10)}`);
+
+  // Theme application
+  useEffect(() => {
+    localStorage.setItem(THEME_KEY, themeMode);
+    const apply = () => {
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const isDark = themeMode === 'DARK' || (themeMode === 'SYSTEM' && prefersDark);
+      document.documentElement.classList.toggle('dark', isDark);
+    };
+    apply();
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, [themeMode]);
+
+  useEffect(() => {
+    localStorage.setItem(LOW_DATA_KEY, String(lowDataMode));
+  }, [lowDataMode]);
+
+  // Network listeners + Service Worker messages
+  useEffect(() => {
+    const onOnline = () => setIsOnlineNet(true);
+    const onOffline = () => setIsOnlineNet(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const onSwMessage = (ev: MessageEvent) => {
+      if (ev.data?.type === 'OPEN_CHAT' && ev.data?.chatId) {
+        setSelectedChatId(ev.data.chatId);
+        setMainTab('CHATS');
+      }
+    };
+    navigator.serviceWorker?.addEventListener('message', onSwMessage);
+
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      navigator.serviceWorker?.removeEventListener('message', onSwMessage);
+    };
+  }, []);
+
+  // Auth listener
+  useEffect(() => {
+    getRedirectResult(auth).catch(() => {});
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      setAuthReady(true);
+      if (user) {
+        setProfileLoading(true);
+        try {
+          await ensureUserBootstrap(user);
+          const adminOk = await checkIsAdmin(user.uid);
+          setIsAdmin(adminOk);
+        } catch {}
+        setProfileLoading(false);
+      } else {
+        setUserProfile(null);
+        setIsAdmin(false);
+        setShowAdmin(false);
+        setSelectedChatId(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Observe user profile
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const unsub = observeUser(firebaseUser.uid, (prof) => {
+      setUserProfile(prof);
+      if (prof) {
+        setUsersCache((prev) => ({ ...prev, [prof.uid]: prof }));
+      }
+    });
+    return unsub;
+  }, [firebaseUser]);
+
+  // Presence heartbeat + Calls listener + Chats/Stories listeners
+  useEffect(() => {
+    if (!userProfile || !userProfile.profileCompleted || userProfile.banned) return;
+    const uid = userProfile.uid;
+    const sessionId = sessionIdRef.current;
+
+    updatePresence(true, sessionId);
+    const hb = window.setInterval(() => {
+      if (!document.hidden) updatePresence(true, sessionId);
+    }, 25_000);
+
+    const onVis = () => {
+      updatePresence(!document.hidden, sessionId);
+    };
+    const onUnload = () => {
+      updatePresence(false, sessionId);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('beforeunload', onUnload);
+
+    callControllerRef.current?.observeIncomingCalls(uid);
+
+    const unsubChats = observeChats(uid, async (chatList) => {
+      setChats(chatList);
+      const memberIds = chatList.flatMap((c) => c.memberUids);
+      const missing = memberIds.filter((id) => id && !usersCache[id]);
+      if (missing.length > 0) {
+        const fetched = await getUsersByIds(missing);
+        setUsersCache((prev) => ({ ...prev, ...fetched }));
+      }
+    });
+
+    const unsubMembers = observeChatMembers(uid, setChatMembers);
+    const unsubPubStories = observePublicStories(setPublicStories);
+    const unsubOwnStories = observeOwnStories(uid, setOwnStories);
+    loadFollowedPrivateStories(uid).then(setFollowedStories).catch(() => {});
+
+    return () => {
+      clearInterval(hb);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('beforeunload', onUnload);
+      updatePresence(false, sessionId);
+      callControllerRef.current?.stopObservingIncoming();
+      unsubChats();
+      unsubMembers();
+      unsubPubStories();
+      unsubOwnStories();
+    };
+  }, [userProfile?.uid, userProfile?.profileCompleted, userProfile?.banned]);
+
+  // Real-time Browser + In-App Toast notifications for new messages
+  useEffect(() => {
+    if (!userProfile) return;
+    for (const chat of chats) {
+      const key = `${tsToMillis(chat.lastMessageAt)}_${chat.lastMessageText}`;
+      const prev = lastChatSummaryRef.current[chat.id];
+      lastChatSummaryRef.current[chat.id] = key;
+      if (!prev) continue; // skip initial load
+
+      if (
+        prev !== key &&
+        chat.lastMessageSenderId &&
+        chat.lastMessageSenderId !== userProfile.uid &&
+        chat.id !== selectedChatId
+      ) {
+        const senderName = usersCache[chat.lastMessageSenderId]?.displayName || 'New message';
+        const title = chat.type === 'GROUP' ? `${chat.title}: ${senderName}` : senderName;
+        const body = chat.lastMessageText || 'Sent a message';
+        setToastMsg({ title, body, chatId: chat.id });
+        setTimeout(() => setToastMsg((cur) => (cur?.chatId === chat.id ? null : cur)), 4500);
+
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+          try {
+            new Notification(title, {
+              body,
+              icon: '/assets/img_connectro_icon_fg.jpg',
+              tag: `chat_${chat.id}`
+            });
+          } catch {}
+        }
+      }
+    }
+  }, [chats, selectedChatId, userProfile, usersCache]);
+
+  const allStories = useMemo(() => {
+    const map = new Map<string, Story>();
+    [...ownStories, ...followedStories, ...publicStories].forEach((s) => map.set(s.id, s));
+    return Array.from(map.values()).sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
+  }, [ownStories, followedStories, publicStories]);
+
+  const filteredChats = useMemo(() => {
+    const q = chatSearch.trim().toLowerCase();
+    if (!q) return chats;
+    return chats.filter((c) => {
+      if (c.type === 'GROUP') return c.title.toLowerCase().includes(q);
+      const peerUid = c.memberUids.find((u) => u !== userProfile?.uid) || '';
+      const peer = usersCache[peerUid];
+      return (
+        (peer?.displayName || '').toLowerCase().includes(q) ||
+        (peer?.username || '').toLowerCase().includes(q) ||
+        c.lastMessageText.toLowerCase().includes(q)
+      );
+    });
+  }, [chats, chatSearch, userProfile?.uid, usersCache]);
+
+  const totalUnread = useMemo(
+    () => Object.values(chatMembers).reduce((acc, m) => acc + (m.unreadCount || 0), 0),
+    [chatMembers]
+  );
+
+  if (!authReady || profileLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-app)]">
+        <LoadingSpinner label="Starting Connectro..." />
+      </div>
+    );
+  }
+
+  if (!firebaseUser) {
+    return showWelcome ? (
+      <WelcomeScreen onGetStarted={() => setShowWelcome(false)} />
+    ) : (
+      <GoogleSignInScreen onBack={() => setShowWelcome(true)} />
+    );
+  }
+
+  if (!userProfile) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[var(--bg-app)]">
+        <LoadingSpinner label="Loading your Connectro profile..." />
+      </div>
+    );
+  }
+
+  if (userProfile.banned) {
+    return <BannedScreen />;
+  }
+
+  if (!userProfile.profileCompleted) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-app)] flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+          <div>
+            <h1 className="text-2xl font-bold">Complete Your Profile</h1>
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
+              Claim your unique @username and set your Connectro profile details.
+            </p>
+          </div>
+          <ProfileSetupForm
+            user={userProfile}
+            isEditing={false}
+            onSaved={() => {}}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (showAdmin && isAdmin) {
+    return <AdminPane onBack={() => setShowAdmin(false)} />;
+  }
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col md:flex-row bg-[var(--bg-app)]">
+      {/* Desktop Navigation Rail */}
+      <aside className="hidden md:flex flex-col items-center w-20 py-5 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] justify-between shrink-0">
+        <div className="flex flex-col items-center gap-6">
+          <img
+            src="/assets/img_connectro_icon_fg.jpg"
+            alt="Connectro"
+            className="w-11 h-11 rounded-2xl object-cover shadow-md"
+          />
+
+          <nav className="flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={() => setMainTab('CHATS')}
+              className={`relative w-12 h-12 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+                mainTab === 'CHATS'
+                  ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]'
+              }`}
+              title="Chats"
+            >
+              <MessageSquare size={22} />
+              {totalUnread > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+                  {totalUnread > 99 ? '99+' : totalUnread}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMainTab('PEOPLE')}
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+                mainTab === 'PEOPLE'
+                  ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]'
+              }`}
+              title="People & Activity"
+            >
+              <Users size={22} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMainTab('SETTINGS')}
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+                mainTab === 'SETTINGS'
+                  ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]'
+              }`}
+              title="Profile & Settings"
+            >
+              <Settings size={22} />
+            </button>
+          </nav>
+        </div>
+
+        <AvatarView
+          avatarData={userProfile.avatarData}
+          displayName={userProfile.displayName}
+          size="sm"
+          isOnline
+          onClick={() => setMainTab('SETTINGS')}
+        />
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 flex min-w-0 min-h-0 relative">
+        {mainTab === 'CHATS' ? (
+          <>
+            {/* Chats Sidebar (Full width on mobile when no chat selected, left 360px column on desktop) */}
+            <section
+              className={`${
+                selectedChatId ? 'hidden md:flex' : 'flex'
+              } flex-col w-full md:w-[360px] lg:w-[390px] border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 h-full`}
+            >
+              <div className="px-4 pt-4 pb-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src="/assets/img_connectro_icon_fg.jpg"
+                    alt="Connectro"
+                    className="w-8 h-8 rounded-xl md:hidden object-cover"
+                  />
+                  <h1 className="text-xl font-extrabold tracking-tight">Chats</h1>
+                  {!isOnlineNet && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 text-[10px] font-bold">
+                      <CloudOff size={11} />
+                      Offline
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewGroup(true)}
+                    className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer"
+                    title="New Group Chat"
+                  >
+                    <Plus size={19} />
+                  </button>
+                </div>
+              </div>
+
+              <div className="px-4 py-2.5">
+                <div className="relative">
+                  <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
+                  <input
+                    type="text"
+                    value={chatSearch}
+                    onChange={(e) => setChatSearch(e.target.value)}
+                    placeholder="Search chats..."
+                    className="w-full pl-9 pr-4 py-2 rounded-full bg-[var(--bg-surface-variant)]/60 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
+                  />
+                </div>
+              </div>
+
+              <StoriesTray
+                currentUser={userProfile}
+                stories={allStories}
+                onCreateStory={() => setShowCreateStory(true)}
+                onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
+              />
+
+              <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]/40">
+                {filteredChats.length === 0 ? (
+                  <div className="p-8 text-center space-y-3">
+                    <img
+                      src="/assets/img_empty_chats.jpg"
+                      alt="No chats"
+                      className="w-36 h-36 mx-auto rounded-3xl object-cover opacity-90"
+                    />
+                    <div className="font-bold text-sm">No conversations yet</div>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      Go to People to discover friends and start messaging.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setMainTab('PEOPLE')}
+                      className="px-4 py-2 rounded-full bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer"
+                    >
+                      Find People
+                    </button>
+                  </div>
+                ) : (
+                  filteredChats.map((chat) => {
+                    const isGroup = chat.type === 'GROUP';
+                    const peerUid = chat.memberUids.find((u) => u !== userProfile.uid) || '';
+                    const peer = usersCache[peerUid];
+                    const title = isGroup ? chat.title || 'Group Chat' : peer?.displayName || 'Chat';
+                    const unread = chatMembers[chat.id]?.unreadCount || 0;
+                    const typingOthers = (chat.typingUids || []).filter((u) => u !== userProfile.uid);
+                    const selected = selectedChatId === chat.id;
+
+                    return (
+                      <button
+                        key={chat.id}
+                        type="button"
+                        onClick={() => setSelectedChatId(chat.id)}
+                        className={`w-full px-4 py-3 flex items-center gap-3 text-left transition cursor-pointer ${
+                          selected
+                            ? 'bg-[#1E6FFF]/10'
+                            : 'hover:bg-[var(--bg-surface-variant)]/40'
+                        }`}
+                      >
+                        <AvatarView
+                          avatarData={isGroup ? '' : peer?.avatarData}
+                          displayName={title}
+                          size="md"
+                          isOnline={!isGroup && isActuallyOnline(peer)}
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-sm truncate flex items-center gap-1">
+                              <span className="truncate">{title}</span>
+                              {!isGroup && peer?.verified && <VerifiedBadge size={13} />}
+                            </span>
+                            <span className="text-[11px] text-[var(--text-secondary)] shrink-0">
+                              {formatTimestamp(chat.lastMessageAt || chat.updatedAt)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-0.5">
+                            <span
+                              className={`text-xs truncate ${
+                                typingOthers.length > 0
+                                  ? 'text-[#22C55E] font-semibold'
+                                  : unread > 0
+                                  ? 'text-[var(--text-primary)] font-semibold'
+                                  : 'text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {typingOthers.length > 0
+                                ? 'typing...'
+                                : chat.lastMessageText || 'Say hello!'}
+                            </span>
+                            {unread > 0 && (
+                              <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#1E6FFF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                {unread}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+
+            {/* Active Chat Detail */}
+            <section className={`${selectedChatId ? 'flex' : 'hidden md:flex'} flex-1 flex-col h-full min-w-0`}>
+              {selectedChatId ? (
+                <ChatDetailPane
+                  chatId={selectedChatId}
+                  currentUser={userProfile}
+                  usersCache={usersCache}
+                  lowDataMode={lowDataMode}
+                  isOnlineNet={isOnlineNet}
+                  onBack={() => setSelectedChatId(null)}
+                  onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
+                  onStartCall={(target, cId) =>
+                    callControllerRef.current?.startOutgoingCall(userProfile, target, cId)
+                  }
+                />
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-[var(--text-secondary)] space-y-3">
+                  <img
+                    src="/assets/img_connectro_icon_fg.jpg"
+                    alt="Connectro"
+                    className="w-16 h-16 rounded-3xl object-cover opacity-90 shadow-lg"
+                  />
+                  <h2 className="text-xl font-bold text-[var(--text-primary)]">Connectro Web</h2>
+                  <p className="text-sm max-w-sm">
+                    Select a conversation on the left to message, send HD photos &amp; voice notes, or start a live WebRTC voice call.
+                  </p>
+                </div>
+              )}
+            </section>
+          </>
+        ) : mainTab === 'PEOPLE' ? (
+          <div className="flex-1 h-full">
+            <PeoplePane
+              currentUser={userProfile}
+              onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
+              onOpenChat={(cid) => {
+                setSelectedChatId(cid);
+                setMainTab('CHATS');
+              }}
+            />
+          </div>
+        ) : (
+          <div className="flex-1 h-full">
+            <SettingsAndProfilePane
+              currentUser={userProfile}
+              isAdmin={isAdmin}
+              themeMode={themeMode}
+              onChangeTheme={setThemeMode}
+              lowDataMode={lowDataMode}
+              onToggleLowData={setLowDataMode}
+              onOpenAdmin={() => setShowAdmin(true)}
+            />
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation */}
+      {!(mainTab === 'CHATS' && selectedChatId) && (
+        <nav className="md:hidden h-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-center justify-around shrink-0">
+          <button
+            type="button"
+            onClick={() => setMainTab('CHATS')}
+            className={`relative flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
+              mainTab === 'CHATS' ? 'text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <MessageSquare size={21} />
+            <span>Chats</span>
+            {totalUnread > 0 && (
+              <span className="absolute -top-1 right-0 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                {totalUnread}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMainTab('PEOPLE')}
+            className={`flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
+              mainTab === 'PEOPLE' ? 'text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <Users size={21} />
+            <span>People</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMainTab('SETTINGS')}
+            className={`flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
+              mainTab === 'SETTINGS' ? 'text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <Settings size={21} />
+            <span>Profile</span>
+          </button>
+        </nav>
+      )}
+
+      {/* Heads-up In-App Toast Notification */}
+      {toastMsg && (
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedChatId(toastMsg.chatId);
+            setMainTab('CHATS');
+            setToastMsg(null);
+          }}
+          className="fixed top-4 right-4 z-40 max-w-xs w-full p-3.5 rounded-2xl bg-[#0F172A] text-white border border-white/15 shadow-2xl flex items-center gap-3 text-left cursor-pointer"
+        >
+          <div className="w-9 h-9 rounded-full bg-[#1E6FFF] flex items-center justify-center shrink-0">
+            <Bell size={17} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold truncate">{toastMsg.title}</div>
+            <div className="text-xs text-white/80 truncate">{toastMsg.body}</div>
+          </div>
+        </button>
+      )}
+
+      {/* User Profile Modal */}
+      {viewingProfileUid && (
+        <UserProfileModal
+          targetUid={viewingProfileUid}
+          currentUser={userProfile}
+          onClose={() => setViewingProfileUid(null)}
+          onOpenChat={(cid) => {
+            setSelectedChatId(cid);
+            setMainTab('CHATS');
+          }}
+          onStartCall={(target) =>
+            callControllerRef.current?.startOutgoingCall(userProfile, target)
+          }
+        />
+      )}
+
+      {/* Story Studio & Viewer */}
+      {showCreateStory && (
+        <CreateStoryStudioModal
+          currentUser={userProfile}
+          onClose={() => setShowCreateStory(false)}
+        />
+      )}
+
+      {viewingStoryOwnerUid && (
+        <StoryViewerModal
+          stories={allStories.filter((s) => s.userId === viewingStoryOwnerUid)}
+          currentUser={userProfile}
+          onClose={() => setViewingStoryOwnerUid(null)}
+        />
+      )}
+
+      {/* New Group Chat Modal */}
+      {showNewGroup && (
+        <NewGroupModal
+          currentUser={userProfile}
+          onClose={() => setShowNewGroup(false)}
+          onCreated={(cid) => {
+            setShowNewGroup(false);
+            setSelectedChatId(cid);
+            setMainTab('CHATS');
+          }}
+        />
+      )}
+
+      {/* Real-Time Voice Call Overlay & Mini PiP */}
+      <CallOverlay
+        call={activeCall}
+        controller={callControllerRef.current}
+        onOpenChat={(cid) => {
+          setSelectedChatId(cid);
+          setMainTab('CHATS');
+        }}
+      />
+    </div>
+  );
+}
+
+const NewGroupModal: React.FC<{
+  currentUser: UserProfile;
+  onClose: () => void;
+  onCreated: (chatId: string) => void;
+}> = ({ currentUser, onClose, onCreated }) => {
+  const [title, setTitle] = useState('');
+  const [people, setPeople] = useState<UserProfile[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [creating, setCreating] = useState(false);
+
+  useEffect(() => {
+    searchDiscoverableUsers('', currentUser.uid).then(setPeople).catch(() => {});
+  }, [currentUser.uid]);
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!title.trim() || selected.length === 0) return;
+          setCreating(true);
+          try {
+            const cid = await createGroupChat(title, selected);
+            onCreated(cid);
+          } finally {
+            setCreating(false);
+          }
+        }}
+        className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-5 space-y-4"
+      >
+        <div className="flex justify-between items-center">
+          <h3 className="font-bold text-lg">New Group Chat</h3>
+          <button type="button" onClick={onClose} className="cursor-pointer">
+            <X size={18} />
+          </button>
+        </div>
+        <input
+          type="text"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Group name..."
+          required
+          className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm"
+        />
+        <div className="max-h-56 overflow-y-auto space-y-1.5">
+          {people.map((u) => {
+            const checked = selected.includes(u.uid);
+            return (
+              <label
+                key={u.uid}
+                className="flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-surface-variant)]/50 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() =>
+                    setSelected((prev) =>
+                      checked ? prev.filter((x) => x !== u.uid) : [...prev, u.uid]
+                    )
+                  }
+                  className="accent-[#1E6FFF]"
+                />
+                <AvatarView avatarData={u.avatarData} displayName={u.displayName} size="sm" />
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold truncate">{u.displayName}</div>
+                  <div className="text-xs text-[var(--text-secondary)]">@{u.username}</div>
+                </div>
+              </label>
+            );
+          })}
+        </div>
+        <button
+          type="submit"
+          disabled={creating || !title.trim() || selected.length === 0}
+          className="w-full py-2.5 rounded-xl bg-[#1E6FFF] disabled:opacity-50 text-white text-sm font-semibold cursor-pointer"
+        >
+          {creating ? 'Creating...' : `Create Group (${selected.length})`}
+        </button>
+      </form>
+    </div>
+  );
+};
+
+export default App;

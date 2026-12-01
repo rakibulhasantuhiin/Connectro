@@ -1,0 +1,462 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted server-verified administrator registry",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["ADMIN"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "email", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public/authenticated user profile without email PII",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "displayNameLower": { "type": "string" },
+        "username": { "type": "string" },
+        "usernameChangedAt": { "type": "string", "format": "date-time" },
+        "birthDay": { "type": "integer" },
+        "birthMonth": { "type": "integer" },
+        "birthYear": { "type": "integer" },
+        "bio": { "type": "string" },
+        "avatarData": { "type": "string" },
+        "accountPrivacy": { "type": "string", "enum": ["PUBLIC", "PRIVATE"] },
+        "verified": { "type": "boolean" },
+        "banned": { "type": "boolean" },
+        "online": { "type": "boolean" },
+        "lastSeenAt": { "type": "string", "format": "date-time" },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time" },
+        "activeSessionId": { "type": "string" },
+        "profileCompleted": { "type": "boolean" },
+        "discoverable": { "type": "boolean" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "displayNameLower", "username", "birthYear", "bio", "accountPrivacy", "verified", "banned", "online", "profileCompleted", "discoverable", "followersCount", "followingCount", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Isolated PII record containing user email",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic unique lowercase username reservation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "One-to-one or group conversation",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["DIRECT", "GROUP"] },
+        "title": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "adminUids": { "type": "array" },
+        "createdBy": { "type": "string" },
+        "lastMessageText": { "type": "string" },
+        "lastMessageType": { "type": "string", "enum": ["TEXT", "VOICE", "IMAGE", "FILE", "NONE"] },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "typingUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "memberUids", "adminUids", "createdBy", "lastMessageText", "lastMessageType", "lastMessageSenderId", "typingUids", "createdAt", "updatedAt"]
+    },
+    "ChatMember": {
+      "title": "ChatMember",
+      "description": "Per-member metadata in a chat",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "userId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
+        "unreadCount": { "type": "integer" },
+        "muted": { "type": "boolean" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "userId", "memberUids", "role", "unreadCount", "muted", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Chat message supporting text, voice, image, file, reply, and read receipts",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "type": { "type": "string", "enum": ["TEXT", "VOICE", "IMAGE", "FILE"] },
+        "text": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "mediaMimeType": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mediaSizeBytes": { "type": "integer" },
+        "audioDurationMs": { "type": "integer" },
+        "waveform": { "type": "array" },
+        "replyToMessageId": { "type": "string" },
+        "replyToPreview": { "type": "string" },
+        "deliveredTo": { "type": "array" },
+        "seenBy": { "type": "array" },
+        "deleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderName", "memberUids", "type", "text", "deliveredTo", "seenBy", "deleted", "createdAt", "updatedAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour expiring image or video story",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatar": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "mediaType": { "type": "string", "enum": ["IMAGE", "VIDEO"] },
+        "mediaData": { "type": "string" },
+        "caption": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "FOLLOWERS"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "authorUsername", "authorVerified", "mediaType", "mediaData", "caption", "visibility", "createdAt", "expiresAt"]
+    },
+    "StoryFeedItem": {
+      "title": "StoryFeedItem",
+      "description": "Private-account story pointer fanned out to approved followers",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "authorId", "createdAt", "expiresAt"]
+    },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "Viewer tracking record for a story",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "storyOwnerId": { "type": "string" },
+        "viewerId": { "type": "string" },
+        "viewerName": { "type": "string" },
+        "viewerUsername": { "type": "string" },
+        "viewerAvatar": { "type": "string" },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "storyOwnerId", "viewerId", "viewerName", "viewerUsername", "viewedAt"]
+    },
+    "Follow": {
+      "title": "Follow",
+      "description": "Follower-to-following relationship",
+      "type": "object",
+      "properties": {
+        "followerId": { "type": "string" },
+        "followingId": { "type": "string" },
+        "publicFollowingId": { "type": "string" },
+        "publicFollowerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerId", "followingId", "createdAt"]
+    },
+    "FollowRequest": {
+      "title": "FollowRequest",
+      "description": "Follow request for private accounts",
+      "type": "object",
+      "properties": {
+        "fromUid": { "type": "string" },
+        "toUid": { "type": "string" },
+        "fromName": { "type": "string" },
+        "fromUsername": { "type": "string" },
+        "fromAvatar": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromUid", "toUid", "fromName", "fromUsername", "status", "createdAt", "updatedAt"]
+    },
+    "Block": {
+      "title": "Block",
+      "description": "User block record",
+      "type": "object",
+      "properties": {
+        "blockerUid": { "type": "string" },
+        "blockedUid": { "type": "string" },
+        "blockedName": { "type": "string" },
+        "blockedUsername": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerUid", "blockedUid", "blockedName", "blockedUsername", "createdAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Blue tick verification request",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "username": { "type": "string" },
+        "avatarData": { "type": "string" },
+        "category": { "type": "string" },
+        "reason": { "type": "string" },
+        "referenceLink": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "username", "category", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Account or message abuse report",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "reportedUid": { "type": "string" },
+        "reportedUsername": { "type": "string" },
+        "chatId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "RESOLVED", "DISMISSED"] },
+        "adminAction": { "type": "string" },
+        "reviewedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "reportedUid", "reportedUsername", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "User notification record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorAvatar": { "type": "string" },
+        "type": { "type": "string", "enum": ["FOLLOW", "FOLLOW_REQUEST", "FOLLOW_ACCEPTED", "MESSAGE", "VERIFICATION", "SYSTEM"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "targetId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorUid", "actorName", "type", "title", "body", "read", "createdAt"]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Immutable admin action audit log",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "details": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "adminEmail", "action", "targetUid", "details", "createdAt"]
+    },
+    "AnalyticsSummary": {
+      "title": "AnalyticsSummary",
+      "description": "Aggregated counters for admin analytics without exposing private messages",
+      "type": "object",
+      "properties": {
+        "totalUsers": { "type": "integer" },
+        "totalMessages": { "type": "integer" },
+        "dailyNewUsers": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalUsers", "totalMessages", "dailyNewUsers", "updatedAt"]
+    },
+    "EmailRegistry": {
+      "title": "EmailRegistry",
+      "description": "Privacy-preserving SHA-256 hash index confirming a Gmail is registered with Google Sign-In",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "registered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "registered", "createdAt"]
+    },
+    "AppRelease": {
+      "title": "AppRelease",
+      "description": "Admin-published application release metadata and changelog for live update notifications",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer" },
+        "versionName": { "type": "string" },
+        "title": { "type": "string" },
+        "changelog": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "mandatory": { "type": "boolean" },
+        "publishedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionCode", "versionName", "title", "changelog", "downloadUrl", "mandatory", "publishedBy", "updatedAt"]
+    },
+    "VoiceCall": {
+      "title": "VoiceCall",
+      "description": "Real-time WebRTC voice call signaling session between two Connectro users",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "callerUid": { "type": "string" },
+        "callerName": { "type": "string" },
+        "callerUsername": { "type": "string" },
+        "callerAvatar": { "type": "string" },
+        "callerVerified": { "type": "boolean" },
+        "calleeUid": { "type": "string" },
+        "calleeName": { "type": "string" },
+        "calleeUsername": { "type": "string" },
+        "calleeAvatar": { "type": "string" },
+        "calleeVerified": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["RINGING", "ACCEPTED", "DECLINED", "ENDED", "MISSED"] },
+        "offerSdp": { "type": "string" },
+        "answerSdp": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["callId", "callerUid", "callerName", "calleeUid", "calleeName", "memberUids", "status", "offerSdp", "createdAt", "updatedAt"]
+    },
+    "IceCandidateDoc": {
+      "title": "IceCandidateDoc",
+      "description": "WebRTC ICE candidate exchanged via Firestore subcollection",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "sdpMid": { "type": "string" },
+        "sdpMLineIndex": { "type": "integer" },
+        "candidate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Server-verified admin registry"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles without email PII"
+    },
+    "/userPrivate/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Isolated user PII (email)"
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique lowercase username reservation index"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "1:1 and group chats"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Paginated messages inside a chat"
+    },
+    "/chatMembers/{memberId}": {
+      "schema": { "$ref": "#/entities/ChatMember" },
+      "description": "Per-member chat state"
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour expiring stories"
+    },
+    "/storyFeed/{viewerUid}/items/{storyId}": {
+      "schema": { "$ref": "#/entities/StoryFeedItem" },
+      "description": "Follower story pointers for private accounts"
+    },
+    "/storyViews/{viewId}": {
+      "schema": { "$ref": "#/entities/StoryView" },
+      "description": "Story viewer logs"
+    },
+    "/follows/{followId}": {
+      "schema": { "$ref": "#/entities/Follow" },
+      "description": "Follow relationships"
+    },
+    "/followRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/FollowRequest" },
+      "description": "Private account follow requests"
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/Block" },
+      "description": "User block records"
+    },
+    "/verificationRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Blue tick verification requests"
+    },
+    "/userReports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Abuse and moderation reports"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "In-app notifications"
+    },
+    "/adminLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Immutable admin action audit trail"
+    },
+    "/analytics/{docId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSummary" },
+      "description": "Aggregated messaging and registration counters"
+    },
+    "/emailRegistry/{emailHash}": {
+      "schema": { "$ref": "#/entities/EmailRegistry" },
+      "description": "Hashed email registration index for pre-login Gmail checks"
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppRelease" },
+      "description": "Admin-published live app release metadata"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/VoiceCall" },
+      "description": "Peer-to-peer WebRTC voice call signaling documents"
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateDoc" },
+      "description": "ICE candidates for active WebRTC voice call negotiation"
+    }
+  }
+}

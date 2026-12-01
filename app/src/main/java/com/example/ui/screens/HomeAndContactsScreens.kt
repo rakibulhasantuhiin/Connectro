@@ -1,0 +1,672 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DataSaverOn
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.data.NetworkStatus
+import com.example.model.Chat
+import com.example.model.ChatType
+import com.example.model.Story
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.ui.components.AvatarView
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LoadingView
+import com.example.ui.components.NameWithBadge
+import com.example.ui.components.formatTimestamp
+import com.example.viewmodel.ChatListViewModel
+import com.example.viewmodel.SocialViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeChatListScreen(
+    currentUser: UserProfile,
+    isAdmin: Boolean,
+    unreadNotificationsCount: Int,
+    chatListViewModel: ChatListViewModel,
+    onOpenChat: (String) -> Unit,
+    onOpenContacts: () -> Unit,
+    onOpenStoryViewer: (List<Story>, Int) -> Unit,
+    onOpenCreateStory: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenAdminPanel: () -> Unit,
+    onOpenUserProfile: (String) -> Unit,
+    networkStatus: NetworkStatus = NetworkStatus(),
+    lowDataMode: Boolean = false
+) {
+    val chatsState by chatListViewModel.chatsState.collectAsStateWithLifecycle()
+    val storiesState by chatListViewModel.storiesState.collectAsStateWithLifecycle()
+    val peerProfiles by chatListViewModel.peerProfiles.collectAsStateWithLifecycle()
+    val chatMembers by chatListViewModel.chatMembersMap.collectAsStateWithLifecycle()
+    val searchQuery by chatListViewModel.searchQuery.collectAsStateWithLifecycle()
+
+    var showSearch by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (showSearch) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { chatListViewModel.updateSearch(it) },
+                            placeholder = { Text("Search conversations...") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(
+                            text = "Connectro",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) chatListViewModel.updateSearch("")
+                    }) {
+                        Icon(
+                            imageVector = if (showSearch) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = "Search chats"
+                        )
+                    }
+                    if (isAdmin) {
+                        IconButton(
+                            onClick = onOpenAdminPanel,
+                            modifier = Modifier.testTag("home_admin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AdminPanelSettings,
+                                contentDescription = "Admin Panel",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("home_notifications_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotificationsCount > 0) {
+                                    Badge { Text(unreadNotificationsCount.coerceAtMost(99).toString()) }
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Filled.Notifications, contentDescription = "Notifications")
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.testTag("home_settings_button")
+                    ) {
+                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                    }
+                }
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = onOpenContacts,
+                modifier = Modifier.testTag("new_chat_fab")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "New message")
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(bottom = 88.dp)
+        ) {
+            if (!networkStatus.isConnected || lowDataMode) {
+                item {
+                    Surface(
+                        color = if (!networkStatus.isConnected) {
+                            MaterialTheme.colorScheme.tertiaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("home_connectivity_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (!networkStatus.isConnected) Icons.Filled.CloudOff else Icons.Filled.DataSaverOn,
+                                contentDescription = null,
+                                tint = if (!networkStatus.isConnected) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (!networkStatus.isConnected) {
+                                    "Offline — messages queue locally & send when data connects"
+                                } else {
+                                    "Ultra-Lite Mode — reduced SIM data & instant sync"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (!networkStatus.isConnected) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                StoriesStrip(
+                    currentUser = currentUser,
+                    storiesState = storiesState,
+                    onAddStory = onOpenCreateStory,
+                    onViewStories = onOpenStoryViewer
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            }
+
+            when (val state = chatsState) {
+                is UiState.Loading -> {
+                    item {
+                        LoadingView("Loading conversations...", modifier = Modifier.height(280.dp))
+                    }
+                }
+                is UiState.Error -> {
+                    item {
+                        ErrorBanner(
+                            message = state.message,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+                is UiState.Success -> {
+                    val filtered = state.data.filter { chat ->
+                        if (searchQuery.isBlank()) true
+                        else {
+                            val title = resolveChatTitle(chat, currentUser.uid, peerProfiles)
+                            title.contains(searchQuery.trim(), ignoreCase = true) ||
+                                chat.lastMessageText.contains(searchQuery.trim(), ignoreCase = true)
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        item {
+                            EmptyStateView(
+                                title = "No conversations yet",
+                                subtitle = "Search for people by @username or start a group chat to begin messaging.",
+                                imageRes = R.drawable.img_empty_chats,
+                                actionLabel = "Find People",
+                                onAction = onOpenContacts
+                            )
+                        }
+                    } else {
+                        items(filtered, key = { it.id }) { chat ->
+                            val otherUid = chat.memberUids.firstOrNull { it != currentUser.uid }
+                            val otherUser = otherUid?.let { peerProfiles[it] }
+                            val unread = chatMembers[chat.id]?.unreadCount ?: 0L
+                            ChatListRow(
+                                chat = chat,
+                                currentUid = currentUser.uid,
+                                otherUser = otherUser,
+                                title = resolveChatTitle(chat, currentUser.uid, peerProfiles),
+                                unreadCount = unread,
+                                onClick = { onOpenChat(chat.id) },
+                                onOpenProfile = {
+                                    if (otherUid != null) onOpenUserProfile(otherUid)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoriesStrip(
+    currentUser: UserProfile,
+    storiesState: UiState<List<Story>>,
+    onAddStory: () -> Unit,
+    onViewStories: (List<Story>, Int) -> Unit
+) {
+    val stories = (storiesState as? UiState.Success)?.data ?: emptyList()
+    val grouped = remember(stories) { stories.groupBy { it.userId }.values.toList() }
+
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(68.dp)
+                    .clickable(onClick = onAddStory)
+                    .testTag("add_story_button")
+            ) {
+                Box(contentAlignment = Alignment.BottomEnd) {
+                    AvatarView(
+                        avatarData = currentUser.avatarData,
+                        displayName = currentUser.displayName,
+                        size = 60.dp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = "Add story",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Your story",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        items(grouped, key = { it.first().userId }) { userStories ->
+            val first = userStories.first()
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .width(68.dp)
+                    .clickable { onViewStories(userStories, 0) }
+            ) {
+                AvatarView(
+                    avatarData = first.authorAvatar,
+                    displayName = first.authorName,
+                    size = 60.dp,
+                    hasStoryRing = true
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (first.userId == currentUser.uid) "Me" else first.authorName.substringBefore(" "),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatListRow(
+    chat: Chat,
+    currentUid: String,
+    otherUser: UserProfile?,
+    title: String,
+    unreadCount: Long,
+    onClick: () -> Unit,
+    onOpenProfile: () -> Unit
+) {
+    val isGroup = ChatType.safeValueOf(chat.type) == ChatType.GROUP
+    val isTyping = chat.typingUids.any { it != currentUid }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag("chat_item_${chat.id}"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AvatarView(
+            avatarData = if (isGroup) "" else (otherUser?.avatarData ?: ""),
+            displayName = title,
+            size = 54.dp,
+            isOnline = !isGroup && (otherUser?.isActuallyOnline() == true),
+            modifier = if (!isGroup) Modifier.clickable(onClick = onOpenProfile) else Modifier
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                NameWithBadge(
+                    name = title,
+                    verified = !isGroup && (otherUser?.verified == true),
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = formatTimestamp(chat.lastMessageAt ?: chat.updatedAt),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = when {
+                        isTyping -> "typing..."
+                        chat.lastMessageText.isNotBlank() -> chat.lastMessageText
+                        else -> "Tap to start chatting"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isTyping) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (unreadCount > 0L) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (unreadCount > 0L) {
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = unreadCount.coerceAtMost(99L).toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun resolveChatTitle(
+    chat: Chat,
+    currentUid: String,
+    profiles: Map<String, UserProfile>
+): String {
+    if (ChatType.safeValueOf(chat.type) == ChatType.GROUP) {
+        return chat.title.ifBlank { "Group Chat" }
+    }
+    val otherUid = chat.memberUids.firstOrNull { it != currentUid } ?: currentUid
+    return profiles[otherUid]?.displayName?.ifBlank { "@${profiles[otherUid]?.username}" }
+        ?: "Direct Message"
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ContactsSearchScreen(
+    socialViewModel: SocialViewModel,
+    chatListViewModel: ChatListViewModel,
+    onOpenUserProfile: (String) -> Unit,
+    onOpenChat: (String) -> Unit
+) {
+    val searchResults by socialViewModel.searchResults.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf("") }
+    var showGroupDialog by remember { mutableStateOf(false) }
+    var actionError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        socialViewModel.searchUsers(query)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Contacts & People") },
+                actions = {
+                    IconButton(
+                        onClick = { showGroupDialog = true },
+                        modifier = Modifier.testTag("create_group_button")
+                    ) {
+                        Icon(Icons.Filled.GroupAdd, contentDescription = "Create group chat")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp)
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    socialViewModel.searchUsers(it)
+                },
+                placeholder = { Text("Search name, @username, or UID") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("contacts_search_input")
+            )
+
+            if (actionError != null) {
+                Spacer(Modifier.height(10.dp))
+                ErrorBanner(message = actionError!!)
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            when (val state = searchResults) {
+                is UiState.Loading -> LoadingView("Finding users...")
+                is UiState.Error -> ErrorBanner(state.message, onRetry = { socialViewModel.searchUsers(query) })
+                is UiState.Success -> {
+                    if (state.data.isEmpty()) {
+                        EmptyStateView(
+                            title = "No matching users",
+                            subtitle = "Try another display name, @username, or user ID."
+                        )
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 84.dp)
+                        ) {
+                            items(state.data, key = { it.uid }) { person ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenUserProfile(person.uid) }
+                                        .testTag("contact_row_${person.uid}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        AvatarView(
+                                            avatarData = person.avatarData,
+                                            displayName = person.displayName,
+                                            size = 48.dp,
+                                            isOnline = person.isActuallyOnline()
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            NameWithBadge(
+                                                name = person.displayName,
+                                                verified = person.verified
+                                            )
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "@${person.username}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                if (person.isPrivateAccount()) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Icon(
+                                                        Icons.Filled.Lock,
+                                                        contentDescription = "Private account",
+                                                        modifier = Modifier.size(13.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                chatListViewModel.startDirectChat(person.uid) { res ->
+                                                    res.onSuccess(onOpenChat)
+                                                        .onFailure { actionError = it.message }
+                                                }
+                                            }
+                                        ) {
+                                            Text("Message")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showGroupDialog) {
+        val users = (searchResults as? UiState.Success)?.data ?: emptyList()
+        var groupTitle by remember { mutableStateOf("") }
+        val selectedIds = remember { mutableStateListOf<String>() }
+
+        AlertDialog(
+            onDismissRequest = { showGroupDialog = false },
+            title = { Text("New Group Chat") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = groupTitle,
+                        onValueChange = { groupTitle = it.take(80) },
+                        label = { Text("Group Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("Select members", style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(6.dp))
+                    LazyColumn(modifier = Modifier.height(220.dp)) {
+                        items(users, key = { it.uid }) { user ->
+                            val checked = selectedIds.contains(user.uid)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (checked) selectedIds.remove(user.uid) else selectedIds.add(user.uid)
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = {
+                                        if (it) selectedIds.add(user.uid) else selectedIds.remove(user.uid)
+                                    }
+                                )
+                                Text("${user.displayName} (@${user.username})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        chatListViewModel.createGroupChat(groupTitle, selectedIds.toList()) { res ->
+                            res.onSuccess { id ->
+                                showGroupDialog = false
+                                onOpenChat(id)
+                            }.onFailure { actionError = it.message }
+                        }
+                    },
+                    enabled = groupTitle.isNotBlank() && selectedIds.isNotEmpty()
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGroupDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}

@@ -1,0 +1,366 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import com.example.data.MediaUtils
+import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.OnlineGreen
+import com.example.ui.theme.VerifiedBlue
+import com.google.firebase.Timestamp
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlin.math.abs
+
+@Composable
+fun AvatarView(
+    avatarData: String,
+    displayName: String,
+    size: Dp = 48.dp,
+    isOnline: Boolean = false,
+    hasStoryRing: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val decodedBitmap = remember(avatarData) { MediaUtils.decodeBase64ToImageBitmap(avatarData) }
+    val initials = remember(displayName) {
+        displayName.trim()
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .take(2)
+            .joinToString("") { it.first().uppercaseChar().toString() }
+            .ifBlank { "C" }
+    }
+    val ringModifier = if (hasStoryRing) {
+        Modifier
+            .border(
+                width = 2.5.dp,
+                brush = Brush.linearGradient(listOf(CobaltPrimary, CyanPulse)),
+                shape = CircleShape
+            )
+            .padding(3.dp)
+    } else {
+        Modifier
+    }
+
+    Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(ringModifier)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.tertiary
+                        )
+                    )
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            when {
+                decodedBitmap != null -> {
+                    Image(
+                        bitmap = decodedBitmap,
+                        contentDescription = "$displayName avatar",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                avatarData.startsWith("http://") || avatarData.startsWith("https://") -> {
+                    AsyncImage(
+                        model = avatarData,
+                        contentDescription = "$displayName avatar",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                else -> {
+                    Text(
+                        text = initials,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+        if (isOnline) {
+            val dotSize = (size * 0.26f).coerceIn(10.dp, 16.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(dotSize)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(OnlineGreen)
+            )
+        }
+    }
+}
+
+@Composable
+fun VerifiedBadge(size: Dp = 16.dp, modifier: Modifier = Modifier) {
+    Icon(
+        imageVector = Icons.Filled.Verified,
+        contentDescription = "Verified account",
+        tint = VerifiedBlue,
+        modifier = modifier.size(size)
+    )
+}
+
+@Composable
+fun NameWithBadge(
+    name: String,
+    verified: Boolean,
+    modifier: Modifier = Modifier,
+    textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.titleMedium,
+    color: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = name.ifBlank { "Connectro User" },
+            style = textStyle,
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (verified) {
+            Spacer(Modifier.width(4.dp))
+            VerifiedBadge(size = 16.dp)
+        }
+    }
+}
+
+@Composable
+fun LoadingView(message: String = "Loading...", modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyStateView(
+    title: String,
+    subtitle: String,
+    imageRes: Int? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        if (imageRes != null) {
+            Image(
+                painter = painterResource(id = imageRes),
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(180.dp, 135.dp)
+                    .clip(RoundedCornerShape(20.dp))
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onAction, modifier = Modifier.minimumInteractiveComponentSize()) {
+                Text(actionLabel)
+            }
+        }
+    }
+}
+
+@Composable
+fun ErrorBanner(message: String, onRetry: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ErrorOutline,
+                contentDescription = "Error",
+                tint = MaterialTheme.colorScheme.error
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f)
+            )
+            if (onRetry != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Retry",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clickable { onRetry() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun AudioWaveformBubble(
+    isPlaying: Boolean,
+    progress: Float,
+    durationMs: Long,
+    waveform: List<Long>,
+    tintColor: Color,
+    trackBgColor: Color,
+    onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bars = remember(waveform) {
+        if (waveform.isNotEmpty()) waveform.take(28)
+        else listOf(22L, 48L, 35L, 70L, 50L, 85L, 40L, 65L, 30L, 55L, 75L, 42L, 60L, 38L)
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onTogglePlay,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (isPlaying) "Pause voice message" else "Play voice message",
+                tint = tintColor
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(28.dp)
+        ) {
+            val count = bars.size.coerceAtLeast(1)
+            val barWidth = (size.width / (count * 1.6f)).coerceAtLeast(3f)
+            val gap = (size.width - barWidth * count) / (count - 1).coerceAtLeast(1)
+            bars.forEachIndexed { index, rawAmp ->
+                val ratio = (rawAmp.coerceIn(10L, 100L) / 100f)
+                val barHeight = (size.height * ratio).coerceAtLeast(6f)
+                val x = index * (barWidth + gap)
+                val y = (size.height - barHeight) / 2f
+                val active = (index.toFloat() / count) <= progress
+                drawRoundRect(
+                    color = if (active) tintColor else trackBgColor,
+                    topLeft = Offset(x, y),
+                    size = Size(barWidth, barHeight),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = formatDuration(durationMs),
+            style = MaterialTheme.typography.labelSmall,
+            color = tintColor
+        )
+    }
+}
+
+fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val min = totalSec / 60L
+    val sec = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", min, sec)
+}
+
+fun formatTimestamp(ts: Timestamp?): String {
+    val date = ts?.toDate() ?: return "Just now"
+    val diffMs = abs(System.currentTimeMillis() - date.time)
+    return when {
+        diffMs < 60_000L -> "Just now"
+        diffMs < 3_600_000L -> "${diffMs / 60_000L}m"
+        diffMs < 86_400_000L -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
+    }
+}

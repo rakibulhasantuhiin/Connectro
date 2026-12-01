@@ -1,0 +1,407 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DataSaverOn
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
+import com.example.model.AccountPrivacy
+import com.example.model.AppReleaseInfo
+import com.example.model.ThemeMode
+import com.example.model.UserProfile
+import com.example.ui.components.ErrorBanner
+import com.example.ui.theme.OnlineGreen
+import com.example.ui.theme.VerifiedBlue
+import com.example.viewmodel.SessionViewModel
+import com.example.viewmodel.SocialViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    currentUser: UserProfile,
+    isAdmin: Boolean,
+    themeMode: ThemeMode,
+    onChangeTheme: (ThemeMode) -> Unit,
+    lowDataMode: Boolean,
+    onToggleLowDataMode: (Boolean) -> Unit,
+    backgroundNotificationsEnabled: Boolean,
+    onToggleBackgroundNotifications: (Boolean) -> Unit,
+    availableUpdate: AppReleaseInfo?,
+    onOpenUpdateSheet: () -> Unit,
+    onBack: () -> Unit,
+    onOpenPrivacy: () -> Unit,
+    onOpenVerification: () -> Unit,
+    onOpenNotifications: () -> Unit,
+    onOpenAdminPanel: () -> Unit,
+    onSignOut: () -> Unit,
+    onDeleteAccount: (onError: (String) -> Unit) -> Unit
+) {
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Appearance", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ThemeMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = themeMode == mode,
+                        onClick = { onChangeTheme(mode) },
+                        label = { Text(mode.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                        leadingIcon = if (mode == ThemeMode.DARK) {
+                            { Icon(Icons.Filled.DarkMode, contentDescription = null) }
+                        } else null
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            SettingsTile(
+                icon = Icons.Filled.Lock,
+                title = "Privacy Settings",
+                subtitle = "Account privacy (${currentUser.accountPrivacy}) & blocked users",
+                onClick = onOpenPrivacy
+            )
+            SettingsTile(
+                icon = Icons.Filled.Verified,
+                title = "Blue Tick Verification",
+                subtitle = if (currentUser.verified) "Verified account" else "Request verification badge",
+                iconTint = VerifiedBlue,
+                onClick = onOpenVerification
+            )
+            SettingsTile(
+                icon = Icons.Filled.Notifications,
+                title = "Notifications",
+                subtitle = "Activity alerts and follow requests",
+                onClick = onOpenNotifications
+            )
+
+            Surface(
+                tonalElevation = 1.dp,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = OnlineGreen)
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Instant Heads-Up & Shade Reply", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Keep real-time notifications active for messages & follows",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = backgroundNotificationsEnabled,
+                        onCheckedChange = onToggleBackgroundNotifications,
+                        modifier = Modifier.testTag("settings_bg_notif_switch")
+                    )
+                }
+            }
+
+            Surface(
+                tonalElevation = 1.dp,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.DataSaverOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ultra-Lite / Low-Data Messaging", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Minimize SIM data usage and auto-queue messages offline",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = lowDataMode,
+                        onCheckedChange = onToggleLowDataMode,
+                        modifier = Modifier.testTag("settings_low_data_switch")
+                    )
+                }
+            }
+
+            SettingsTile(
+                icon = Icons.Filled.SystemUpdate,
+                title = if (availableUpdate != null) "Update Available (v${availableUpdate.versionName})" else "App Version & Updates",
+                subtitle = if (availableUpdate != null) availableUpdate.title else "Installed v${BuildConfig.VERSION_NAME} (Up to date)",
+                iconTint = if (availableUpdate != null) OnlineGreen else MaterialTheme.colorScheme.onSurface,
+                onClick = onOpenUpdateSheet,
+                modifier = Modifier.testTag("settings_update_tile")
+            )
+
+            if (isAdmin) {
+                SettingsTile(
+                    icon = Icons.Filled.AdminPanelSettings,
+                    title = "Admin Panel",
+                    subtitle = "Analytics, user management, verification & reports",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = onOpenAdminPanel,
+                    modifier = Modifier.testTag("settings_admin_panel_button")
+                )
+            }
+
+            if (deleteError != null) {
+                ErrorBanner(deleteError!!)
+            }
+
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("logout_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Log Out")
+            }
+
+            Button(
+                onClick = { showDeleteConfirm = true },
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("delete_account_button"),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Filled.DeleteForever, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Delete Account")
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete your Connectro account?") },
+            text = { Text("This permanently deletes your profile, @${currentUser.username} handle, and authentication account.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteAccount { err -> deleteError = err }
+                    }
+                ) { Text("Delete Permanently") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    iconTint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        tonalElevation = 1.dp,
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = iconTint)
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PrivacySettingsScreen(
+    currentUser: UserProfile,
+    sessionViewModel: SessionViewModel,
+    socialViewModel: SocialViewModel,
+    onBack: () -> Unit
+) {
+    val blocked by socialViewModel.blockedUsers.collectAsStateWithLifecycle()
+    var isPrivate by remember(currentUser.accountPrivacy) {
+        mutableStateOf(currentUser.isPrivateAccount())
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Privacy Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(20.dp)
+        ) {
+            Surface(
+                tonalElevation = 1.dp,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Private Account", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Require follow approval and restrict stories to approved followers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = isPrivate,
+                        onCheckedChange = { checked ->
+                            isPrivate = checked
+                            sessionViewModel.saveProfile(
+                                displayName = currentUser.displayName,
+                                username = currentUser.username,
+                                oldUsername = currentUser.username,
+                                birthDay = currentUser.birthDay.toInt(),
+                                birthMonth = currentUser.birthMonth.toInt(),
+                                birthYear = currentUser.birthYear.toInt(),
+                                bio = currentUser.bio,
+                                avatarData = currentUser.avatarData,
+                                privacy = if (checked) AccountPrivacy.PRIVATE else AccountPrivacy.PUBLIC,
+                                isBanned = currentUser.banned,
+                                onSuccess = {}
+                            )
+                        }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
+            Text("Blocked Accounts (${blocked.size})", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(10.dp))
+
+            if (blocked.isEmpty()) {
+                Text(
+                    "You haven't blocked anyone.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(blocked, key = { it.id }) { block ->
+                        Surface(
+                            tonalElevation = 1.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(block.blockedName, style = MaterialTheme.typography.titleSmall)
+                                    Text("@${block.blockedUsername}", style = MaterialTheme.typography.bodySmall)
+                                }
+                                OutlinedButton(onClick = { socialViewModel.unblockUser(block.blockedUid) }) {
+                                    Text("Unblock")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

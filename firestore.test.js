@@ -1,0 +1,682 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ALICE_UID = "alice_uid_1";
+const BOB_UID = "bob_uid_2";
+const CHARLIE_UID = "charlie_uid_3";
+const ADMIN_UID = "admin_uid_0";
+const ADMIN_EMAIL = "rakibulhasantohin@gmail.com";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function pastDate(msOffset = 5000) {
+  return new Date(Date.now() - msOffset);
+}
+
+function futureDate(msOffset = 24 * 60 * 60 * 1000) {
+  return new Date(Date.now() + msOffset);
+}
+
+function validUserPayload(uid, username = "", privacy = "PUBLIC", completed = false) {
+  const now = pastDate(5000);
+  return {
+    uid,
+    displayName: "User " + uid,
+    displayNameLower: ("user " + uid).toLowerCase(),
+    username,
+    birthYear: 1998,
+    bio: "Hello on Connectro",
+    accountPrivacy: privacy,
+    verified: false,
+    banned: false,
+    online: true,
+    profileCompleted: completed,
+    discoverable: completed,
+    followersCount: 0,
+    followingCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Unauthenticated user cannot read or write any collection", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauth.collection("users").where("discoverable", "==", true).get());
+  await assertFails(unauth.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertFails(unauth.collection("chats").where("memberUids", "array-contains", ALICE_UID).get());
+  await assertFails(unauth.collection("stories").where("visibility", "==", "PUBLIC").get());
+  await assertFails(unauth.collection("notifications").where("userId", "==", ALICE_UID).get());
+});
+
+test("Users, PII isolation, and shadow update prevention", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, "alice_01", "PUBLIC", true))
+  );
+  await assertSucceeds(
+    aliceDb.collection("userPrivate").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      email: "alice@example.com",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Bob cannot read Alice's private PII doc, but can read public profile and discoverable list
+  await assertFails(bobDb.collection("userPrivate").doc(ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("users").doc(ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("users").where("discoverable", "==", true).get());
+  // Unfiltered users list fails for non-admin
+  await assertFails(bobDb.collection("users").get());
+
+  // Admin can read userPrivate and unfiltered users list
+  await assertSucceeds(adminDb.collection("userPrivate").doc(ALICE_UID).get());
+  await assertSucceeds(adminDb.collection("users").get());
+
+  // Shadow update: Alice cannot set verified=true or banned=true on herself
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      verified: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      banned: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Valid partial update by Alice succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bio: "Updated Connectro bio",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Admin role and email spoofing guard", async () => {
+  const spoofedAdmin = testEnv.authenticatedContext("spoof_uid", { email: ADMIN_EMAIL, email_verified: false }).firestore();
+  const realAdmin = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  await assertFails(
+    spoofedAdmin.collection("admins").doc("spoof_uid").set({
+      userId: "spoof_uid",
+      email: ADMIN_EMAIL,
+      role: "ADMIN",
+      createdAt: pastDate(1000),
+    })
+  );
+
+  await assertSucceeds(
+    realAdmin.collection("admins").doc(ADMIN_UID).set({
+      userId: ADMIN_UID,
+      email: ADMIN_EMAIL,
+      role: "ADMIN",
+      createdAt: pastDate(1000),
+    })
+  );
+});
+
+test("Unique lowercase username reservation and ownership enforcement", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("alice_dev").set({
+      uid: ALICE_UID,
+      username: "alice_dev",
+      createdAt: pastDate(2000),
+    })
+  );
+
+  // Uppercase or invalid chars rejected
+  await assertFails(
+    bobDb.collection("usernames").doc("AliceDev").set({
+      uid: BOB_UID,
+      username: "AliceDev",
+      createdAt: pastDate(2000),
+    })
+  );
+
+  // Bob cannot list/scrape usernames or delete Alice's username
+  await assertFails(bobDb.collection("usernames").get());
+  await assertFails(bobDb.collection("usernames").doc("alice_dev").delete());
+
+  // Alice can get and delete her own username
+  await assertSucceeds(bobDb.collection("usernames").doc("alice_dev").get());
+  await assertSucceeds(aliceDb.collection("usernames").doc("alice_dev").delete());
+});
+
+test("Chats and Messages: member isolation, pagination query alignment, and reply/delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const chatId = `dm_${ALICE_UID}_${BOB_UID}`;
+  const now = pastDate(5000);
+
+  // Mirror ChatRepository.getOrCreateDirectChat checking non-existent blocks & DM doc before creating
+  const block1 = await assertSucceeds(aliceDb.collection("blocks").doc(`${ALICE_UID}_${BOB_UID}`).get());
+  const block2 = await assertSucceeds(aliceDb.collection("blocks").doc(`${BOB_UID}_${ALICE_UID}`).get());
+  if (block1.exists || block2.exists) {
+    throw new Error("Expected no blocks initially");
+  }
+  const existingChat = await assertSucceeds(aliceDb.collection("chats").doc(chatId).get());
+  if (existingChat.exists) {
+    throw new Error("Expected chat to not exist initially");
+  }
+
+  // Regular user can read analytics/summary without PERMISSION_DENIED, but cannot list analytics
+  await assertSucceeds(aliceDb.collection("analytics").doc("summary").get());
+  await assertFails(aliceDb.collection("analytics").get());
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      createdBy: ALICE_UID,
+      lastMessageText: "",
+      lastMessageType: "NONE",
+      lastMessageSenderId: "",
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  const msgId = "9982000000000_abc123";
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "TEXT",
+      text: "Hey Bob!",
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Member query succeeds; unfiltered query and direct doc get by non-member fail
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").where("memberUids", "array-contains", BOB_UID).limit(30).get()
+  );
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").get()
+  );
+  const charlieSnap = await assertSucceeds(
+    charlieDb.collection("chats").doc(chatId).collection("messages").where("memberUids", "array-contains", CHARLIE_UID).get()
+  );
+  if (!charlieSnap.empty) {
+    throw new Error("Non-member should not receive any messages");
+  }
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc(msgId).get()
+  );
+
+  // Bob can mark delivered/seen, cannot edit Alice's text
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      deliveredTo: [ALICE_UID, BOB_UID],
+      seenBy: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      text: "Tampered text",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Alice can send a Storage-backed voice message up to 5 MB; >5 MB fails
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("9982000000001_voice1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "VOICE",
+      text: "Voice message",
+      mediaData: "https://firebasestorage.googleapis.com/v0/b/demo/o/voice.m4a?alt=media",
+      mediaMimeType: "audio/mp4",
+      mediaSizeBytes: 2500000,
+      audioDurationMs: 12000,
+      waveform: [12, 40, 80, 35],
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("9982000000002_voice2").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "VOICE",
+      text: "Voice message",
+      mediaData: "https://firebasestorage.googleapis.com/v0/b/demo/o/too_big.m4a?alt=media",
+      mediaMimeType: "audio/mp4",
+      mediaSizeBytes: 6000000,
+      audioDurationMs: 12000,
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice can soft-delete her own message
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      deleted: true,
+      text: "Message deleted",
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("Stories privacy, 24h expiry, and storyViews enforcement", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, "alice", "PRIVATE", true));
+    await db.collection("follows").doc(`${BOB_UID}_${ALICE_UID}`).set({
+      followerId: BOB_UID,
+      followingId: ALICE_UID,
+      createdAt: pastDate(10000),
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const storyId = "story_private_1";
+  await assertSucceeds(
+    aliceDb.collection("stories").doc(storyId).set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice",
+      authorVerified: false,
+      mediaType: "IMAGE",
+      mediaData: "base64imagedata",
+      caption: "Private story",
+      visibility: "FOLLOWERS",
+      createdAt: pastDate(2000),
+      expiresAt: futureDate(23 * 60 * 60 * 1000),
+    })
+  );
+
+  // Approved follower Bob can read private story; Charlie cannot
+  await assertSucceeds(bobDb.collection("stories").doc(storyId).get());
+  await assertFails(charlieDb.collection("stories").doc(storyId).get());
+
+  // Cannot create story with 10-year expiry
+  await assertFails(
+    aliceDb.collection("stories").doc("story_long").set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice",
+      authorVerified: false,
+      mediaType: "IMAGE",
+      mediaData: "base64imagedata",
+      caption: "Too long",
+      visibility: "PUBLIC",
+      createdAt: pastDate(2000),
+      expiresAt: futureDate(365 * 24 * 60 * 60 * 1000),
+    })
+  );
+
+  // Story view recording and owner query
+  await assertSucceeds(
+    bobDb.collection("storyViews").doc(`${storyId}_${BOB_UID}`).set({
+      storyId,
+      storyOwnerId: ALICE_UID,
+      viewerId: BOB_UID,
+      viewerName: "Bob",
+      viewerUsername: "bob",
+      viewedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("storyViews").where("storyOwnerId", "==", ALICE_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("storyViews").where("storyOwnerId", "==", ALICE_UID).get()
+  );
+});
+
+test("Follow requests for private accounts, verification requests, reports, and admin moderation", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, "alice", "PRIVATE", true));
+    await db.collection("users").doc(BOB_UID).set(validUserPayload(BOB_UID, "bob", "PUBLIC", true));
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+
+  // Direct follow on private account rejected
+  await assertFails(
+    bobDb.collection("follows").doc(`${BOB_UID}_${ALICE_UID}`).set({
+      followerId: BOB_UID,
+      followingId: ALICE_UID,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Direct follow on public account succeeds
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(`${ALICE_UID}_${BOB_UID}`).set({
+      followerId: ALICE_UID,
+      followingId: BOB_UID,
+      publicFollowingId: BOB_UID,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Follow request on private account -> accept -> follow succeeds
+  const reqId = `${BOB_UID}_${ALICE_UID}`;
+  await assertSucceeds(
+    bobDb.collection("followRequests").doc(reqId).set({
+      fromUid: BOB_UID,
+      toUid: ALICE_UID,
+      fromName: "Bob",
+      fromUsername: "bob",
+      status: "PENDING",
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("followRequests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(reqId).set({
+      followerId: BOB_UID,
+      followingId: ALICE_UID,
+      createdAt: pastDate(500),
+    })
+  );
+
+  // Verification request: user creates PENDING; cannot self-approve; admin approves
+  await assertSucceeds(
+    bobDb.collection("verificationRequests").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bob",
+      username: "bob",
+      category: "Creator",
+      reason: "Public community creator on Connectro",
+      status: "PENDING",
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("verificationRequests").doc(BOB_UID).update({
+      status: "APPROVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("verificationRequests").doc(BOB_UID).update({
+      status: "APPROVED",
+      adminNote: "Verified creator",
+      reviewedBy: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(BOB_UID).update({
+      verified: true,
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+test("EmailRegistry lookup and AppConfig release update rules", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  const validHash = "a".repeat(64);
+
+  // Unauthenticated lookup for non-existent hash succeeds cleanly (exists == false), but list and create fail
+  const missingSnap = await assertSucceeds(unauthDb.collection("emailRegistry").doc(validHash).get());
+  if (missingSnap.exists) throw new Error("Expected missing hash doc");
+  await assertFails(unauthDb.collection("emailRegistry").get());
+  await assertFails(
+    unauthDb.collection("emailRegistry").doc(validHash).set({
+      ownerUid: ALICE_UID,
+      registered: true,
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Signed-in user can register their own hash and unauthenticated quick-login check can read it
+  await assertSucceeds(
+    aliceDb.collection("emailRegistry").doc(validHash).set({
+      ownerUid: ALICE_UID,
+      registered: true,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertFails(aliceDb.collection("emailRegistry").get());
+  const foundSnap = await assertSucceeds(unauthDb.collection("emailRegistry").doc(validHash).get());
+  if (!foundSnap.exists) throw new Error("Expected hash doc to exist");
+
+  // AppConfig latestRelease: regular user cannot write or inject http/javascript URL; admin can publish https release
+  await assertSucceeds(aliceDb.collection("appConfig").doc("latestRelease").get());
+  await assertFails(
+    aliceDb.collection("appConfig").doc("latestRelease").set({
+      versionCode: 2,
+      versionName: "1.1",
+      title: "Fake Update",
+      changelog: "Unauthorized",
+      downloadUrl: "https://example.com/app.apk",
+      mandatory: false,
+      publishedBy: ALICE_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    adminDb.collection("appConfig").doc("latestRelease").set({
+      versionCode: 2,
+      versionName: "1.1",
+      title: "Unsafe Link",
+      changelog: "Bad scheme",
+      downloadUrl: "javascript:alert(1)",
+      mandatory: false,
+      publishedBy: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("latestRelease").set({
+      versionCode: 2,
+      versionName: "1.1",
+      title: "Connectro v1.1 Available",
+      changelog: "Faster tabs, instant direct-reply notifications & Full HD stories",
+      downloadUrl: "https://play.google.com/store/apps/details?id=com.aistudio.connectro",
+      mandatory: false,
+      publishedBy: ADMIN_UID,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("appConfig").doc("latestRelease").get());
+});
+
+test("Full birth date fields and 60-day username change cooldown enforcement", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+
+  // Initial creation with empty username
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID, "", "PUBLIC", false))
+  );
+
+  // First username set succeeds with birthDay, birthMonth, and usernameChangedAt
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_first",
+      usernameChangedAt: pastDate(1000),
+      birthDay: 15,
+      birthMonth: 3,
+      birthYear: 1999,
+      profileCompleted: true,
+      discoverable: true,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Changing username again immediately (within 60 days) MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_second",
+      usernameChangedAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Backdating usernameChangedAt without changing username MUST fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      usernameChangedAt: pastDate(65 * 24 * 60 * 60 * 1000),
+      updatedAt: pastDate(100),
+    })
+  );
+
+  // Updating DOB / bio without changing username succeeds anytime
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      birthDay: 20,
+      birthMonth: 7,
+      bio: "Updated bio",
+      updatedAt: pastDate(50),
+    })
+  );
+
+  // Simulate 61 days having passed -> username change now succeeds
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      usernameChangedAt: pastDate(61 * 24 * 60 * 60 * 1000),
+    });
+  });
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      username: "alice_after60",
+      usernameChangedAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+});
+
+test("Voice call signaling and ICE candidate participant isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const callId = `call_${ALICE_UID}_${BOB_UID}_1`;
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).set({
+      callId,
+      chatId: `dm_${ALICE_UID}_${BOB_UID}`,
+      callerUid: ALICE_UID,
+      callerName: "Alice",
+      callerUsername: "alice",
+      callerVerified: true,
+      calleeUid: BOB_UID,
+      calleeName: "Bob",
+      calleeUsername: "bob",
+      calleeVerified: false,
+      memberUids: [ALICE_UID, BOB_UID],
+      status: "RINGING",
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob can answer and add ICE candidate; Charlie cannot read or tamper
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "ACCEPTED",
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).collection("candidates").doc("cand_1").set({
+      senderUid: ALICE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.2 54321 typ host",
+      createdAt: pastDate(400),
+    })
+  );
+
+  await assertFails(charlieDb.collection("calls").doc(callId).get());
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).collection("candidates").doc("cand_bad").set({
+      senderUid: CHARLIE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:99",
+      createdAt: pastDate(300),
+    })
+  );
+});
+
+

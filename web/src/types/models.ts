@@ -1,0 +1,303 @@
+import type { Timestamp } from 'firebase/firestore';
+
+export type ThemeMode = 'SYSTEM' | 'LIGHT' | 'DARK';
+export type AccountPrivacy = 'PUBLIC' | 'PRIVATE';
+export type ChatType = 'DIRECT' | 'GROUP';
+export type MessageType = 'TEXT' | 'VOICE' | 'IMAGE' | 'FILE';
+export type StoryMediaType = 'IMAGE' | 'VIDEO';
+export type CallStatus = 'RINGING' | 'ACCEPTED' | 'DECLINED' | 'ENDED' | 'MISSED';
+
+export interface UserProfile {
+  id: string;
+  uid: string;
+  displayName: string;
+  displayNameLower: string;
+  username: string;
+  usernameChangedAt?: Timestamp | null;
+  birthDay: number;
+  birthMonth: number;
+  birthYear: number;
+  bio: string;
+  avatarData: string;
+  accountPrivacy: AccountPrivacy;
+  verified: boolean;
+  banned: boolean;
+  online: boolean;
+  lastSeenAt?: Timestamp | null;
+  lastHeartbeatAt?: Timestamp | null;
+  activeSessionId?: string;
+  profileCompleted: boolean;
+  discoverable: boolean;
+  followersCount: number;
+  followingCount: number;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface Chat {
+  id: string;
+  type: ChatType;
+  title: string;
+  memberUids: string[];
+  adminUids: string[];
+  createdBy: string;
+  lastMessageText: string;
+  lastMessageType: string;
+  lastMessageSenderId: string;
+  lastMessageAt?: Timestamp | null;
+  typingUids: string[];
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface ChatMember {
+  id: string;
+  chatId: string;
+  userId: string;
+  memberUids: string[];
+  role: 'ADMIN' | 'MEMBER';
+  unreadCount: number;
+  muted: boolean;
+  lastReadAt?: Timestamp | null;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface Message {
+  id: string;
+  chatId: string;
+  senderId: string;
+  senderName: string;
+  memberUids: string[];
+  type: MessageType;
+  text: string;
+  mediaData: string;
+  mediaMimeType: string;
+  fileName: string;
+  mediaSizeBytes: number;
+  audioDurationMs: number;
+  waveform: number[];
+  replyToMessageId: string;
+  replyToPreview: string;
+  deliveredTo: string[];
+  seenBy: string[];
+  deleted: boolean;
+  isPendingSync?: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface Story {
+  id: string;
+  userId: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar: string;
+  authorVerified: boolean;
+  mediaType: StoryMediaType;
+  mediaData: string;
+  caption: string;
+  visibility: 'PUBLIC' | 'FOLLOWERS';
+  createdAt?: Timestamp | null;
+  expiresAt?: Timestamp | null;
+}
+
+export interface StoryView {
+  id: string;
+  storyId: string;
+  storyOwnerId: string;
+  viewerId: string;
+  viewerName: string;
+  viewerUsername: string;
+  viewerAvatar: string;
+  viewedAt?: Timestamp | null;
+}
+
+export interface FollowRequest {
+  id: string;
+  fromUid: string;
+  toUid: string;
+  fromName: string;
+  fromUsername: string;
+  fromAvatar: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REJECTED';
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface BlockRecord {
+  id: string;
+  blockerUid: string;
+  blockedUid: string;
+  blockedName: string;
+  blockedUsername: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  actorUid: string;
+  actorName: string;
+  actorAvatar: string;
+  type: string;
+  title: string;
+  body: string;
+  targetId: string;
+  read: boolean;
+  createdAt?: Timestamp | null;
+}
+
+export interface VerificationRequest {
+  id: string;
+  userId: string;
+  displayName: string;
+  username: string;
+  avatarData: string;
+  category: string;
+  reason: string;
+  referenceLink: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  adminNote: string;
+  reviewedBy: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface UserReport {
+  id: string;
+  reporterUid: string;
+  reportedUid: string;
+  reportedUsername: string;
+  chatId: string;
+  messageId: string;
+  reason: string;
+  details: string;
+  status: 'OPEN' | 'REVIEWED' | 'RESOLVED' | 'DISMISSED';
+  adminAction: string;
+  reviewedBy: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AdminLog {
+  id: string;
+  adminUid: string;
+  adminEmail: string;
+  action: string;
+  targetUid: string;
+  details: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface AdminDashboardMetrics {
+  totalRegisteredUsers: number;
+  currentlyOnlineUsers: number;
+  monthlyActiveUsers: number;
+  dailyNewRegistrations: number;
+  totalMessages: number;
+  pendingVerifications: number;
+  bannedAccounts: number;
+  openReports: number;
+}
+
+export interface AdminUserRow {
+  profile: UserProfile;
+  email: string;
+}
+
+export interface AppReleaseInfo {
+  id: string;
+  versionCode: number;
+  versionName: string;
+  title: string;
+  changelog: string;
+  downloadUrl: string;
+  mandatory: boolean;
+  publishedBy: string;
+  updatedAt?: Timestamp | null;
+}
+
+export interface VoiceCall {
+  id: string;
+  callId: string;
+  chatId: string;
+  callerUid: string;
+  callerName: string;
+  callerUsername: string;
+  callerAvatar: string;
+  callerVerified: boolean;
+  calleeUid: string;
+  calleeName: string;
+  calleeUsername: string;
+  calleeAvatar: string;
+  calleeVerified: boolean;
+  memberUids: string[];
+  status: CallStatus;
+  offerSdp: string;
+  answerSdp: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export function tsToMillis(ts?: Timestamp | null): number {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === 'function') return ts.toMillis();
+  if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+  return 0;
+}
+
+export function isActuallyOnline(user?: UserProfile | null, nowMs = Date.now()): boolean {
+  if (!user || !user.online) return false;
+  const hb = tsToMillis(user.lastHeartbeatAt);
+  if (!hb) return false;
+  return nowMs - hb <= 75_000;
+}
+
+const MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+export function formatBirthDate(user: UserProfile): string {
+  const day = Math.min(31, Math.max(1, Number(user.birthDay || 1)));
+  const monthIdx = Math.min(11, Math.max(0, Number(user.birthMonth || 1) - 1));
+  const year = Math.min(2025, Math.max(1900, Number(user.birthYear || 2000)));
+  return `${day} ${MONTH_NAMES[monthIdx]} ${year}`;
+}
+
+export function daysUntilUsernameChange(user: UserProfile, nowMs = Date.now()): number {
+  if (!user.username || !user.profileCompleted) return 0;
+  const refMs = tsToMillis(user.usernameChangedAt) || tsToMillis(user.createdAt);
+  if (!refMs) return 0;
+  const cooldownMs = 60 * 24 * 60 * 60 * 1000;
+  const elapsed = nowMs - refMs;
+  if (elapsed >= cooldownMs) return 0;
+  const dayMs = 24 * 60 * 60 * 1000;
+  return Math.max(1, Math.ceil((cooldownMs - elapsed) / dayMs));
+}
+
+export function formatTimestamp(ts?: Timestamp | null): string {
+  const ms = tsToMillis(ts);
+  if (!ms) return 'Now';
+  const diff = Date.now() - ms;
+  if (diff < 60_000) return 'Just now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m`;
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay =
+    d.getDate() === now.getDate() &&
+    d.getMonth() === now.getMonth() &&
+    d.getFullYear() === now.getFullYear();
+  if (sameDay) {
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+export function formatDurationMs(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${min}:${sec.toString().padStart(2, '0')}`;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Connectro",
+  "description": "A real-time Messenger-style social messaging application with Google Sign-In, unique usernames, stories, voice messages, privacy controls, and admin moderation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

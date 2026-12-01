@@ -1,0 +1,785 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.media.ExifInterface
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import android.util.Base64
+import android.util.Log
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+
+data class EncodedMedia(
+    val dataUriOrBase64: String,
+    val mimeType: String,
+    val fileName: String,
+    val sizeBytes: Long
+)
+
+enum class StoryTextStyle(val label: String) {
+    CLASSIC("Classic"),
+    PILL("Solid Pill"),
+    TRANSLUCENT("Glass Box"),
+    NEON("Neon")
+}
+
+data class StoryTextOverlay(
+    val id: String,
+    val text: String,
+    val colorArgb: Int = android.graphics.Color.WHITE,
+    val style: StoryTextStyle = StoryTextStyle.PILL,
+    val scale: Float = 1f,
+    val xFraction: Float = 0.5f,
+    val yFraction: Float = 0.45f
+)
+
+data class StoryStickerOverlay(
+    val id: String,
+    val content: String,
+    val isBadge: Boolean = false,
+    val badgeColorArgb: Int = android.graphics.Color.parseColor("#FF2563EB"),
+    val scale: Float = 1f,
+    val xFraction: Float = 0.5f,
+    val yFraction: Float = 0.55f
+)
+
+object MediaUtils {
+    private const val TAG = "MediaUtils"
+
+    private fun applyExifOrientation(bytes: ByteArray, bitmap: Bitmap): Bitmap {
+        val orientation = try {
+            ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        } catch (_: Exception) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
+            else -> return bitmap
+        }
+        return try {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated != bitmap) bitmap.recycle()
+            rotated
+        } catch (_: Exception) {
+            bitmap
+        }
+    }
+
+    suspend fun decodeFullHdBitmap(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 1920
+    ): Result<Bitmap> = withContext(Dispatchers.IO) {
+        try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(IllegalArgumentException("Could not open selected image."))
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+
+            var sampleSize = 1
+            while (options.outWidth / sampleSize > maxDimension * 2 || options.outHeight / sampleSize > maxDimension * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@withContext Result.failure(IllegalArgumentException("Unsupported image format."))
+            val oriented = applyExifOrientation(bytes, decoded)
+
+            val scale = minOf(
+                maxDimension.toFloat() / oriented.width.coerceAtLeast(1),
+                maxDimension.toFloat() / oriented.height.coerceAtLeast(1),
+                1f
+            )
+            val targetW = (oriented.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (oriented.height * scale).toInt().coerceAtLeast(1)
+            val finalBmp = if (targetW != oriented.width || targetH != oriented.height) {
+                val scaled = Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+                if (scaled != oriented) oriented.recycle()
+                scaled
+            } else {
+                oriented
+            }
+            Result.success(finalBmp)
+        } catch (e: Exception) {
+            Log.e(TAG, "Full HD bitmap decode failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun renderStoryBitmapWithOverlays(
+        source: Bitmap,
+        textOverlays: List<StoryTextOverlay>,
+        stickerOverlays: List<StoryStickerOverlay>
+    ): Bitmap = withContext(Dispatchers.Default) {
+        val output = source.copy(Bitmap.Config.ARGB_8888, true)
+        if (textOverlays.isEmpty() && stickerOverlays.isEmpty()) {
+            return@withContext output
+        }
+        val canvas = Canvas(output)
+        val w = output.width.toFloat()
+        val h = output.height.toFloat()
+
+        // Draw stickers first, then text overlays on top
+        for (sticker in stickerOverlays) {
+            val cx = (sticker.xFraction.coerceIn(0.05f, 0.95f)) * w
+            val cy = (sticker.yFraction.coerceIn(0.05f, 0.95f)) * h
+            val baseSize = (w * 0.14f * sticker.scale).coerceIn(32f, w * 0.45f)
+
+            if (sticker.isBadge) {
+                val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = android.graphics.Color.WHITE
+                    textSize = (w * 0.048f * sticker.scale).coerceIn(22f, w * 0.14f)
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                }
+                val textWidth = tp.measureText(sticker.content)
+                val padX = tp.textSize * 0.65f
+                val padY = tp.textSize * 0.35f
+                val fm = tp.fontMetrics
+                val textHeight = fm.descent - fm.ascent
+                val rect = RectF(
+                    cx - textWidth / 2f - padX,
+                    cy - textHeight / 2f - padY,
+                    cx + textWidth / 2f + padX,
+                    cy + textHeight / 2f + padY
+                )
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = sticker.badgeColorArgb
+                    setShadowLayer(12f, 0f, 4f, android.graphics.Color.argb(110, 0, 0, 0))
+                }
+                val radius = rect.height() / 2f
+                canvas.drawRoundRect(rect, radius, radius, bgPaint)
+                val textBaseline = rect.centerY() - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(sticker.content, cx - textWidth / 2f, textBaseline, tp)
+            } else {
+                val emojiPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = baseSize
+                    textAlign = Paint.Align.CENTER
+                    setShadowLayer(10f, 0f, 3f, android.graphics.Color.argb(120, 0, 0, 0))
+                }
+                val fm = emojiPaint.fontMetrics
+                val baseline = cy - (fm.ascent + fm.descent) / 2f
+                canvas.drawText(sticker.content, cx, baseline, emojiPaint)
+            }
+        }
+
+        for (overlay in textOverlays) {
+            if (overlay.text.isBlank()) continue
+            val cx = (overlay.xFraction.coerceIn(0.06f, 0.94f)) * w
+            val cy = (overlay.yFraction.coerceIn(0.06f, 0.94f)) * h
+            val fontSize = (w * 0.056f * overlay.scale).coerceIn(24f, w * 0.16f)
+
+            val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = overlay.colorArgb
+                textSize = fontSize
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                if (overlay.style == StoryTextStyle.CLASSIC) {
+                    setShadowLayer(10f, 0f, 3f, android.graphics.Color.argb(190, 0, 0, 0))
+                } else if (overlay.style == StoryTextStyle.NEON) {
+                    setShadowLayer(24f, 0f, 0f, overlay.colorArgb)
+                }
+            }
+
+            val maxBoxWidth = (w * 0.84f).toInt().coerceAtLeast(120)
+            val layout = StaticLayout.Builder
+                .obtain(overlay.text, 0, overlay.text.length, textPaint, maxBoxWidth)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setIncludePad(true)
+                .build()
+
+            var maxLineW = 0f
+            for (i in 0 until layout.lineCount) {
+                maxLineW = maxOf(maxLineW, layout.getLineWidth(i))
+            }
+            val blockW = maxLineW.coerceAtLeast(fontSize)
+            val blockH = layout.height.toFloat()
+
+            if (overlay.style == StoryTextStyle.PILL || overlay.style == StoryTextStyle.TRANSLUCENT) {
+                val padX = fontSize * 0.55f
+                val padY = fontSize * 0.30f
+                val isLightText = androidx.core.graphics.ColorUtils.calculateLuminance(overlay.colorArgb) > 0.55
+                val boxColor = when (overlay.style) {
+                    StoryTextStyle.PILL -> if (isLightText) android.graphics.Color.argb(235, 18, 22, 34) else android.graphics.Color.argb(242, 255, 255, 255)
+                    StoryTextStyle.TRANSLUCENT -> android.graphics.Color.argb(150, 10, 14, 24)
+                    else -> android.graphics.Color.TRANSPARENT
+                }
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = boxColor
+                    setShadowLayer(12f, 0f, 4f, android.graphics.Color.argb(90, 0, 0, 0))
+                }
+                val rect = RectF(
+                    cx - blockW / 2f - padX,
+                    cy - blockH / 2f - padY,
+                    cx + blockW / 2f + padX,
+                    cy + blockH / 2f + padY
+                )
+                val corner = fontSize * 0.45f
+                canvas.drawRoundRect(rect, corner, corner, bgPaint)
+            }
+
+            canvas.save()
+            canvas.translate(cx - maxBoxWidth / 2f, cy - blockH / 2f)
+            layout.draw(canvas)
+            canvas.restore()
+        }
+        output
+    }
+
+    suspend fun encodeBitmapToJpegBytes(
+        bitmap: Bitmap,
+        quality: Int = 92
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(70, 98), out)
+        out.toByteArray()
+    }
+
+    suspend fun encodeBitmapToDataUri(
+        bitmap: Bitmap,
+        maxDimension: Int = 1920,
+        maxBytes: Int = 580_000
+    ): Result<EncodedMedia> = withContext(Dispatchers.IO) {
+        try {
+            var working = bitmap
+            var scale = minOf(
+                maxDimension.toFloat() / working.width.coerceAtLeast(1),
+                maxDimension.toFloat() / working.height.coerceAtLeast(1),
+                1f
+            )
+            if (scale < 1f) {
+                working = Bitmap.createScaledBitmap(
+                    working,
+                    (working.width * scale).toInt().coerceAtLeast(1),
+                    (working.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            }
+            var quality = 92
+            var compressed: ByteArray
+            do {
+                val out = ByteArrayOutputStream()
+                working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                compressed = out.toByteArray()
+                quality -= 6
+            } while (compressed.size > maxBytes && quality >= 56)
+
+            // If still above maxBytes on ultra-detailed photos, gently step down dimension once while keeping >=1280px HD
+            if (compressed.size > maxBytes) {
+                val hdScale = minOf(1280f / working.width.coerceAtLeast(1), 1280f / working.height.coerceAtLeast(1), 1f)
+                if (hdScale < 1f) {
+                    val hdBmp = Bitmap.createScaledBitmap(
+                        working,
+                        (working.width * hdScale).toInt().coerceAtLeast(1),
+                        (working.height * hdScale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (working != bitmap) working.recycle()
+                    working = hdBmp
+                }
+                quality = 86
+                do {
+                    val out = ByteArrayOutputStream()
+                    working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    compressed = out.toByteArray()
+                    quality -= 8
+                } while (compressed.size > maxBytes && quality >= 40)
+            }
+            if (working != bitmap) working.recycle()
+
+            if (compressed.size > maxBytes) {
+                return@withContext Result.failure(IllegalArgumentException("Image exceeds maximum story size (${maxBytes / 1024} KB)."))
+            }
+            val b64 = Base64.encodeToString(compressed, Base64.NO_WRAP)
+            Result.success(
+                EncodedMedia(
+                    dataUriOrBase64 = "data:image/jpeg;base64,$b64",
+                    mimeType = "image/jpeg",
+                    fileName = "story_${System.currentTimeMillis()}.jpg",
+                    sizeBytes = compressed.size.toLong()
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun compressImageToBase64(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int,
+        maxBytes: Int
+    ): Result<EncodedMedia> = withContext(Dispatchers.IO) {
+        try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(IllegalArgumentException("Could not open selected image."))
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+
+            var sampleSize = 1
+            while (options.outWidth / sampleSize > maxDimension * 2 || options.outHeight / sampleSize > maxDimension * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@withContext Result.failure(IllegalArgumentException("Unsupported image format."))
+            val original = applyExifOrientation(bytes, decoded)
+
+            val scale = minOf(
+                maxDimension.toFloat() / original.width.coerceAtLeast(1),
+                maxDimension.toFloat() / original.height.coerceAtLeast(1),
+                1f
+            )
+            val targetW = (original.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (original.height * scale).toInt().coerceAtLeast(1)
+            val scaled = if (targetW != original.width || targetH != original.height) {
+                Bitmap.createScaledBitmap(original, targetW, targetH, true)
+            } else {
+                original
+            }
+
+            var quality = 88
+            var compressed: ByteArray
+            do {
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                compressed = out.toByteArray()
+                quality -= 8
+            } while (compressed.size > maxBytes && quality >= 35)
+
+            if (scaled != original) original.recycle()
+            scaled.recycle()
+
+            if (compressed.size > maxBytes) {
+                return@withContext Result.failure(IllegalArgumentException("Image exceeds maximum compressed size (${maxBytes / 1024} KB)."))
+            }
+
+            val b64 = Base64.encodeToString(compressed, Base64.NO_WRAP)
+            val dataUri = "data:image/jpeg;base64,$b64"
+            Result.success(
+                EncodedMedia(
+                    dataUriOrBase64 = dataUri,
+                    mimeType = "image/jpeg",
+                    fileName = "image_${System.currentTimeMillis()}.jpg",
+                    sizeBytes = compressed.size.toLong()
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Image compression failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun encodeAttachment(
+        context: Context,
+        uri: Uri,
+        maxRawBytes: Int = 360_000
+    ): Result<EncodedMedia> = withContext(Dispatchers.IO) {
+        try {
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+            var fileName = "attachment_${System.currentTimeMillis()}"
+            resolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && cursor.moveToFirst()) {
+                    fileName = cursor.getString(nameIdx) ?: fileName
+                }
+            }
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(IllegalArgumentException("Unable to read selected file."))
+            if (bytes.isEmpty()) {
+                return@withContext Result.failure(IllegalArgumentException("Selected file is empty."))
+            }
+            if (bytes.size > maxRawBytes) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("File too large (${bytes.size / 1024} KB). Maximum allowed size is ${maxRawBytes / 1024} KB.")
+                )
+            }
+            val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            Result.success(
+                EncodedMedia(
+                    dataUriOrBase64 = b64,
+                    mimeType = mimeType,
+                    fileName = fileName.take(180),
+                    sizeBytes = bytes.size.toLong()
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Attachment encoding failed", e)
+            Result.failure(e)
+        }
+    }
+
+    fun decodeBase64ToImageBitmap(data: String): ImageBitmap? {
+        if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) return null
+        return try {
+            val clean = data.substringAfter("base64,", data)
+            val bytes = Base64.decode(clean, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun writeBase64ToTempFile(context: Context, base64: String, fileName: String): File? {
+        return try {
+            val clean = base64.substringAfter("base64,", base64)
+            val bytes = Base64.decode(clean, Base64.DEFAULT)
+            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val file = File(context.cacheDir, safeName)
+            FileOutputStream(file).use { it.write(bytes) }
+            file
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed writing temp file", e)
+            null
+        }
+    }
+}
+
+class VoiceRecorder(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var outputFile: File? = null
+    private var startTimeMs: Long = 0L
+    private var meterJob: Job? = null
+    private val amplitudes = mutableListOf<Long>()
+
+    private val _isRecording = MutableStateFlow(false)
+    val isRecording: StateFlow<Boolean> = _isRecording.asStateFlow()
+
+    private val _durationMs = MutableStateFlow(0L)
+    val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
+
+    private val _liveAmplitudes = MutableStateFlow(List(28) { 8L })
+    val liveAmplitudes: StateFlow<List<Long>> = _liveAmplitudes.asStateFlow()
+
+    private val _currentLevel = MutableStateFlow(0f)
+    val currentLevel: StateFlow<Float> = _currentLevel.asStateFlow()
+
+    fun start(scope: CoroutineScope): Result<Unit> {
+        return try {
+            stopInternal(deleteFile = true)
+            val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            outputFile = file
+            amplitudes.clear()
+            _liveAmplitudes.value = List(28) { 8L }
+            _currentLevel.value = 0f
+
+            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            mr.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mr.setAudioEncodingBitRate(24_000)
+            mr.setAudioSamplingRate(16_000)
+            mr.setAudioChannels(1)
+            mr.setMaxDuration(180_000)
+            mr.setOutputFile(file.absolutePath)
+            mr.prepare()
+            mr.start()
+            recorder = mr
+            startTimeMs = System.currentTimeMillis()
+            _isRecording.value = true
+            _durationMs.value = 0L
+
+            meterJob = scope.launch {
+                val rolling = ArrayDeque<Long>(28)
+                repeat(28) { rolling.addLast(8L) }
+                while (isActive && _isRecording.value) {
+                    _durationMs.value = System.currentTimeMillis() - startTimeMs
+                    val rawAmp = try {
+                        recorder?.maxAmplitude ?: 0
+                    } catch (_: Exception) {
+                        0
+                    }
+                    val scaled = ((rawAmp / 240f).coerceIn(6f, 100f)).toLong()
+                    _currentLevel.value = (scaled / 100f).coerceIn(0.06f, 1f)
+                    rolling.removeFirst()
+                    rolling.addLast(scaled)
+                    _liveAmplitudes.value = rolling.toList()
+                    if (amplitudes.size < 60) {
+                        amplitudes.add(scaled)
+                    }
+                    delay(85L)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e("VoiceRecorder", "Failed to start recording", e)
+            stopInternal(deleteFile = true)
+            Result.failure(e)
+        }
+    }
+
+    fun cancel() {
+        stopInternal(deleteFile = true)
+    }
+
+    fun stopForUpload(): Result<Triple<ByteArray, Long, List<Long>>> {
+        val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(400L)
+        val file = outputFile
+        val capturedWaveform = amplitudes.ifEmpty { listOf(20L, 45L, 70L, 40L, 60L, 30L) }.take(40)
+        stopInternal(deleteFile = false)
+        return try {
+            if (file == null || !file.exists()) {
+                return Result.failure(IllegalStateException("Recording file missing."))
+            }
+            val bytes = file.readBytes()
+            file.delete()
+            if (bytes.isEmpty()) {
+                return Result.failure(IllegalStateException("Recorded audio is empty."))
+            }
+            if (bytes.size > 4_000_000) {
+                return Result.failure(IllegalArgumentException("Voice note exceeds 4 MB limit."))
+            }
+            Result.success(Triple(bytes, elapsed, capturedWaveform))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun stopInternal(deleteFile: Boolean) {
+        meterJob?.cancel()
+        meterJob = null
+        _isRecording.value = false
+        _durationMs.value = 0L
+        _currentLevel.value = 0f
+        _liveAmplitudes.value = List(28) { 8L }
+        try {
+            recorder?.apply {
+                stop()
+                release()
+            }
+        } catch (_: Exception) {
+            try { recorder?.release() } catch (_: Exception) {}
+        }
+        recorder = null
+        if (deleteFile) {
+            outputFile?.delete()
+            outputFile = null
+        }
+    }
+}
+
+class VoicePlayer(private val context: Context) {
+    private var mediaPlayer: MediaPlayer? = null
+    private var progressJob: Job? = null
+
+    private val _playingMessageId = MutableStateFlow<String?>(null)
+    val playingMessageId: StateFlow<String?> = _playingMessageId.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _progress = MutableStateFlow(0f)
+    val progress: StateFlow<Float> = _progress.asStateFlow()
+
+    private val _playbackError = MutableStateFlow<String?>(null)
+    val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
+
+    fun clearError() {
+        _playbackError.value = null
+    }
+
+    fun togglePlay(messageId: String, mediaData: String, scope: CoroutineScope) {
+        _playbackError.value = null
+        if (_playingMessageId.value == messageId && mediaPlayer != null) {
+            val mp = mediaPlayer!!
+            try {
+                if (mp.isPlaying) {
+                    mp.pause()
+                    _isPlaying.value = false
+                } else {
+                    mp.start()
+                    _isPlaying.value = true
+                    startProgressLoop(scope)
+                }
+            } catch (e: Exception) {
+                _playbackError.value = "Unable to resume audio playback."
+                stop()
+            }
+            return
+        }
+
+        stop()
+        if (mediaData.isBlank()) {
+            _playbackError.value = "Voice note audio data is unavailable."
+            return
+        }
+
+        val safeId = messageId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val ext = detectAudioExtension(mediaData)
+
+        if (mediaData.startsWith("http://") || mediaData.startsWith("https://")) {
+            _playingMessageId.value = messageId
+            scope.launch {
+                val cacheFile = File(context.cacheDir, "play_${safeId}$ext")
+                val downloaded = withContext(Dispatchers.IO) {
+                    StorageRepository().downloadToCacheFile(mediaData, cacheFile)
+                }
+                val fileToPlay = downloaded.getOrNull()
+                if (fileToPlay != null) {
+                    startMediaPlayerFromFile(messageId, fileToPlay, scope)
+                } else {
+                    startMediaPlayerFromUrl(messageId, mediaData, scope)
+                }
+            }
+            return
+        }
+
+        val file = MediaUtils.writeBase64ToTempFile(context, mediaData, "play_${safeId}$ext")
+        if (file == null || !file.exists() || file.length() == 0L) {
+            _playbackError.value = "Could not decode voice note."
+            return
+        }
+        startMediaPlayerFromFile(messageId, file, scope)
+    }
+
+    private fun detectAudioExtension(mediaData: String): String {
+        val lower = mediaData.lowercase()
+        return when {
+            lower.startsWith("data:audio/webm") || lower.contains(".webm") -> ".webm"
+            lower.startsWith("data:audio/ogg") || lower.contains(".ogg") -> ".ogg"
+            lower.startsWith("data:audio/wav") || lower.contains(".wav") -> ".wav"
+            lower.startsWith("data:audio/mpeg") || lower.startsWith("data:audio/mp3") || lower.contains(".mp3") -> ".mp3"
+            else -> ".m4a"
+        }
+    }
+
+    private fun speechAudioAttributes(): android.media.AudioAttributes =
+        android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+    private fun startMediaPlayerFromFile(messageId: String, file: File, scope: CoroutineScope) {
+        try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(speechAudioAttributes())
+                setDataSource(file.absolutePath)
+                setOnCompletionListener {
+                    _isPlaying.value = false
+                    _progress.value = 0f
+                    _playingMessageId.value = null
+                    progressJob?.cancel()
+                }
+                setOnErrorListener { _, _, _ ->
+                    _playbackError.value = "Failed to play voice note."
+                    stop()
+                    true
+                }
+                prepare()
+                start()
+            }
+            mediaPlayer = mp
+            _playingMessageId.value = messageId
+            _isPlaying.value = true
+            _progress.value = 0f
+            startProgressLoop(scope)
+        } catch (e: Exception) {
+            Log.e("VoicePlayer", "Failed to play voice message file", e)
+            _playbackError.value = "Playback error: ${e.localizedMessage ?: "Unsupported audio"}"
+            stop()
+        }
+    }
+
+    private fun startMediaPlayerFromUrl(messageId: String, url: String, scope: CoroutineScope) {
+        try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(speechAudioAttributes())
+                setDataSource(url)
+                setOnPreparedListener { player ->
+                    player.start()
+                    _playingMessageId.value = messageId
+                    _isPlaying.value = true
+                    _progress.value = 0f
+                    startProgressLoop(scope)
+                }
+                setOnErrorListener { _, _, _ ->
+                    _playbackError.value = "Unable to stream voice note."
+                    stop()
+                    true
+                }
+                setOnCompletionListener {
+                    _isPlaying.value = false
+                    _progress.value = 0f
+                    _playingMessageId.value = null
+                    progressJob?.cancel()
+                }
+                prepareAsync()
+            }
+            mediaPlayer = mp
+        } catch (e: Exception) {
+            Log.e("VoicePlayer", "Failed to stream voice message URL", e)
+            _playbackError.value = "Playback error: ${e.localizedMessage ?: "Stream failed"}"
+            stop()
+        }
+    }
+
+    private fun startProgressLoop(scope: CoroutineScope) {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive && _isPlaying.value) {
+                val mp = mediaPlayer ?: break
+                val dur = try { mp.duration.coerceAtLeast(1) } catch (_: Exception) { 1 }
+                val pos = try { mp.currentPosition } catch (_: Exception) { 0 }
+                _progress.value = (pos.toFloat() / dur).coerceIn(0f, 1f)
+                delay(80L)
+            }
+        }
+    }
+
+    fun stop() {
+        progressJob?.cancel()
+        progressJob = null
+        _isPlaying.value = false
+        _progress.value = 0f
+        _playingMessageId.value = null
+        try {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+        }
+        mediaPlayer = null
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "Connectro",
+  "short_name": "Connectro",
+  "description": "Fast real-time social messaging, voice notes, 24-hour stories, and crystal-clear calls.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090E1A",
+  "theme_color": "#1E6FFF",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/assets/img_connectro_icon_fg.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

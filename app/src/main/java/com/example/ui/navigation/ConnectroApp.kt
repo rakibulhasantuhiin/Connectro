@@ -1,0 +1,1321 @@
+package com.example.ui.navigation
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.core.content.ContextCompat
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.BuildConfig
+import com.example.DeepLinkAction
+import com.example.calls.ActiveCallUiState
+import com.example.calls.ConnectroCallManager
+import com.example.calls.formatCallTimer
+import com.example.data.AuthService
+import com.example.data.ChatRepository
+import com.example.data.FirestoreProvider
+import com.example.data.NetworkStatus
+import com.example.data.StoryRepository
+import com.example.data.ThemePreferences
+import com.example.data.UserRepository
+import com.example.data.VerificationAndAdminRepository
+import com.example.data.authStateFlow
+import com.example.model.AppNotification
+import com.example.model.AppReleaseInfo
+import com.example.model.CallStatus
+import com.example.model.Story
+import com.example.model.ThemeMode
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.notifications.ConnectroLiveSyncManager
+import com.example.notifications.ConnectroNotificationManager
+import com.example.notifications.ConnectroSyncService
+import com.example.ui.components.AvatarView
+import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LoadingView
+import com.example.ui.components.NameWithBadge
+import com.example.ui.theme.CobaltDark
+import com.example.ui.theme.CyanPulse
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AdminReportsScreen
+import com.example.ui.screens.AdminUsersScreen
+import com.example.ui.screens.AdminVerificationsScreen
+import com.example.ui.screens.ChatDetailScreen
+import com.example.ui.screens.ContactsSearchScreen
+import com.example.ui.screens.CreateStoryScreen
+import com.example.ui.screens.FollowersFollowingScreen
+import com.example.ui.screens.GoogleSignInScreen
+import com.example.ui.screens.HomeChatListScreen
+import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.PrivacySettingsScreen
+import com.example.ui.screens.ProfileSetupScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StoriesViewerScreen
+import com.example.ui.screens.UserProfileScreen
+import com.example.ui.screens.VerificationRequestScreen
+import com.example.ui.screens.WelcomeScreen
+import com.example.ui.theme.OnlineGreen
+import com.example.viewmodel.AdminViewModel
+import com.example.viewmodel.ChatDetailViewModel
+import com.example.viewmodel.ChatListViewModel
+import com.example.viewmodel.SessionViewModel
+import com.example.viewmodel.SocialViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+object ConnectroRoutes {
+    const val CHATS = "chats"
+    const val CONTACTS = "contacts"
+    const val NOTIFICATIONS = "notifications"
+    const val MY_PROFILE = "my_profile"
+    const val CHAT_DETAIL = "chat/{chatId}"
+    const val USER_PROFILE = "user/{uid}"
+    const val EDIT_PROFILE = "edit_profile"
+    const val FOLLOWERS = "followers/{uid}/{isPublic}"
+    const val CREATE_STORY = "create_story"
+    const val STORY_VIEWER = "story_viewer"
+    const val VERIFICATION = "verification"
+    const val SETTINGS = "settings"
+    const val PRIVACY = "privacy"
+    const val ADMIN_DASHBOARD = "admin_dashboard"
+    const val ADMIN_USERS = "admin_users"
+    const val ADMIN_VERIFICATIONS = "admin_verifications"
+    const val ADMIN_REPORTS = "admin_reports"
+
+    fun chatDetail(chatId: String) = "chat/${Uri.encode(chatId)}"
+    fun userProfile(uid: String) = "user/${Uri.encode(uid)}"
+    fun followers(uid: String, isPublic: Boolean) = "followers/${Uri.encode(uid)}/$isPublic"
+}
+
+@Composable
+fun ConnectroApp(
+    themeMode: ThemeMode,
+    onChangeTheme: (ThemeMode) -> Unit,
+    lowDataMode: Boolean = false,
+    onToggleLowDataMode: (Boolean) -> Unit = {},
+    backgroundNotificationsEnabled: Boolean = true,
+    onToggleBackgroundNotifications: (Boolean) -> Unit = {},
+    networkStatus: NetworkStatus = NetworkStatus(),
+    deepLinkAction: DeepLinkAction? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
+    val authUser by Firebase.auth.authStateFlow().collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    if (authUser == null) {
+        var showSignIn by rememberSaveable { mutableStateOf(false) }
+        if (!showSignIn) {
+            WelcomeScreen(onGetStarted = { showSignIn = true })
+        } else {
+            BackHandler { showSignIn = false }
+            GoogleSignInScreen(
+                onAuthSuccess = { },
+                onBackToWelcome = { showSignIn = false }
+            )
+        }
+        return
+    }
+
+    val currentAuthUser = authUser!!
+    key(currentAuthUser.uid) {
+        AuthenticatedAppTree(
+            uid = currentAuthUser.uid,
+            authEmail = currentAuthUser.email.orEmpty(),
+            themeMode = themeMode,
+            onChangeTheme = onChangeTheme,
+            lowDataMode = lowDataMode,
+            onToggleLowDataMode = onToggleLowDataMode,
+            backgroundNotificationsEnabled = backgroundNotificationsEnabled,
+            onToggleBackgroundNotifications = onToggleBackgroundNotifications,
+            networkStatus = networkStatus,
+            deepLinkAction = deepLinkAction,
+            onConsumeDeepLink = onConsumeDeepLink
+        )
+    }
+}
+
+@Composable
+private fun AuthenticatedAppTree(
+    uid: String,
+    authEmail: String,
+    themeMode: ThemeMode,
+    onChangeTheme: (ThemeMode) -> Unit,
+    lowDataMode: Boolean,
+    onToggleLowDataMode: (Boolean) -> Unit,
+    backgroundNotificationsEnabled: Boolean,
+    onToggleBackgroundNotifications: (Boolean) -> Unit,
+    networkStatus: NetworkStatus,
+    deepLinkAction: DeepLinkAction?,
+    onConsumeDeepLink: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val db = remember(context) { FirestoreProvider.getInstance(context) }
+    val userRepo = remember(db) { UserRepository(db) }
+    val chatRepo = remember(db) { ChatRepository(db) }
+    val storyRepo = remember(db) { StoryRepository(db) }
+    val verifRepo = remember(db) { VerificationAndAdminRepository(db) }
+
+    LaunchedEffect(uid, authEmail) {
+        if (authEmail.isNotBlank()) {
+            ThemePreferences(context).rememberRegisteredEmail(authEmail)
+        }
+    }
+
+    val sessionViewModel: SessionViewModel = viewModel(
+        key = "session_$uid",
+        factory = viewModelFactory {
+            initializer { SessionViewModel(userRepo, uid) }
+        }
+    )
+    val chatListViewModel: ChatListViewModel = viewModel(
+        key = "chat_list_$uid",
+        factory = viewModelFactory {
+            initializer { ChatListViewModel(chatRepo, userRepo, storyRepo, uid) }
+        }
+    )
+    val socialViewModel: SocialViewModel = viewModel(
+        key = "social_$uid",
+        factory = viewModelFactory {
+            initializer { SocialViewModel(userRepo, chatRepo, storyRepo, verifRepo, uid) }
+        }
+    )
+    val adminViewModel: AdminViewModel = viewModel(
+        key = "admin_$uid",
+        factory = viewModelFactory {
+            initializer { AdminViewModel(verifRepo) }
+        }
+    )
+
+    val userState by sessionViewModel.userState.collectAsStateWithLifecycle()
+    val isAdmin by sessionViewModel.isAdmin.collectAsStateWithLifecycle()
+    val notificationsState by sessionViewModel.notificationsState.collectAsStateWithLifecycle()
+    val incomingRequests by sessionViewModel.incomingFollowRequests.collectAsStateWithLifecycle()
+
+    val loadedProfile = (userState as? UiState.Success<UserProfile?>)?.data
+    val profileReady = loadedProfile != null && !loadedProfile.banned && loadedProfile.profileCompleted
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(ConnectroNotificationManager.hasNotificationPermission(context))
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+    }
+
+    LaunchedEffect(uid, profileReady) {
+        if (profileReady && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(uid, profileReady, backgroundNotificationsEnabled) {
+        if (profileReady) {
+            ConnectroLiveSyncManager.start(context, uid)
+            if (backgroundNotificationsEnabled) {
+                ConnectroSyncService.start(context, uid)
+            } else {
+                ConnectroSyncService.stop(context)
+            }
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, sessionViewModel, uid, profileReady, backgroundNotificationsEnabled) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    ConnectroCallManager.onAppForegroundChanged(true)
+                    sessionViewModel.startPresenceHeartbeat()
+                    if (profileReady) {
+                        ConnectroLiveSyncManager.start(context, uid)
+                        if (backgroundNotificationsEnabled) {
+                            ConnectroSyncService.start(context, uid)
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    ConnectroCallManager.onAppForegroundChanged(false)
+                    sessionViewModel.stopPresenceHeartbeat()
+                    if (!backgroundNotificationsEnabled) {
+                        ConnectroLiveSyncManager.stop()
+                        ConnectroSyncService.stop(context)
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val performSignOut: () -> Unit = {
+        AuthService.signOut(
+            credentialManager = credentialManager,
+            scope = scope,
+            onBeforeSignOut = {
+                ConnectroLiveSyncManager.stop()
+                ConnectroSyncService.stop(context)
+                sessionViewModel.markOfflineBeforeSignOut()
+            }
+        )
+    }
+
+    when (val state = userState) {
+        is UiState.Loading -> {
+            Scaffold { innerPadding ->
+                LoadingView(
+                    message = "Loading your Connectro profile...",
+                    modifier = Modifier.padding(innerPadding)
+                )
+            }
+        }
+        is UiState.Error -> {
+            Scaffold { innerPadding ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    ErrorBanner(message = state.message)
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = performSignOut) {
+                        Text("Sign Out")
+                    }
+                }
+            }
+        }
+        is UiState.Success -> {
+            val profile = state.data
+            if (profile == null) {
+                Scaffold { innerPadding ->
+                    LoadingView(
+                        message = "Initializing your account...",
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+            } else if (profile.banned) {
+                BannedAccountScreen(onSignOut = performSignOut)
+            } else if (!profile.profileCompleted) {
+                ProfileSetupScreen(
+                    sessionViewModel = sessionViewModel,
+                    existingProfile = profile,
+                    isEditing = false,
+                    onDone = {}
+                )
+            } else {
+                val unreadNotifs = (notificationsState as? UiState.Success<List<AppNotification>>)
+                    ?.data
+                    ?.count { !it.read } ?: 0
+                ConnectroMainNavHost(
+                    currentUser = profile,
+                    isAdmin = isAdmin,
+                    unreadNotificationsCount = unreadNotifs,
+                    incomingFollowRequestsCount = incomingRequests.size,
+                    incomingFollowRequests = incomingRequests,
+                    themeMode = themeMode,
+                    onChangeTheme = onChangeTheme,
+                    lowDataMode = lowDataMode,
+                    onToggleLowDataMode = onToggleLowDataMode,
+                    backgroundNotificationsEnabled = backgroundNotificationsEnabled,
+                    onToggleBackgroundNotifications = onToggleBackgroundNotifications,
+                    networkStatus = networkStatus,
+                    deepLinkAction = deepLinkAction,
+                    onConsumeDeepLink = onConsumeDeepLink,
+                    db = db,
+                    userRepo = userRepo,
+                    chatRepo = chatRepo,
+                    sessionViewModel = sessionViewModel,
+                    chatListViewModel = chatListViewModel,
+                    socialViewModel = socialViewModel,
+                    adminViewModel = adminViewModel,
+                    onSignOut = performSignOut,
+                    onReauthenticate = { onReauthSuccess, onReauthError ->
+                        AuthService.reauthenticateWithGoogle(
+                            context = context,
+                            credentialManager = credentialManager,
+                            scope = scope,
+                            onReauthenticated = onReauthSuccess,
+                            onError = onReauthError
+                        )
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BannedAccountScreen(onSignOut: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 480.dp)
+                .padding(28.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Block,
+                contentDescription = "Account suspended",
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Account Suspended",
+                style = MaterialTheme.typography.headlineMedium,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Your Connectro account has been suspended by an administrator for violating community guidelines.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = onSignOut,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("banned_signout_button")
+            ) {
+                Text("Sign Out")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectroMainNavHost(
+    currentUser: UserProfile,
+    isAdmin: Boolean,
+    unreadNotificationsCount: Int,
+    incomingFollowRequestsCount: Int,
+    incomingFollowRequests: List<com.example.model.FollowRequest>,
+    themeMode: ThemeMode,
+    onChangeTheme: (ThemeMode) -> Unit,
+    lowDataMode: Boolean,
+    onToggleLowDataMode: (Boolean) -> Unit,
+    backgroundNotificationsEnabled: Boolean,
+    onToggleBackgroundNotifications: (Boolean) -> Unit,
+    networkStatus: NetworkStatus,
+    deepLinkAction: DeepLinkAction?,
+    onConsumeDeepLink: () -> Unit,
+    db: FirebaseFirestore,
+    userRepo: UserRepository,
+    chatRepo: ChatRepository,
+    sessionViewModel: SessionViewModel,
+    chatListViewModel: ChatListViewModel,
+    socialViewModel: SocialViewModel,
+    adminViewModel: AdminViewModel,
+    onSignOut: () -> Unit,
+    onReauthenticate: (onReauthenticated: () -> Unit, onError: (String) -> Unit) -> Unit
+) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    var activeStories by remember { mutableStateOf<List<Story>>(emptyList()) }
+    var activeStoryIndex by remember { mutableIntStateOf(0) }
+
+    val availableUpdate by ConnectroLiveSyncManager.availableUpdate.collectAsStateWithLifecycle()
+    val activeCall by ConnectroCallManager.activeCall.collectAsStateWithLifecycle()
+    val callDurationSec by ConnectroCallManager.callDurationSeconds.collectAsStateWithLifecycle()
+    var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
+    var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(0L) }
+
+    val bannerMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            ConnectroCallManager.acceptIncomingCall(context.applicationContext)
+            ConnectroCallManager.openCallActivity(context.applicationContext)
+        }
+    }
+
+    LaunchedEffect(availableUpdate?.versionCode) {
+        val release = availableUpdate
+        if (release != null && release.versionCode > dismissedUpdateVersion) {
+            showUpdateDialog = true
+        }
+    }
+
+    LaunchedEffect(deepLinkAction) {
+        val action = deepLinkAction ?: return@LaunchedEffect
+        when {
+            !action.chatId.isNullOrBlank() -> {
+                navController.navigate(ConnectroRoutes.chatDetail(action.chatId)) {
+                    launchSingleTop = true
+                }
+            }
+            action.tab == "notifications" -> {
+                navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS)
+            }
+            !action.userUid.isNullOrBlank() -> {
+                navController.navigate(ConnectroRoutes.userProfile(action.userUid)) {
+                    launchSingleTop = true
+                }
+            }
+            action.openUpdateSheet -> {
+                showUpdateDialog = true
+            }
+        }
+        onConsumeDeepLink()
+    }
+
+    val topLevelRoutes = remember {
+        setOf(
+            ConnectroRoutes.CHATS,
+            ConnectroRoutes.CONTACTS,
+            ConnectroRoutes.NOTIFICATIONS,
+            ConnectroRoutes.MY_PROFILE
+        )
+    }
+    val showTopLevelNav = currentRoute in topLevelRoutes
+    val totalAlertsBadge = unreadNotificationsCount + incomingFollowRequestsCount
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 700.dp
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (showTopLevelNav && useRail) {
+                NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                    NavRailItemsHelper(
+                        totalAlertsBadge = totalAlertsBadge,
+                        currentRoute = currentRoute,
+                        onSelect = { route -> navigateToTab(navController, route) }
+                    )
+                }
+            }
+
+            Scaffold(
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
+                    if (showTopLevelNav && !useRail) {
+                        NavigationBar {
+                            NavBarItemsHelper(
+                                totalAlertsBadge = totalAlertsBadge,
+                                currentRoute = currentRoute,
+                                onSelect = { route -> navigateToTab(navController, route) }
+                            )
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f)
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = ConnectroRoutes.CHATS,
+                        enterTransition = {
+                            fadeIn(animationSpec = tween(160)) +
+                                slideInHorizontally(animationSpec = tween(170, easing = FastOutSlowInEasing)) { it / 10 }
+                        },
+                        exitTransition = {
+                            fadeOut(animationSpec = tween(120))
+                        },
+                        popEnterTransition = {
+                            fadeIn(animationSpec = tween(150)) +
+                                slideInHorizontally(animationSpec = tween(170, easing = FastOutSlowInEasing)) { -it / 12 }
+                        },
+                        popExitTransition = {
+                            fadeOut(animationSpec = tween(120)) +
+                                slideOutHorizontally(animationSpec = tween(160, easing = FastOutSlowInEasing)) { it / 8 }
+                        }
+                    ) {
+                        composable(
+                            route = ConnectroRoutes.CHATS,
+                            enterTransition = { fadeIn(tween(130)) },
+                            exitTransition = { fadeOut(tween(100)) },
+                            popEnterTransition = { fadeIn(tween(130)) },
+                            popExitTransition = { fadeOut(tween(100)) }
+                        ) {
+                            HomeChatListScreen(
+                                currentUser = currentUser,
+                                isAdmin = isAdmin,
+                                unreadNotificationsCount = totalAlertsBadge,
+                                chatListViewModel = chatListViewModel,
+                                onOpenChat = { chatId ->
+                                    navController.navigate(ConnectroRoutes.chatDetail(chatId))
+                                },
+                                onOpenContacts = {
+                                    navigateToTab(navController, ConnectroRoutes.CONTACTS)
+                                },
+                                onOpenStoryViewer = { stories, index ->
+                                    activeStories = stories
+                                    activeStoryIndex = index
+                                    navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                },
+                                onOpenCreateStory = {
+                                    navController.navigate(ConnectroRoutes.CREATE_STORY)
+                                },
+                                onOpenNotifications = {
+                                    navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS)
+                                },
+                                onOpenSettings = {
+                                    navController.navigate(ConnectroRoutes.SETTINGS)
+                                },
+                                onOpenAdminPanel = {
+                                    if (isAdmin) {
+                                        navController.navigate(ConnectroRoutes.ADMIN_DASHBOARD)
+                                    }
+                                },
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                },
+                                networkStatus = networkStatus,
+                                lowDataMode = lowDataMode
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.CONTACTS,
+                            enterTransition = { fadeIn(tween(130)) },
+                            exitTransition = { fadeOut(tween(100)) },
+                            popEnterTransition = { fadeIn(tween(130)) },
+                            popExitTransition = { fadeOut(tween(100)) }
+                        ) {
+                            ContactsSearchScreen(
+                                socialViewModel = socialViewModel,
+                                chatListViewModel = chatListViewModel,
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                },
+                                onOpenChat = { chatId ->
+                                    navController.navigate(ConnectroRoutes.chatDetail(chatId))
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.NOTIFICATIONS,
+                            enterTransition = { fadeIn(tween(130)) },
+                            exitTransition = { fadeOut(tween(100)) },
+                            popEnterTransition = { fadeIn(tween(130)) },
+                            popExitTransition = { fadeOut(tween(100)) }
+                        ) {
+                            NotificationsScreen(
+                                sessionViewModel = sessionViewModel,
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                },
+                                onOpenFollowRequests = {
+                                    navController.navigate(
+                                        ConnectroRoutes.followers(
+                                            currentUser.uid,
+                                            !currentUser.isPrivateAccount()
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.MY_PROFILE,
+                            enterTransition = { fadeIn(tween(130)) },
+                            exitTransition = { fadeOut(tween(100)) },
+                            popEnterTransition = { fadeIn(tween(130)) },
+                            popExitTransition = { fadeOut(tween(100)) }
+                        ) {
+                            UserProfileScreen(
+                                targetUid = currentUser.uid,
+                                currentUser = currentUser,
+                                socialViewModel = socialViewModel,
+                                chatListViewModel = chatListViewModel,
+                                onBack = null,
+                                onEditProfile = {
+                                    navController.navigate(ConnectroRoutes.EDIT_PROFILE)
+                                },
+                                onOpenFollowers = { uidArg, isPublicArg ->
+                                    navController.navigate(ConnectroRoutes.followers(uidArg, isPublicArg))
+                                },
+                                onOpenVerification = {
+                                    navController.navigate(ConnectroRoutes.VERIFICATION)
+                                },
+                                onOpenChat = { chatId ->
+                                    navController.navigate(ConnectroRoutes.chatDetail(chatId))
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.CHAT_DETAIL,
+                            arguments = listOf(navArgument("chatId") { type = NavType.StringType })
+                        ) { entry ->
+                            val chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty())
+                            val detailVm: ChatDetailViewModel = viewModel(
+                                key = "chat_detail_${currentUser.uid}_$chatId",
+                                factory = viewModelFactory {
+                                    initializer {
+                                        ChatDetailViewModel(
+                                            chatRepo = chatRepo,
+                                            userRepo = userRepo,
+                                            chatId = chatId,
+                                            currentUserId = currentUser.uid
+                                        )
+                                    }
+                                }
+                            )
+                            ChatDetailScreen(
+                                currentUser = currentUser,
+                                viewModel = detailVm,
+                                onBack = { navController.popBackStack() },
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                },
+                                networkStatus = networkStatus,
+                                lowDataMode = lowDataMode
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.USER_PROFILE,
+                            arguments = listOf(navArgument("uid") { type = NavType.StringType })
+                        ) { entry ->
+                            val targetUid = Uri.decode(entry.arguments?.getString("uid").orEmpty())
+                            UserProfileScreen(
+                                targetUid = targetUid,
+                                currentUser = currentUser,
+                                socialViewModel = socialViewModel,
+                                chatListViewModel = chatListViewModel,
+                                onBack = { navController.popBackStack() },
+                                onEditProfile = {
+                                    navController.navigate(ConnectroRoutes.EDIT_PROFILE)
+                                },
+                                onOpenFollowers = { uidArg, isPublicArg ->
+                                    navController.navigate(ConnectroRoutes.followers(uidArg, isPublicArg))
+                                },
+                                onOpenVerification = {
+                                    navController.navigate(ConnectroRoutes.VERIFICATION)
+                                },
+                                onOpenChat = { chatId ->
+                                    navController.navigate(ConnectroRoutes.chatDetail(chatId))
+                                }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.EDIT_PROFILE) {
+                            BackHandler { navController.popBackStack() }
+                            ProfileSetupScreen(
+                                sessionViewModel = sessionViewModel,
+                                existingProfile = currentUser,
+                                isEditing = true,
+                                onDone = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.FOLLOWERS,
+                            arguments = listOf(
+                                navArgument("uid") { type = NavType.StringType },
+                                navArgument("isPublic") { type = NavType.BoolType }
+                            )
+                        ) { entry ->
+                            val targetUid = Uri.decode(entry.arguments?.getString("uid").orEmpty())
+                            val isPublicArg = entry.arguments?.getBoolean("isPublic") ?: true
+                            FollowersFollowingScreen(
+                                targetUid = targetUid,
+                                isPublic = isPublicArg,
+                                currentUser = currentUser,
+                                socialViewModel = socialViewModel,
+                                incomingRequests = incomingFollowRequests,
+                                onBack = { navController.popBackStack() },
+                                onOpenUserProfile = { uidArg ->
+                                    navController.navigate(ConnectroRoutes.userProfile(uidArg))
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.CREATE_STORY,
+                            enterTransition = { fadeIn(tween(150)) + scaleIn(initialScale = 0.96f, animationSpec = tween(160)) },
+                            exitTransition = { fadeOut(tween(120)) },
+                            popEnterTransition = { fadeIn(tween(140)) },
+                            popExitTransition = { fadeOut(tween(120)) }
+                        ) {
+                            CreateStoryScreen(
+                                currentUser = currentUser,
+                                chatListViewModel = chatListViewModel,
+                                onBack = { navController.popBackStack() },
+                                onPublished = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.STORY_VIEWER,
+                            enterTransition = { fadeIn(tween(150)) + scaleIn(initialScale = 0.96f, animationSpec = tween(160)) },
+                            exitTransition = { fadeOut(tween(120)) },
+                            popEnterTransition = { fadeIn(tween(140)) },
+                            popExitTransition = { fadeOut(tween(120)) }
+                        ) {
+                            StoriesViewerScreen(
+                                stories = activeStories,
+                                initialIndex = activeStoryIndex,
+                                currentUser = currentUser,
+                                socialViewModel = socialViewModel,
+                                onClose = { navController.popBackStack() },
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.VERIFICATION) {
+                            VerificationRequestScreen(
+                                currentUser = currentUser,
+                                socialViewModel = socialViewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.SETTINGS) {
+                            SettingsScreen(
+                                currentUser = currentUser,
+                                isAdmin = isAdmin,
+                                themeMode = themeMode,
+                                onChangeTheme = onChangeTheme,
+                                lowDataMode = lowDataMode,
+                                onToggleLowDataMode = onToggleLowDataMode,
+                                backgroundNotificationsEnabled = backgroundNotificationsEnabled,
+                                onToggleBackgroundNotifications = onToggleBackgroundNotifications,
+                                availableUpdate = availableUpdate,
+                                onOpenUpdateSheet = { showUpdateDialog = true },
+                                onBack = { navController.popBackStack() },
+                                onOpenPrivacy = { navController.navigate(ConnectroRoutes.PRIVACY) },
+                                onOpenVerification = { navController.navigate(ConnectroRoutes.VERIFICATION) },
+                                onOpenNotifications = {
+                                    navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS)
+                                },
+                                onOpenAdminPanel = {
+                                    if (isAdmin) {
+                                        navController.navigate(ConnectroRoutes.ADMIN_DASHBOARD)
+                                    }
+                                },
+                                onSignOut = onSignOut,
+                                onDeleteAccount = { onError ->
+                                    onReauthenticate(
+                                        {
+                                            ConnectroLiveSyncManager.stop()
+                                            ConnectroSyncService.stop(context)
+                                            sessionViewModel.deleteMyAccount(
+                                                username = currentUser.username,
+                                                onDeleted = {},
+                                                onError = onError
+                                            )
+                                        },
+                                        onError
+                                    )
+                                }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.PRIVACY) {
+                            PrivacySettingsScreen(
+                                currentUser = currentUser,
+                                sessionViewModel = sessionViewModel,
+                                socialViewModel = socialViewModel,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.ADMIN_DASHBOARD) {
+                            if (isAdmin) {
+                                AdminDashboardScreen(
+                                    adminViewModel = adminViewModel,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenUsers = { navController.navigate(ConnectroRoutes.ADMIN_USERS) },
+                                    onOpenVerifications = { navController.navigate(ConnectroRoutes.ADMIN_VERIFICATIONS) },
+                                    onOpenReports = { navController.navigate(ConnectroRoutes.ADMIN_REPORTS) }
+                                )
+                            }
+                        }
+
+                        composable(ConnectroRoutes.ADMIN_USERS) {
+                            if (isAdmin) {
+                                AdminUsersScreen(
+                                    adminViewModel = adminViewModel,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenUserProfile = { uidArg ->
+                                        navController.navigate(ConnectroRoutes.userProfile(uidArg))
+                                    }
+                                )
+                            }
+                        }
+
+                        composable(ConnectroRoutes.ADMIN_VERIFICATIONS) {
+                            if (isAdmin) {
+                                AdminVerificationsScreen(
+                                    adminViewModel = adminViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+
+                        composable(ConnectroRoutes.ADMIN_REPORTS) {
+                            if (isAdmin) {
+                                AdminReportsScreen(
+                                    adminViewModel = adminViewModel,
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val showFloatingBanner = activeCall != null && (
+            activeCall!!.isMinimizedInApp ||
+                (activeCall!!.isIncoming && activeCall!!.status == CallStatus.RINGING)
+            )
+        AnimatedVisibility(
+            visible = showFloatingBanner,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            activeCall?.let { call ->
+                CompactFloatingCallBanner(
+                    call = call,
+                    durationSec = callDurationSec,
+                    onExpand = { ConnectroCallManager.openCallActivity(context) },
+                    onAccept = {
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            ConnectroCallManager.acceptIncomingCall(context.applicationContext)
+                            ConnectroCallManager.openCallActivity(context.applicationContext)
+                        } else {
+                            bannerMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onDeclineOrEnd = {
+                        if (call.isIncoming && call.status == CallStatus.RINGING) {
+                            ConnectroCallManager.declineIncomingCall(context.applicationContext)
+                        } else {
+                            ConnectroCallManager.endCall(context.applicationContext)
+                        }
+                    },
+                    onToggleMute = { ConnectroCallManager.toggleMute(context.applicationContext) }
+                )
+            }
+        }
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateAlertDialog(
+            release = availableUpdate,
+            onUpdateNow = { release ->
+                if (release.downloadUrl.startsWith("https://")) {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(release.downloadUrl))
+                        context.startActivity(intent)
+                    } catch (_: ActivityNotFoundException) {
+                        Toast.makeText(context, "No browser available to open the update link.", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    Toast.makeText(context, "Invalid release URL configured.", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = {
+                availableUpdate?.let { dismissedUpdateVersion = it.versionCode }
+                showUpdateDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun CompactFloatingCallBanner(
+    call: ActiveCallUiState,
+    durationSec: Long,
+    onExpand: () -> Unit,
+    onAccept: () -> Unit,
+    onDeclineOrEnd: () -> Unit,
+    onToggleMute: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        shadowElevation = 10.dp,
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(Brush.horizontalGradient(listOf(Color(0xFF0A1633), CobaltDark)))
+            .clickable(onClick = onExpand)
+            .testTag("in_app_floating_call_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AvatarView(
+                avatarData = call.peerAvatar,
+                displayName = call.peerName,
+                size = 42.dp,
+                isOnline = call.connectedAtMs != null
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                NameWithBadge(
+                    name = call.peerName,
+                    verified = call.peerVerified,
+                    textStyle = MaterialTheme.typography.titleSmall,
+                    color = Color.White
+                )
+                Text(
+                    text = when {
+                        call.connectedAtMs != null -> "Voice active • ${formatCallTimer(durationSec)}"
+                        call.isIncoming && call.status == CallStatus.RINGING -> "Incoming voice call • Tap to expand"
+                        else -> "Calling..."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (call.connectedAtMs != null) OnlineGreen else CyanPulse
+                )
+            }
+            if (call.isIncoming && call.status == CallStatus.RINGING) {
+                IconButton(
+                    onClick = onDeclineOrEnd,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444))
+                        .testTag("banner_decline_call")
+                ) {
+                    Icon(Icons.Filled.CallEnd, contentDescription = "Decline call", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onAccept,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(OnlineGreen)
+                        .testTag("banner_accept_call")
+                ) {
+                    Icon(Icons.Filled.Call, contentDescription = "Accept call", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            } else {
+                IconButton(
+                    onClick = onToggleMute,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .testTag("banner_mute_call")
+                ) {
+                    Icon(
+                        imageVector = if (call.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        contentDescription = if (call.isMuted) "Unmute" else "Mute",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onDeclineOrEnd,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFEF4444))
+                        .testTag("banner_end_call")
+                ) {
+                    Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppUpdateAlertDialog(
+    release: AppReleaseInfo?,
+    onUpdateNow: (AppReleaseInfo) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (release == null) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            icon = { Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = OnlineGreen) },
+            title = { Text("Connectro is Up to Date") },
+            text = {
+                Text(
+                    "Installed version: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE}).\n" +
+                        "Whenever an administrator publishes a new release, you will receive an instant notification here."
+                )
+            },
+            confirmButton = {
+                Button(onClick = onDismiss) { Text("OK") }
+            }
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = { if (!release.mandatory) onDismiss() },
+            icon = { Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = OnlineGreen) },
+            title = { Text("${release.title} (v${release.versionName})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "New update ready (Build ${release.versionCode})",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = release.changelog.ifBlank { "Performance improvements and new messaging features." },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onUpdateNow(release) },
+                    modifier = Modifier.testTag("update_now_button")
+                ) {
+                    Text("Update Now")
+                }
+            },
+            dismissButton = {
+                if (!release.mandatory) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Later")
+                    }
+                }
+            }
+        )
+    }
+}
+
+private fun navigateToTab(navController: NavHostController, route: String) {
+    navController.navigate(route) {
+        popUpTo(navController.graph.findStartDestination().id) {
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.NavBarItemsHelper(
+    totalAlertsBadge: Int,
+    currentRoute: String?,
+    onSelect: (String) -> Unit
+) {
+    NavigationBarItem(
+        selected = currentRoute == ConnectroRoutes.CHATS,
+        onClick = { onSelect(ConnectroRoutes.CHATS) },
+        icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chats") },
+        label = { Text("Chats") },
+        modifier = Modifier.testTag("nav_chats")
+    )
+    NavigationBarItem(
+        selected = currentRoute == ConnectroRoutes.CONTACTS,
+        onClick = { onSelect(ConnectroRoutes.CONTACTS) },
+        icon = { Icon(Icons.Filled.Contacts, contentDescription = "Contacts") },
+        label = { Text("People") },
+        modifier = Modifier.testTag("nav_contacts")
+    )
+    NavigationBarItem(
+        selected = currentRoute == ConnectroRoutes.NOTIFICATIONS,
+        onClick = { onSelect(ConnectroRoutes.NOTIFICATIONS) },
+        icon = {
+            BadgedBox(
+                badge = {
+                    if (totalAlertsBadge > 0) {
+                        Badge { Text(totalAlertsBadge.coerceAtMost(99).toString()) }
+                    }
+                }
+            ) {
+                Icon(Icons.Filled.Notifications, contentDescription = "Alerts")
+            }
+        },
+        label = { Text("Alerts") },
+        modifier = Modifier.testTag("nav_notifications")
+    )
+    NavigationBarItem(
+        selected = currentRoute == ConnectroRoutes.MY_PROFILE,
+        onClick = { onSelect(ConnectroRoutes.MY_PROFILE) },
+        icon = { Icon(Icons.Filled.Person, contentDescription = "Profile") },
+        label = { Text("Profile") },
+        modifier = Modifier.testTag("nav_profile")
+    )
+}
+
+@Composable
+private fun NavRailItemsHelper(
+    totalAlertsBadge: Int,
+    currentRoute: String?,
+    onSelect: (String) -> Unit
+) {
+    NavigationRailItem(
+        selected = currentRoute == ConnectroRoutes.CHATS,
+        onClick = { onSelect(ConnectroRoutes.CHATS) },
+        icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chats") },
+        label = { Text("Chats") },
+        modifier = Modifier.testTag("nav_chats")
+    )
+    NavigationRailItem(
+        selected = currentRoute == ConnectroRoutes.CONTACTS,
+        onClick = { onSelect(ConnectroRoutes.CONTACTS) },
+        icon = { Icon(Icons.Filled.Contacts, contentDescription = "Contacts") },
+        label = { Text("People") },
+        modifier = Modifier.testTag("nav_contacts")
+    )
+    NavigationRailItem(
+        selected = currentRoute == ConnectroRoutes.NOTIFICATIONS,
+        onClick = { onSelect(ConnectroRoutes.NOTIFICATIONS) },
+        icon = {
+            BadgedBox(
+                badge = {
+                    if (totalAlertsBadge > 0) {
+                        Badge { Text(totalAlertsBadge.coerceAtMost(99).toString()) }
+                    }
+                }
+            ) {
+                Icon(Icons.Filled.Notifications, contentDescription = "Alerts")
+            }
+        },
+        label = { Text("Alerts") },
+        modifier = Modifier.testTag("nav_notifications")
+    )
+    NavigationRailItem(
+        selected = currentRoute == ConnectroRoutes.MY_PROFILE,
+        onClick = { onSelect(ConnectroRoutes.MY_PROFILE) },
+        icon = { Icon(Icons.Filled.Person, contentDescription = "Profile") },
+        label = { Text("Profile") },
+        modifier = Modifier.testTag("nav_profile")
+    )
+}

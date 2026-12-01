@@ -1,0 +1,776 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Cake
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.calls.ConnectroCallManager
+import com.example.model.AppNotification
+import com.example.model.FollowRequest
+import com.example.model.UiState
+import com.example.model.UserProfile
+import com.example.ui.components.AvatarView
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LoadingView
+import com.example.ui.components.NameWithBadge
+import com.example.ui.components.formatTimestamp
+import com.example.ui.theme.OnlineGreen
+import com.example.ui.theme.VerifiedBlue
+import com.example.viewmodel.ChatListViewModel
+import com.example.viewmodel.SessionViewModel
+import com.example.viewmodel.SocialViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun UserProfileScreen(
+    targetUid: String,
+    currentUser: UserProfile,
+    socialViewModel: SocialViewModel,
+    chatListViewModel: ChatListViewModel,
+    onBack: (() -> Unit)? = null,
+    onEditProfile: () -> Unit,
+    onOpenFollowers: (String, Boolean) -> Unit,
+    onOpenVerification: () -> Unit,
+    onOpenChat: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val isSelf = targetUid == currentUser.uid
+    val selectedState by socialViewModel.selectedProfile.collectAsStateWithLifecycle()
+    val relStatus by socialViewModel.relationshipStatus.collectAsStateWithLifecycle()
+    val feedback by socialViewModel.feedbackMessage.collectAsStateWithLifecycle()
+    var showReportDialog by remember { mutableStateOf(false) }
+    var messageError by remember { mutableStateOf<String?>(null) }
+    var pendingCallTarget by remember { mutableStateOf<UserProfile?>(null) }
+
+    val callMicPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingCallTarget
+        pendingCallTarget = null
+        if (granted && target != null) {
+            ConnectroCallManager.startOutgoingCall(context, currentUser, target)
+        } else if (!granted) {
+            messageError = "Microphone permission is required for voice calls."
+        }
+    }
+
+    LaunchedEffect(targetUid) {
+        if (!isSelf) socialViewModel.loadUserProfile(targetUid)
+    }
+
+    val displayedUser: UserProfile? = if (isSelf) currentUser else (selectedState as? UiState.Success)?.data
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(if (isSelf) "My Profile" else "Profile") },
+                navigationIcon = {
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
+                },
+                actions = {
+                    if (isSelf) {
+                        IconButton(onClick = onEditProfile, modifier = Modifier.testTag("edit_profile_button")) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit profile")
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        if (!isSelf && selectedState is UiState.Loading) {
+            LoadingView("Loading profile...", modifier = Modifier.padding(innerPadding))
+            return@Scaffold
+        }
+        val profile = displayedUser
+        if (profile == null) {
+            ErrorBanner(
+                message = (selectedState as? UiState.Error)?.message ?: "User profile unavailable",
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .padding(16.dp)
+            )
+            return@Scaffold
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            AvatarView(
+                avatarData = profile.avatarData,
+                displayName = profile.displayName,
+                size = 96.dp,
+                isOnline = profile.isActuallyOnline()
+            )
+            Spacer(Modifier.height(14.dp))
+            NameWithBadge(
+                name = profile.displayName,
+                verified = profile.verified,
+                textStyle = MaterialTheme.typography.headlineSmall
+            )
+            Text(
+                text = "@${profile.username}",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            if (profile.isPrivateAccount()) Icons.Filled.Lock else Icons.Filled.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            if (profile.isPrivateAccount()) "Private" else "Public",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+                Text(
+                    text = if (profile.isActuallyOnline()) "Online now"
+                    else "Last seen ${formatTimestamp(profile.lastSeenAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (profile.isActuallyOnline()) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (profile.bio.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = profile.bio,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Cake,
+                            contentDescription = "Birth Date",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Born ${profile.formattedBirthDate()}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.clickable {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("Connectro UID", profile.uid))
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "UID: ${profile.uid.take(12)}...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UID", modifier = Modifier.size(14.dp))
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                ProfileStatBox(
+                    value = profile.followersCount.toString(),
+                    label = "Followers",
+                    onClick = { onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
+                )
+                ProfileStatBox(
+                    value = profile.followingCount.toString(),
+                    label = "Following",
+                    onClick = { onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
+                )
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            if (isSelf) {
+                Button(
+                    onClick = onEditProfile,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Edit Profile")
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onOpenVerification,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Filled.Verified, contentDescription = null, tint = VerifiedBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (profile.verified) "Verified Badge Active" else "Request Blue Tick Verification")
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = { socialViewModel.toggleFollow(currentUser, profile) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text(
+                            when (relStatus) {
+                                "FOLLOWING" -> "Following"
+                                "REQUESTED" -> "Requested"
+                                else -> if (profile.isPrivateAccount()) "Request" else "Follow"
+                            }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            messageError = null
+                            chatListViewModel.startDirectChat(profile.uid) { res ->
+                                res.onSuccess(onOpenChat)
+                                    .onFailure { messageError = it.message ?: "Unable to start conversation." }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Message")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            messageError = null
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMic) {
+                                ConnectroCallManager.startOutgoingCall(context, currentUser, profile)
+                            } else {
+                                pendingCallTarget = profile
+                                callMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("profile_call_button")
+                    ) {
+                        Icon(Icons.Filled.Call, contentDescription = "Voice Call", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { socialViewModel.blockUser(profile) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Block, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Block")
+                    }
+                    OutlinedButton(
+                        onClick = { showReportDialog = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Report")
+                    }
+                }
+            }
+
+            if (messageError != null) {
+                Spacer(Modifier.height(14.dp))
+                ErrorBanner(message = messageError!!)
+            }
+
+            if (feedback != null) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        feedback!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        }
+
+        if (showReportDialog) {
+            var reason by remember { mutableStateOf("Fake account or impersonation") }
+            var details by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showReportDialog = false },
+                title = { Text("Report @${profile.username}") },
+                text = {
+                    Column {
+                        OutlinedTextField(
+                            value = reason,
+                            onValueChange = { reason = it.take(100) },
+                            label = { Text("Reason") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = details,
+                            onValueChange = { details = it.take(400) },
+                            label = { Text("Details") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        socialViewModel.reportUser(profile, reason, details)
+                        showReportDialog = false
+                    }) { Text("Submit") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showReportDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileStatBox(value: String, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp)
+    ) {
+        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FollowersFollowingScreen(
+    targetUid: String,
+    isPublic: Boolean,
+    currentUser: UserProfile,
+    socialViewModel: SocialViewModel,
+    incomingRequests: List<FollowRequest>,
+    onBack: () -> Unit,
+    onOpenUserProfile: (String) -> Unit
+) {
+    val isSelf = targetUid == currentUser.uid
+    var tab by remember { mutableIntStateOf(0) }
+    val followersState by socialViewModel.followersList.collectAsStateWithLifecycle()
+    val followingState by socialViewModel.followingList.collectAsStateWithLifecycle()
+
+    LaunchedEffect(targetUid) {
+        socialViewModel.loadConnections(targetUid, isPublic)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Connections") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Followers") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Following") })
+                if (isSelf) {
+                    Tab(
+                        selected = tab == 2,
+                        onClick = { tab = 2 },
+                        text = { Text("Requests (${incomingRequests.size})") }
+                    )
+                }
+            }
+
+            when (tab) {
+                0 -> ConnectionsListBody(followersState, onOpenUserProfile)
+                1 -> ConnectionsListBody(followingState, onOpenUserProfile)
+                2 -> {
+                    if (incomingRequests.isEmpty()) {
+                        EmptyStateView(
+                            title = "No pending requests",
+                            subtitle = "Follow requests for private accounts appear here."
+                        )
+                    } else {
+                        LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(incomingRequests, key = { it.id }) { req ->
+                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable { onOpenUserProfile(req.fromUid) }
+                                        ) {
+                                            AvatarView(req.fromAvatar, req.fromName, size = 44.dp)
+                                            Spacer(Modifier.width(12.dp))
+                                            Column {
+                                                Text(req.fromName, style = MaterialTheme.typography.titleSmall)
+                                                Text("@${req.fromUsername}", style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                        OutlinedButton(onClick = {
+                                            socialViewModel.respondFollowRequest(req, accept = false, currentUser = currentUser)
+                                        }) { Text("Reject") }
+                                        Spacer(Modifier.width(6.dp))
+                                        Button(onClick = {
+                                            socialViewModel.respondFollowRequest(req, accept = true, currentUser = currentUser)
+                                        }) { Text("Accept") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionsListBody(
+    state: UiState<List<UserProfile>>,
+    onOpenUserProfile: (String) -> Unit
+) {
+    when (state) {
+        is UiState.Loading -> LoadingView("Loading list...")
+        is UiState.Error -> ErrorBanner(state.message, modifier = Modifier.padding(16.dp))
+        is UiState.Success -> {
+            if (state.data.isEmpty()) {
+                EmptyStateView(title = "Empty list", subtitle = "No connections to display yet.")
+            } else {
+                LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.data, key = { it.uid }) { user ->
+                        Surface(
+                            tonalElevation = 1.dp,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenUserProfile(user.uid) }
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                AvatarView(user.avatarData, user.displayName, size = 44.dp, isOnline = user.isActuallyOnline())
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    NameWithBadge(user.displayName, user.verified)
+                                    Text("@${user.username}", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VerificationRequestScreen(
+    currentUser: UserProfile,
+    socialViewModel: SocialViewModel,
+    onBack: () -> Unit
+) {
+    val request by socialViewModel.myVerificationRequest.collectAsStateWithLifecycle()
+    val feedback by socialViewModel.feedbackMessage.collectAsStateWithLifecycle()
+
+    var category by remember { mutableStateOf("Creator / Public Figure") }
+    var reason by remember { mutableStateOf("") }
+    var refLink by remember { mutableStateOf("") }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Blue Tick Verification") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp)
+        ) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Verified, contentDescription = null, tint = VerifiedBlue, modifier = Modifier.size(32.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = if (currentUser.verified) "Your account is Verified" else "Verification Status: ${request?.status ?: "NOT_REQUESTED"}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        if (request?.adminNote?.isNotBlank() == true) {
+                            Text("Admin note: ${request!!.adminNote}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+
+            if (!currentUser.verified && request?.status != "PENDING") {
+                Spacer(Modifier.height(20.dp))
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it.take(60) },
+                    label = { Text("Category (e.g. Creator, Brand, Journalist)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = reason,
+                    onValueChange = { reason = it.take(500) },
+                    label = { Text("Why should your account be verified?") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = refLink,
+                    onValueChange = { refLink = it.take(300) },
+                    label = { Text("Official Website or Reference Link (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(18.dp))
+                Button(
+                    onClick = { socialViewModel.submitVerification(currentUser, category, reason, refLink) },
+                    enabled = reason.trim().length >= 5,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("submit_verification_button"),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Submit Verification Request")
+                }
+            }
+
+            if (feedback != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(feedback!!, color = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NotificationsScreen(
+    sessionViewModel: SessionViewModel,
+    onOpenUserProfile: (String) -> Unit,
+    onOpenFollowRequests: () -> Unit
+) {
+    val state by sessionViewModel.notificationsState.collectAsStateWithLifecycle()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = { Text("Notifications") })
+        }
+    ) { innerPadding ->
+        when (val s = state) {
+            is UiState.Loading -> LoadingView("Loading notifications...", modifier = Modifier.padding(innerPadding))
+            is UiState.Error -> ErrorBanner(s.message, modifier = Modifier.padding(innerPadding).padding(16.dp))
+            is UiState.Success -> {
+                if (s.data.isEmpty()) {
+                    EmptyStateView(
+                        title = "All caught up",
+                        subtitle = "Follow requests, verification updates, and alerts appear here.",
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(s.data, key = { it.id }) { notif ->
+                            NotificationCard(
+                                notif = notif,
+                                onClick = {
+                                    sessionViewModel.markNotificationRead(notif.id)
+                                    when (notif.type) {
+                                        "FOLLOW_REQUEST" -> onOpenFollowRequests()
+                                        else -> {
+                                            val uidToOpen = notif.targetId.ifBlank { notif.actorUid }
+                                            if (uidToOpen.isNotBlank()) onOpenUserProfile(uidToOpen)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationCard(notif: AppNotification, onClick: () -> Unit) {
+    Surface(
+        tonalElevation = if (notif.read) 0.dp else 3.dp,
+        color = if (notif.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            AvatarView(notif.actorAvatar, notif.actorName, size = 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(notif.title, style = MaterialTheme.typography.titleSmall)
+                Text(notif.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(formatTimestamp(notif.createdAt), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
