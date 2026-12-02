@@ -673,6 +673,20 @@ export function observeChatMembers(uid: string, cb: (members: Record<string, Cha
   );
 }
 
+async function requiresMessageRequest(currentUid: string, otherUid: string): Promise<boolean> {
+  try {
+    const targetSnap = await getDoc(doc(db, 'users', otherUid));
+    if (!targetSnap.exists() || targetSnap.data()?.accountPrivacy !== 'PRIVATE') return false;
+    const [f1, f2] = await Promise.all([
+      getDoc(doc(db, 'follows', `${currentUid}_${otherUid}`)),
+      getDoc(doc(db, 'follows', `${otherUid}_${currentUid}`))
+    ]);
+    return !(f1.exists() || f2.exists());
+  } catch {
+    return false;
+  }
+}
+
 export async function getOrCreateDirectChat(otherUid: string): Promise<string> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Please sign in first.');
@@ -685,11 +699,13 @@ export async function getOrCreateDirectChat(otherUid: string): Promise<string> {
   const chatRef = doc(db, 'chats', chatId);
   const snap = await getDoc(chatRef);
   if (!snap.exists()) {
+    const isReq = await requiresMessageRequest(uid, otherUid);
+    const initialAdmins = isReq ? [otherUid] : sorted;
     await setDoc(chatRef, {
       type: 'DIRECT',
       title: '',
       memberUids: sorted,
-      adminUids: sorted,
+      adminUids: initialAdmins,
       createdBy: uid,
       lastMessageText: '',
       lastMessageType: 'NONE',
@@ -704,7 +720,7 @@ export async function getOrCreateDirectChat(otherUid: string): Promise<string> {
           chatId,
           userId: member,
           memberUids: sorted,
-          role: 'ADMIN',
+          role: initialAdmins.includes(member) ? 'ADMIN' : 'MEMBER',
           unreadCount: 0,
           muted: false,
           createdAt: serverTimestamp(),
@@ -714,6 +730,24 @@ export async function getOrCreateDirectChat(otherUid: string): Promise<string> {
     );
   }
   return chatId;
+}
+
+export async function acceptMessageRequest(chat: Chat): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return;
+  const admins = Array.from(new Set(chat.memberUids)).sort();
+  await updateDoc(doc(db, 'chats', chat.id), {
+    adminUids: admins,
+    updatedAt: serverTimestamp()
+  });
+  await updateDoc(doc(db, 'chatMembers', `${chat.id}_${uid}`), {
+    role: 'ADMIN',
+    updatedAt: serverTimestamp()
+  }).catch(() => {});
+}
+
+export async function declineMessageRequest(chatId: string): Promise<void> {
+  await deleteDoc(doc(db, 'chats', chatId));
 }
 
 export async function createGroupChat(title: string, selectedMemberUids: string[]): Promise<string> {

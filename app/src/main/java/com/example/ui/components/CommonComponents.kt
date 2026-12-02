@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.Placeholder
@@ -58,6 +59,10 @@ import coil.compose.AsyncImage
 import com.example.data.MediaUtils
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.GlassBorderDark
+import com.example.ui.theme.GlassBorderLight
+import com.example.ui.theme.GlassSurfaceDark
+import com.example.ui.theme.GlassSurfaceLight
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.VerifiedBlue
 import com.google.firebase.Timestamp
@@ -404,4 +409,31 @@ fun formatTimestamp(ts: Timestamp?): String {
         diffMs < 86_400_000L -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
         else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
     }
+}
+
+fun formatStoryTimestamp(ts: Timestamp?): String {
+    val date = ts?.toDate() ?: return "Just now"
+    val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    val diffMs = (System.currentTimeMillis() - date.time).coerceAtLeast(0L)
+    val rel = when {
+        diffMs < 60_000L -> "Just now"
+        diffMs < 3_600_000L -> "${diffMs / 60_000L}m ago"
+        else -> "${diffMs / 3_600_000L}h ago"
+    }
+    return "$rel • $clock"
+}
+
+@Composable
+fun Modifier.liquidGlass(
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    elevationAlpha: Float = 0.9f
+): Modifier {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+    val bg = if (isDark) GlassSurfaceDark.copy(alpha = (0.74f * elevationAlpha).coerceIn(0.4f, 0.92f))
+    else GlassSurfaceLight.copy(alpha = (0.86f * elevationAlpha).coerceIn(0.55f, 0.95f))
+    val border = if (isDark) GlassBorderDark else GlassBorderLight
+    return this
+        .clip(shape)
+        .background(bg)
+        .border(width = 1.dp, color = border, shape = shape)
 }

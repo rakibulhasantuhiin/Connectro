@@ -301,3 +301,34 @@ export function formatDurationMs(ms: number): string {
   const sec = totalSec % 60;
   return `${min}:${sec.toString().padStart(2, '0')}`;
 }
+
+export function formatStoryTimestamp(ts?: Timestamp | null): string {
+  const ms = tsToMillis(ts);
+  if (!ms) return 'Just now';
+  const d = new Date(ms);
+  const clock = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const diffMs = Math.max(0, Date.now() - ms);
+  let rel: string;
+  if (diffMs < 60_000) rel = 'Just now';
+  else if (diffMs < 3_600_000) rel = `${Math.floor(diffMs / 60_000)}m ago`;
+  else rel = `${Math.floor(diffMs / 3_600_000)}h ago`;
+  return `${rel} • ${clock}`;
+}
+
+export function isPendingDirectRequest(chat?: Chat | null): boolean {
+  if (!chat || chat.type !== 'DIRECT') return false;
+  return (
+    Array.isArray(chat.adminUids) &&
+    chat.adminUids.length === 1 &&
+    Boolean(chat.createdBy) &&
+    !chat.adminUids.includes(chat.createdBy)
+  );
+}
+
+export function isIncomingRequestFor(chat: Chat | null | undefined, uid: string): boolean {
+  return isPendingDirectRequest(chat) && Boolean(chat?.adminUids?.includes(uid));
+}
+
+export function isOutgoingRequestFrom(chat: Chat | null | undefined, uid: string): boolean {
+  return isPendingDirectRequest(chat) && chat?.createdBy === uid;
+}

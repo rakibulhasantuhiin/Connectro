@@ -13,8 +13,10 @@ import {
 } from 'lucide-react';
 import { auth } from './services/firebase';
 import {
+  acceptMessageRequest,
   checkIsAdmin,
   createGroupChat,
+  declineMessageRequest,
   ensureUserBootstrap,
   getUsersByIds,
   loadFollowedPrivateStories,
@@ -26,6 +28,16 @@ import {
   searchDiscoverableUsers,
   updatePresence
 } from './services/connectroService';
+import {
+  loadCachedChatMembers,
+  loadCachedChats,
+  loadCachedUserProfile,
+  loadCachedUsers,
+  saveCachedChatMembers,
+  saveCachedChats,
+  saveCachedUserProfile,
+  saveCachedUsers
+} from './services/localCache';
 import { WebCallController, type WebCallState } from './services/webCallManager';
 import {
   type Chat,
@@ -35,6 +47,8 @@ import {
   type UserProfile,
   formatTimestamp,
   isActuallyOnline,
+  isIncomingRequestFor,
+  isOutgoingRequestFrom,
   tsToMillis
 } from './types/models';
 import {
@@ -93,6 +107,7 @@ export function App() {
   const [chatMembers, setChatMembers] = useState<Record<string, ChatMember>>({});
   const [usersCache, setUsersCache] = useState<Record<string, UserProfile>>({});
   const [chatSearch, setChatSearch] = useState('');
+  const [chatFilterTab, setChatFilterTab] = useState<'ALL' | 'REQUESTS'>('ALL');
   const [publicStories, setPublicStories] = useState<Story[]>([]);
   const [ownStories, setOwnStories] = useState<Story[]>([]);
   const [followedStories, setFollowedStories] = useState<Story[]>([]);
@@ -199,8 +214,23 @@ export function App() {
         if (user.email) {
           localStorage.setItem('connectro_last_signed_in_email', user.email.toLowerCase());
         }
+        const cachedMe = loadCachedUserProfile(user.uid);
+        if (cachedMe) setUserProfile((prev) => prev || cachedMe);
+        const cachedChats = loadCachedChats(user.uid);
+        if (cachedChats.length > 0) setChats((prev) => (prev.length > 0 ? prev : cachedChats));
+        const cachedMembers = loadCachedChatMembers(user.uid);
+        if (Object.keys(cachedMembers).length > 0) {
+          setChatMembers((prev) => (Object.keys(prev).length > 0 ? prev : cachedMembers));
+        }
+        const cachedUsers = loadCachedUsers(user.uid);
+        if (Object.keys(cachedUsers).length > 0) {
+          setUsersCache((prev) => ({ ...cachedUsers, ...prev }));
+        }
       } else {
         setUserProfile(null);
+        setChats([]);
+        setChatMembers({});
+        setUsersCache({});
         setProfileError(null);
         setProfileLoading(false);
         setIsAdmin(false);
@@ -259,7 +289,12 @@ export function App() {
           clearTimeout(timeoutId);
           setProfileError(null);
           setUserProfile(prof);
-          setUsersCache((prev) => ({ ...prev, [prof.uid]: prof }));
+          saveCachedUserProfile(prof.uid, prof);
+          setUsersCache((prev) => {
+            const next = { ...prev, [prof.uid]: prof };
+            saveCachedUsers(prof.uid, next);
+            return next;
+          });
         } else {
           setUserProfile(null);
         }
@@ -302,15 +337,23 @@ export function App() {
 
     const unsubChats = observeChats(uid, async (chatList) => {
       setChats(chatList);
+      saveCachedChats(uid, chatList);
       const memberIds = chatList.flatMap((c) => c.memberUids);
       const missing = memberIds.filter((id) => id && !usersCache[id]);
       if (missing.length > 0) {
         const fetched = await getUsersByIds(missing);
-        setUsersCache((prev) => ({ ...prev, ...fetched }));
+        setUsersCache((prev) => {
+          const next = { ...prev, ...fetched };
+          saveCachedUsers(uid, next);
+          return next;
+        });
       }
     });
 
-    const unsubMembers = observeChatMembers(uid, setChatMembers);
+    const unsubMembers = observeChatMembers(uid, (membersMap) => {
+      setChatMembers(membersMap);
+      saveCachedChatMembers(uid, membersMap);
+    });
     const unsubPubStories = observePublicStories(setPublicStories);
     const unsubOwnStories = observeOwnStories(uid, setOwnStories);
     loadFollowedPrivateStories(uid).then(setFollowedStories).catch(() => {});
@@ -368,10 +411,24 @@ export function App() {
     return Array.from(map.values()).sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
   }, [ownStories, followedStories, publicStories]);
 
+  const incomingRequests = useMemo(() => {
+    if (!userProfile) return [];
+    return chats.filter((c) => isIncomingRequestFor(c, userProfile.uid));
+  }, [chats, userProfile]);
+
+  const inboxChats = useMemo(() => {
+    if (!userProfile) return chats;
+    return chats.filter((c) => !isIncomingRequestFor(c, userProfile.uid));
+  }, [chats, userProfile]);
+
+  const activeFilterTab =
+    incomingRequests.length === 0 && chatFilterTab === 'REQUESTS' ? 'ALL' : chatFilterTab;
+
   const filteredChats = useMemo(() => {
+    const source = activeFilterTab === 'REQUESTS' ? incomingRequests : inboxChats;
     const q = chatSearch.trim().toLowerCase();
-    if (!q) return chats;
-    return chats.filter((c) => {
+    if (!q) return source;
+    return source.filter((c) => {
       if (c.type === 'GROUP') return c.title.toLowerCase().includes(q);
       const peerUid = c.memberUids.find((u) => u !== userProfile?.uid) || '';
       const peer = usersCache[peerUid];
@@ -381,7 +438,7 @@ export function App() {
         (c.lastMessageText || '').toLowerCase().includes(q)
       );
     });
-  }, [chats, chatSearch, userProfile?.uid, usersCache]);
+  }, [activeFilterTab, incomingRequests, inboxChats, chatSearch, userProfile?.uid, usersCache]);
 
   const totalUnread = useMemo(
     () => Object.values(chatMembers).reduce((acc, m) => acc + (m.unreadCount || 0), 0),
@@ -487,7 +544,7 @@ export function App() {
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col md:flex-row bg-[var(--bg-app)]">
       {/* Desktop Navigation Rail */}
-      <aside className="hidden md:flex flex-col items-center w-20 py-5 bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] justify-between shrink-0">
+      <aside className="hidden md:flex flex-col items-center w-20 py-5 liquid-glass-strong border-r border-[var(--border-subtle)] justify-between shrink-0 z-10">
         <div className="flex flex-col items-center gap-6">
           <img
             src="/assets/img_connectro_icon_fg.jpg"
@@ -561,7 +618,7 @@ export function App() {
                 selectedChatId ? 'hidden md:flex' : 'flex'
               } flex-col w-full md:w-[360px] lg:w-[390px] border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 h-full`}
             >
-              <div className="px-4 pt-4 pb-3 flex items-center justify-between border-b border-[var(--border-subtle)]">
+              <div className="px-4 pt-4 pb-3 flex items-center justify-between border-b border-[var(--border-subtle)] liquid-glass-strong z-10">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/assets/img_connectro_icon_fg.jpg"
@@ -609,7 +666,34 @@ export function App() {
                 onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
               />
 
-              <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-subtle)]/40">
+              {incomingRequests.length > 0 && (
+                <div className="px-4 py-2 flex items-center gap-2 border-b border-[var(--border-subtle)]/50">
+                  <button
+                    type="button"
+                    onClick={() => setChatFilterTab('ALL')}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
+                      activeFilterTab === 'ALL'
+                        ? 'bg-[#1E6FFF] text-white'
+                        : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Chats ({inboxChats.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChatFilterTab('REQUESTS')}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
+                      activeFilterTab === 'REQUESTS'
+                        ? 'bg-[#1E6FFF] text-white'
+                        : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Requests ({incomingRequests.length})
+                  </button>
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1.5">
                 {filteredChats.length === 0 ? (
                   <div className="p-8 text-center space-y-3">
                     <img
@@ -617,79 +701,121 @@ export function App() {
                       alt="No chats"
                       className="w-36 h-36 mx-auto rounded-3xl object-cover opacity-90"
                     />
-                    <div className="font-bold text-sm">No conversations yet</div>
+                    <div className="font-bold text-sm">
+                      {activeFilterTab === 'REQUESTS' ? 'No message requests' : 'No conversations yet'}
+                    </div>
                     <p className="text-xs text-[var(--text-secondary)]">
-                      Go to People to discover friends and start messaging.
+                      {activeFilterTab === 'REQUESTS'
+                        ? 'Incoming message requests will appear here.'
+                        : 'Go to People to discover friends and start messaging.'}
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setMainTab('PEOPLE')}
-                      className="px-4 py-2 rounded-full bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Find People
-                    </button>
+                    {activeFilterTab !== 'REQUESTS' && (
+                      <button
+                        type="button"
+                        onClick={() => setMainTab('PEOPLE')}
+                        className="px-4 py-2 rounded-full bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Find People
+                      </button>
+                    )}
                   </div>
                 ) : (
                   filteredChats.map((chat) => {
                     const isGroup = chat.type === 'GROUP';
                     const peerUid = chat.memberUids.find((u) => u !== userProfile.uid) || '';
                     const peer = usersCache[peerUid];
-                    const title = isGroup ? chat.title || 'Group Chat' : peer?.displayName || 'Chat';
+                    const title = isGroup
+                      ? chat.title || 'Group Chat'
+                      : peer?.displayName || (peer?.username ? `@${peer.username}` : '');
                     const unread = chatMembers[chat.id]?.unreadCount || 0;
                     const typingOthers = (chat.typingUids || []).filter((u) => u !== userProfile.uid);
                     const selected = selectedChatId === chat.id;
+                    const isIncomingReq = isIncomingRequestFor(chat, userProfile.uid);
+                    const isOutgoingReq = isOutgoingRequestFrom(chat, userProfile.uid);
 
                     return (
-                      <button
+                      <div
                         key={chat.id}
-                        type="button"
                         onClick={() => setSelectedChatId(chat.id)}
-                        className={`w-full px-4 py-3 flex items-center gap-3 text-left transition cursor-pointer ${
-                          selected
-                            ? 'bg-[#1E6FFF]/10'
-                            : 'hover:bg-[var(--bg-surface-variant)]/40'
+                        className={`w-full px-3 py-2.5 rounded-2xl flex flex-col gap-2 text-left transition cursor-pointer liquid-glass ${
+                          selected ? 'ring-2 ring-[#1E6FFF]/60 bg-[#1E6FFF]/10' : 'hover:border-[#1E6FFF]/40'
                         }`}
                       >
-                        <AvatarView
-                          avatarData={isGroup ? '' : peer?.avatarData}
-                          displayName={title}
-                          size="md"
-                          isOnline={!isGroup && isActuallyOnline(peer)}
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between gap-2">
-                            <NameWithBadge
-                              name={title}
-                              verified={!isGroup && peer?.verified}
-                              className="font-bold text-sm"
-                              badgeSize={13}
-                            />
-                            <span className="text-[11px] text-[var(--text-secondary)] shrink-0 mt-0.5">
-                              {formatTimestamp(chat.lastMessageAt || chat.updatedAt)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2 mt-0.5">
-                            <span
-                              className={`text-xs truncate ${
-                                typingOthers.length > 0
-                                  ? 'text-[#22C55E] font-semibold'
-                                  : unread > 0
-                                  ? 'text-[var(--text-primary)] font-semibold'
-                                  : 'text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {typingOthers.length > 0
-                                ? 'typing...'
-                                : chat.lastMessageText || 'Say hello!'}
-                            </span>
-                            {unread > 0 && (
-                              <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#1E6FFF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                                {unread}
+                        <div className="flex items-center gap-3">
+                          <AvatarView
+                            avatarData={isGroup ? '' : peer?.avatarData}
+                            displayName={title || 'U'}
+                            size="md"
+                            isOnline={!isGroup && !isIncomingReq && isActuallyOnline(peer)}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-start justify-between gap-2">
+                              {title ? (
+                                <NameWithBadge
+                                  name={title}
+                                  verified={!isGroup && peer?.verified}
+                                  className="font-bold text-sm"
+                                  badgeSize={13}
+                                />
+                              ) : (
+                                <span className="inline-block w-28 h-3.5 rounded bg-[var(--bg-surface-variant)]" />
+                              )}
+                              <span className="text-[11px] text-[var(--text-secondary)] shrink-0 mt-0.5">
+                                {formatTimestamp(chat.lastMessageAt || chat.updatedAt)}
                               </span>
-                            )}
+                            </div>
+                            <div className="flex items-center justify-between gap-2 mt-0.5">
+                              <span
+                                className={`text-xs truncate ${
+                                  typingOthers.length > 0 || isIncomingReq
+                                    ? 'text-[#1E6FFF] font-semibold'
+                                    : unread > 0
+                                    ? 'text-[var(--text-primary)] font-semibold'
+                                    : 'text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {typingOthers.length > 0
+                                  ? 'typing...'
+                                  : isIncomingReq
+                                  ? `Message request • ${chat.lastMessageText || 'Tap to review'}`
+                                  : isOutgoingReq
+                                  ? `Request pending • ${chat.lastMessageText || 'Waiting for reply'}`
+                                  : chat.lastMessageText || 'Say hello!'}
+                              </span>
+                              {unread > 0 && (
+                                <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#1E6FFF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                  {unread}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </button>
+
+                        {isIncomingReq && (
+                          <div className="flex items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                declineMessageRequest(chat.id);
+                              }}
+                              className="flex-1 py-1.5 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                acceptMessageRequest(chat);
+                              }}
+                              className="flex-1 py-1.5 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold hover:bg-[#1558D6] cursor-pointer"
+                            >
+                              Accept
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     );
                   })
                 )}
@@ -710,8 +836,8 @@ export function App() {
                   onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
                   allStories={allStories}
                   onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
-                  onStartCall={(target, cId) =>
-                    callControllerRef.current?.startOutgoingCall(userProfile, target, cId)
+                  onStartCall={(target, cId, isVideo = false) =>
+                    callControllerRef.current?.startOutgoingCall(userProfile, target, cId, isVideo)
                   }
                 />
               ) : (
@@ -755,45 +881,47 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (Messenger Floating Liquid Glass Dock) */}
       {!(mainTab === 'CHATS' && selectedChatId) && (
-        <nav className="md:hidden h-16 bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] flex items-center justify-around shrink-0">
-          <button
-            type="button"
-            onClick={() => setMainTab('CHATS')}
-            className={`relative flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
-              mainTab === 'CHATS' ? 'text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <MessageSquare size={21} />
-            <span>Chats</span>
-            {totalUnread > 0 && (
-              <span className="absolute -top-1 right-0 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
-                {totalUnread}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMainTab('PEOPLE')}
-            className={`flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
-              mainTab === 'PEOPLE' ? 'text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <Users size={21} />
-            <span>People</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMainTab('SETTINGS')}
-            className={`flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer ${
-              mainTab === 'SETTINGS' ? 'text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <Settings size={21} />
-            <span>Profile</span>
-          </button>
-        </nav>
+        <div className="md:hidden fixed bottom-3 inset-x-4 z-30">
+          <nav className="h-16 rounded-3xl liquid-glass-strong px-3 flex items-center justify-around">
+            <button
+              type="button"
+              onClick={() => setMainTab('CHATS')}
+              className={`relative px-4 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+                mainTab === 'CHATS' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              <MessageSquare size={20} />
+              <span>Chats</span>
+              {totalUnread > 0 && (
+                <span className="absolute -top-0.5 right-1 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  {totalUnread}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setMainTab('PEOPLE')}
+              className={`px-4 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+                mainTab === 'PEOPLE' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              <Users size={20} />
+              <span>People</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMainTab('SETTINGS')}
+              className={`px-4 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+                mainTab === 'SETTINGS' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              <Settings size={20} />
+              <span>Profile</span>
+            </button>
+          </nav>
+        </div>
       )}
 
       {/* Heads-up In-App Toast Notification */}
@@ -827,8 +955,8 @@ export function App() {
             setSelectedChatId(cid);
             setMainTab('CHATS');
           }}
-          onStartCall={(target) =>
-            callControllerRef.current?.startOutgoingCall(userProfile, target)
+          onStartCall={(target, isVideo = false) =>
+            callControllerRef.current?.startOutgoingCall(userProfile, target, '', isVideo)
           }
         />
       )}
@@ -862,15 +990,26 @@ export function App() {
         />
       )}
 
-      {/* Real-Time Voice Call Overlay & Mini PiP */}
-      <CallOverlay
-        call={activeCall}
-        controller={callControllerRef.current}
-        onOpenChat={(cid) => {
-          setSelectedChatId(cid);
-          setMainTab('CHATS');
-        }}
-      />
+      {/* Real-Time Voice & Video Call Overlay / Mini PiP */}
+      {activeCall?.isVideo ? (
+        <VideoCallComponent
+          call={activeCall}
+          controller={callControllerRef.current}
+          onOpenChat={(cid) => {
+            setSelectedChatId(cid);
+            setMainTab('CHATS');
+          }}
+        />
+      ) : (
+        <CallOverlay
+          call={activeCall}
+          controller={callControllerRef.current}
+          onOpenChat={(cid) => {
+            setSelectedChatId(cid);
+            setMainTab('CHATS');
+          }}
+        />
+      )}
     </div>
   );
 }

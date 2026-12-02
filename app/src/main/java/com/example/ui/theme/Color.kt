@@ -37,3 +37,11 @@ val IncomingBubbleLight = Color(0xFFEEF2F8)
 val IncomingBubbleDark = Color(0xFF1E293B)
 val OutgoingBubbleStart = Color(0xFF1E6FFF)
 val OutgoingBubbleEnd = Color(0xFF4C6FFF)
+
+// Liquid Glass Tokens
+val GlassSurfaceLight = Color(0xCCFFFFFF)
+val GlassSurfaceDark = Color(0xBA141E33)
+val GlassBorderLight = Color(0xB3FFFFFF)
+val GlassBorderDark = Color(0x38FFFFFF)
+val GlassHighlightLight = Color(0x70FFFFFF)
+val GlassHighlightDark = Color(0x1EFFFFFF)

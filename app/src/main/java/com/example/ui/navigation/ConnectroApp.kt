@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.compose.ui.platform.testTag
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -60,8 +62,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -274,7 +279,7 @@ private fun AuthenticatedAppTree(
     val chatListViewModel: ChatListViewModel = viewModel(
         key = "chat_list_$uid",
         factory = viewModelFactory {
-            initializer { ChatListViewModel(chatRepo, userRepo, storyRepo, uid) }
+            initializer { ChatListViewModel(chatRepo, userRepo, storyRepo, uid, context.applicationContext) }
         }
     )
     val socialViewModel: SocialViewModel = viewModel(
@@ -315,11 +320,15 @@ private fun AuthenticatedAppTree(
 
     LaunchedEffect(uid, profileReady, backgroundNotificationsEnabled) {
         if (profileReady) {
-            ConnectroLiveSyncManager.start(context, uid)
+            // Keep instant real-time notifications active without a permanent status bar FGS banner
+            ConnectroSyncService.stop(context)
+            try {
+                NotificationManagerCompat.from(context).cancel(ConnectroNotificationManager.SYNC_NOTIFICATION_ID)
+            } catch (_: Exception) {}
             if (backgroundNotificationsEnabled) {
-                ConnectroSyncService.start(context, uid)
+                ConnectroLiveSyncManager.start(context, uid)
             } else {
-                ConnectroSyncService.stop(context)
+                ConnectroLiveSyncManager.stop()
             }
         }
     }
@@ -332,9 +341,9 @@ private fun AuthenticatedAppTree(
                     ConnectroCallManager.onAppForegroundChanged(true)
                     sessionViewModel.startPresenceHeartbeat()
                     if (profileReady) {
-                        ConnectroLiveSyncManager.start(context, uid)
+                        ConnectroSyncService.stop(context)
                         if (backgroundNotificationsEnabled) {
-                            ConnectroSyncService.start(context, uid)
+                            ConnectroLiveSyncManager.start(context, uid)
                         }
                     }
                 }
@@ -343,7 +352,6 @@ private fun AuthenticatedAppTree(
                     sessionViewModel.stopPresenceHeartbeat()
                     if (!backgroundNotificationsEnabled) {
                         ConnectroLiveSyncManager.stop()
-                        ConnectroSyncService.stop(context)
                     }
                 }
                 else -> {}
@@ -544,10 +552,15 @@ private fun ConnectroMainNavHost(
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(0L) }
 
-    val bannerMicPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    val bannerCallPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val micGranted = perms[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        if (micGranted) {
             ConnectroCallManager.acceptIncomingCall(context.applicationContext)
             ConnectroCallManager.openCallActivity(context.applicationContext)
         }
@@ -612,12 +625,68 @@ private fun ConnectroMainNavHost(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelNav && !useRail) {
-                        NavigationBar {
-                            NavBarItemsHelper(
-                                totalAlertsBadge = totalAlertsBadge,
-                                currentRoute = currentRoute,
-                                onSelect = { route -> navigateToTab(navController, route) }
-                            )
+                        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(30.dp),
+                                color = if (isDark) Color(0xDC11192D) else Color(0xEAFFFFFF),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isDark) Color(0x36FFFFFF) else Color(0xB8FFFFFF)
+                                ),
+                                shadowElevation = 12.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 520.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MessengerGlassTabItem(
+                                        selected = currentRoute == ConnectroRoutes.CHATS,
+                                        icon = Icons.AutoMirrored.Filled.Chat,
+                                        label = "Chats",
+                                        onClick = { navigateToTab(navController, ConnectroRoutes.CHATS) },
+                                        testTag = "nav_chats",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    MessengerGlassTabItem(
+                                        selected = currentRoute == ConnectroRoutes.CONTACTS,
+                                        icon = Icons.Filled.Contacts,
+                                        label = "People",
+                                        onClick = { navigateToTab(navController, ConnectroRoutes.CONTACTS) },
+                                        testTag = "nav_contacts",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    MessengerGlassTabItem(
+                                        selected = currentRoute == ConnectroRoutes.NOTIFICATIONS,
+                                        icon = Icons.Filled.Notifications,
+                                        label = "Alerts",
+                                        badgeCount = totalAlertsBadge,
+                                        onClick = { navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS) },
+                                        testTag = "nav_notifications",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    MessengerGlassTabItem(
+                                        selected = currentRoute == ConnectroRoutes.MY_PROFILE,
+                                        icon = Icons.Filled.Person,
+                                        label = "Profile",
+                                        onClick = { navigateToTab(navController, ConnectroRoutes.MY_PROFILE) },
+                                        testTag = "nav_profile",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -1019,11 +1088,20 @@ private fun ConnectroMainNavHost(
                             context,
                             Manifest.permission.RECORD_AUDIO
                         ) == PackageManager.PERMISSION_GRANTED
-                        if (hasMic) {
+                        val hasCam = !call.isVideo || ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic && hasCam) {
                             ConnectroCallManager.acceptIncomingCall(context.applicationContext)
                             ConnectroCallManager.openCallActivity(context.applicationContext)
                         } else {
-                            bannerMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            val needed = if (call.isVideo) {
+                                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                            } else {
+                                arrayOf(Manifest.permission.RECORD_AUDIO)
+                            }
+                            bannerCallPermissionsLauncher.launch(needed)
                         }
                     },
                     onDeclineOrEnd = {
@@ -1105,9 +1183,13 @@ private fun CompactFloatingCallBanner(
                 )
                 Text(
                     text = when {
-                        call.connectedAtMs != null -> "Voice active • ${formatCallTimer(durationSec)}"
-                        call.isIncoming && call.status == CallStatus.RINGING -> "Incoming voice call • Tap to expand"
-                        else -> "Calling..."
+                        call.connectedAtMs != null ->
+                            if (call.isVideo) "Video active • ${formatCallTimer(durationSec)}"
+                            else "Voice active • ${formatCallTimer(durationSec)}"
+                        call.isIncoming && call.status == CallStatus.RINGING ->
+                            if (call.isVideo) "Incoming video call • Tap to expand"
+                            else "Incoming voice call • Tap to expand"
+                        else -> if (call.isVideo) "Video calling..." else "Calling..."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (call.connectedAtMs != null) OnlineGreen else CyanPulse
@@ -1117,7 +1199,7 @@ private fun CompactFloatingCallBanner(
                 IconButton(
                     onClick = onDeclineOrEnd,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color(0xFFEF4444))
                         .testTag("banner_decline_call")
@@ -1128,12 +1210,17 @@ private fun CompactFloatingCallBanner(
                 IconButton(
                     onClick = onAccept,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(OnlineGreen)
                         .testTag("banner_accept_call")
                 ) {
-                    Icon(Icons.Filled.Call, contentDescription = "Accept call", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(
+                        if (call.isVideo) Icons.Filled.Videocam else Icons.Filled.Call,
+                        contentDescription = if (call.isVideo) "Accept video call" else "Accept call",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             } else {
                 IconButton(
@@ -1237,49 +1324,50 @@ private fun navigateToTab(navController: NavHostController, route: String) {
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.NavBarItemsHelper(
-    totalAlertsBadge: Int,
-    currentRoute: String?,
-    onSelect: (String) -> Unit
+private fun MessengerGlassTabItem(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    badgeCount: Int = 0,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
-    NavigationBarItem(
-        selected = currentRoute == ConnectroRoutes.CHATS,
-        onClick = { onSelect(ConnectroRoutes.CHATS) },
-        icon = { Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "Chats") },
-        label = { Text("Chats") },
-        modifier = Modifier.testTag("nav_chats")
-    )
-    NavigationBarItem(
-        selected = currentRoute == ConnectroRoutes.CONTACTS,
-        onClick = { onSelect(ConnectroRoutes.CONTACTS) },
-        icon = { Icon(Icons.Filled.Contacts, contentDescription = "Contacts") },
-        label = { Text("People") },
-        modifier = Modifier.testTag("nav_contacts")
-    )
-    NavigationBarItem(
-        selected = currentRoute == ConnectroRoutes.NOTIFICATIONS,
-        onClick = { onSelect(ConnectroRoutes.NOTIFICATIONS) },
-        icon = {
-            BadgedBox(
-                badge = {
-                    if (totalAlertsBadge > 0) {
-                        Badge { Text(totalAlertsBadge.coerceAtMost(99).toString()) }
-                    }
+    val activeBg = MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.14f else 0f)
+    val contentTint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(activeBg)
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp, horizontal = 4.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        BadgedBox(
+            badge = {
+                if (badgeCount > 0) {
+                    Badge { Text(badgeCount.coerceAtMost(99).toString()) }
                 }
-            ) {
-                Icon(Icons.Filled.Notifications, contentDescription = "Alerts")
             }
-        },
-        label = { Text("Alerts") },
-        modifier = Modifier.testTag("nav_notifications")
-    )
-    NavigationBarItem(
-        selected = currentRoute == ConnectroRoutes.MY_PROFILE,
-        onClick = { onSelect(ConnectroRoutes.MY_PROFILE) },
-        icon = { Icon(Icons.Filled.Person, contentDescription = "Profile") },
-        label = { Text("Profile") },
-        modifier = Modifier.testTag("nav_profile")
-    )
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentTint,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = contentTint,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable

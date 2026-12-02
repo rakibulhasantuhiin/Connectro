@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Ban,
   BookOpen,
-  Camera,
   Check,
   CheckCheck,
   Clock,
@@ -13,6 +12,7 @@ import {
   Flag,
   Forward,
   Image as ImageIcon,
+  Lock,
   Mic,
   MoreVertical,
   Paperclip,
@@ -23,11 +23,14 @@ import {
   Trash2,
   User,
   Users,
+  Video,
   X,
   Zap
 } from 'lucide-react';
 import {
+  acceptMessageRequest,
   blockUser,
+  declineMessageRequest,
   deleteMessage,
   loadOlderMessages,
   markChatSeen,
@@ -37,6 +40,7 @@ import {
   sendMessage,
   setTyping
 } from '../services/connectroService';
+import { loadCachedMessages, saveCachedMessages } from '../services/localCache';
 import {
   WebVoiceRecorder,
   compressImageToDataUri,
@@ -50,6 +54,9 @@ import {
   formatDurationMs,
   formatTimestamp,
   isActuallyOnline,
+  isIncomingRequestFor,
+  isOutgoingRequestFrom,
+  isPendingDirectRequest,
   tsToMillis
 } from '../types/models';
 import {
@@ -71,7 +78,7 @@ export const ChatDetailPane: React.FC<{
   onBack?: () => void;
   onOpenUserProfile: (uid: string) => void;
   onOpenStoryGroup?: (ownerUid: string) => void;
-  onStartCall: (targetUser: UserProfile, chatId: string) => void;
+  onStartCall: (targetUser: UserProfile, chatId: string, isVideo?: boolean) => void;
 }> = ({
   chatId,
   currentUser,
@@ -85,10 +92,16 @@ export const ChatDetailPane: React.FC<{
   onOpenStoryGroup,
   onStartCall
 }) => {
-  const [chat, setChat] = useState<Chat | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [chat, setChat] = useState<Chat | null>(
+    () => chats.find((c) => c.id === chatId) || null
+  );
+  const [messages, setMessages] = useState<Message[]>(
+    () => loadCachedMessages(currentUser.uid, chatId)
+  );
   const [olderMessages, setOlderMessages] = useState<Message[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => loadCachedMessages(currentUser.uid, chatId).length === 0
+  );
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [hasMoreOlder, setHasMoreOlder] = useState(true);
 
@@ -172,17 +185,22 @@ export const ChatDetailPane: React.FC<{
   const typingTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setLoading(true);
+    const cachedMsgs = loadCachedMessages(currentUser.uid, chatId);
+    const parentChat = chats.find((c) => c.id === chatId) || null;
+    if (parentChat) setChat(parentChat);
+    setMessages(cachedMsgs);
+    setLoading(cachedMsgs.length === 0);
     setOlderMessages([]);
     setHasMoreOlder(true);
     setReplyTo(null);
     setError(null);
 
     const unsubChat = observeChat(chatId, (c) => {
-      setChat(c);
+      if (c) setChat(c);
     });
     const unsubMsgs = observeLatestMessages(chatId, currentUser.uid, (msgs) => {
       setMessages(msgs);
+      saveCachedMessages(currentUser.uid, chatId, msgs);
       setLoading(false);
       markChatSeen(chatId, msgs);
     });
@@ -219,16 +237,36 @@ export const ChatDetailPane: React.FC<{
   const isGroup = chat?.type === 'GROUP';
   const peerUid = chat?.memberUids.find((m) => m !== currentUser.uid) || '';
   const peerUser = peerUid ? usersCache[peerUid] : undefined;
+  const isPendingRequest = isPendingDirectRequest(chat);
+  const isIncomingRequest = isIncomingRequestFor(chat, currentUser.uid);
+  const isOutgoingRequest = isOutgoingRequestFrom(chat, currentUser.uid);
   const peerStories = useMemo(() => {
-    if (!peerUid || !allStories) return [];
+    if (!peerUid || !allStories || isPendingRequest) return [];
     const now = Date.now();
     return allStories.filter((s) => s.userId === peerUid && tsToMillis(s.expiresAt) > now);
-  }, [allStories, peerUid]);
+  }, [allStories, peerUid, isPendingRequest]);
   const hasActiveStory = !isGroup && peerStories.length > 0;
   const headerTitle = isGroup
     ? chat?.title || 'Group Chat'
-    : peerUser?.displayName || 'Chat';
+    : peerUser?.displayName || (peerUser?.username ? `@${peerUser.username}` : '');
   const typingOthers = (chat?.typingUids || []).filter((u) => u !== currentUser.uid);
+
+  const lastSeenOutgoingMsgId = useMemo(() => {
+    const seenMine = filteredMessages.filter(
+      (m) =>
+        m.senderId === currentUser.uid &&
+        !m.deleted &&
+        !m.isPendingSync &&
+        (m.seenBy || []).some((u) => u !== currentUser.uid)
+    );
+    if (seenMine.length === 0) return null;
+    return seenMine.reduce((best, cur) => {
+      const tBest = tsToMillis(best.createdAt);
+      const tCur = tsToMillis(cur.createdAt);
+      if (tCur !== tBest) return tCur > tBest ? cur : best;
+      return cur.id > best.id ? cur : best;
+    }).id;
+  }, [filteredMessages, currentUser.uid]);
 
   const handleTyping = (val: string) => {
     setInputText(val);
@@ -429,7 +467,7 @@ export const ChatDetailPane: React.FC<{
   return (
     <div className="flex flex-col h-full bg-[var(--bg-app)]">
       {/* Chat Header */}
-      <header className="px-3 sm:px-5 py-2.5 min-h-[64px] bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] flex items-center gap-3 shrink-0">
+      <header className="px-3 sm:px-5 py-2.5 min-h-[64px] liquid-glass-strong border-b border-[var(--border-subtle)] flex items-center gap-3 shrink-0 z-10">
         {onBack && (
           <button
             type="button"
@@ -460,9 +498,9 @@ export const ChatDetailPane: React.FC<{
           >
             <AvatarView
               avatarData={isGroup ? '' : peerUser?.avatarData || ''}
-              displayName={headerTitle}
+              displayName={headerTitle || 'C'}
               size="sm"
-              isOnline={!isGroup && isActuallyOnline(peerUser)}
+              isOnline={!isGroup && !isPendingRequest && isActuallyOnline(peerUser)}
               hasStoryRing={hasActiveStory}
             />
             {hasActiveStory && (
@@ -475,12 +513,16 @@ export const ChatDetailPane: React.FC<{
             )}
           </div>
           <div className="min-w-0 flex-1">
-            <NameWithBadge
-              name={headerTitle}
-              verified={!isGroup && peerUser?.verified}
-              className="font-bold text-sm sm:text-base group-hover:text-[#1E6FFF] transition block"
-              badgeSize={15}
-            />
+            {headerTitle ? (
+              <NameWithBadge
+                name={headerTitle}
+                verified={!isGroup && peerUser?.verified}
+                className="font-bold text-sm sm:text-base group-hover:text-[#1E6FFF] transition block"
+                badgeSize={15}
+              />
+            ) : (
+              <span className="inline-block w-32 h-4 rounded bg-[var(--bg-surface-variant)]" />
+            )}
             <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
               {hasActiveStory && onOpenStoryGroup && (
                 <button
@@ -498,12 +540,16 @@ export const ChatDetailPane: React.FC<{
               )}
               <span
                 className={`text-xs truncate ${
-                  typingOthers.length > 0 || (!isGroup && isActuallyOnline(peerUser))
+                  typingOthers.length > 0 || (!isGroup && !isPendingRequest && isActuallyOnline(peerUser))
                     ? 'text-[#22C55E] font-medium'
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                {typingOthers.length > 0
+                {isIncomingRequest
+                  ? 'Message Request'
+                  : isOutgoingRequest
+                  ? 'Request Pending'
+                  : typingOthers.length > 0
                   ? 'typing...'
                   : isGroup
                   ? `${chat?.memberUids.length || 0} members`
@@ -511,18 +557,20 @@ export const ChatDetailPane: React.FC<{
                   ? 'Online'
                   : peerUser?.lastSeenAt
                   ? `Last seen ${formatTimestamp(peerUser.lastSeenAt)}`
-                  : 'Offline'}
+                  : peerUser
+                  ? 'Offline'
+                  : ''}
               </span>
             </div>
           </div>
         </div>
 
         <div className="flex items-center gap-1 relative">
-          {!isGroup && peerUser && (
+          {!isGroup && peerUser && !isPendingRequest && (
             <>
               <button
                 type="button"
-                onClick={() => onStartCall(peerUser, chatId)}
+                onClick={() => onStartCall(peerUser, chatId, false)}
                 title="Voice Call"
                 className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
               >
@@ -530,11 +578,11 @@ export const ChatDetailPane: React.FC<{
               </button>
               <button
                 type="button"
-                onClick={() => onStartCall(peerUser, chatId)}
+                onClick={() => onStartCall(peerUser, chatId, true)}
                 title="Video Call"
                 className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
               >
-                <Camera size={19} />
+                <Video size={19} />
               </button>
             </>
           )}
@@ -650,6 +698,43 @@ export const ChatDetailPane: React.FC<{
           )}
         </div>
       </header>
+
+      {/* Message Request Banner */}
+      {isIncomingRequest && chat && (
+        <div className="mx-3 sm:mx-5 mt-2 p-3.5 rounded-2xl liquid-glass space-y-2.5 shrink-0">
+          <div>
+            <div className="text-xs font-bold">Message Request</div>
+            <div className="text-[11px] text-[var(--text-secondary)]">
+              Accept to allow voice/video calls and keep this conversation in your inbox, or decline to remove it.
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                await declineMessageRequest(chat.id);
+                onBack?.();
+              }}
+              className="flex-1 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+            >
+              Decline
+            </button>
+            <button
+              type="button"
+              onClick={() => acceptMessageRequest(chat)}
+              className="flex-1 py-2 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold hover:bg-[#1558D6] cursor-pointer"
+            >
+              Accept
+            </button>
+          </div>
+        </div>
+      )}
+      {isOutgoingRequest && (
+        <div className="mx-3 sm:mx-5 mt-2 px-3.5 py-2 rounded-xl bg-[#1E6FFF]/10 text-[#1E6FFF] text-xs font-medium flex items-center gap-2 shrink-0">
+          <Lock size={13} />
+          <span>Message request sent &mdash; calls stay disabled until accepted.</span>
+        </div>
+      )}
 
       {/* Network / Low-Data Banner */}
       {(!isOnlineNet || lowDataMode) && (
@@ -876,13 +961,13 @@ export const ChatDetailPane: React.FC<{
                         {isMine &&
                           (msg.isPendingSync ? (
                             <Clock size={12} />
-                          ) : isSeen ? (
-                            <CheckCheck size={13} className="text-[#66E8D6]" />
-                          ) : isDelivered ? (
-                            <CheckCheck size={13} />
-                          ) : (
-                            <Check size={13} />
-                          ))}
+                          ) : !isSeen ? (
+                            isDelivered ? (
+                              <CheckCheck size={13} />
+                            ) : (
+                              <Check size={13} />
+                            )
+                          ) : null)}
                       </div>
                     </div>
 
@@ -907,6 +992,33 @@ export const ChatDetailPane: React.FC<{
                       </div>
                     )}
                   </div>
+                  {isMine && msg.id === lastSeenOutgoingMsgId && (() => {
+                    const seenUid = (msg.seenBy || []).find((u) => u !== currentUser.uid) || peerUid;
+                    const seenProf = (seenUid && usersCache[seenUid]) || peerUser;
+                    const sName = seenProf?.displayName || 'Seen';
+                    const sData = seenProf?.avatarData || '';
+                    const sSrc =
+                      sData && (sData.startsWith('http') || sData.startsWith('data:'))
+                        ? sData
+                        : sData
+                        ? `data:image/jpeg;base64,${sData}`
+                        : '';
+                    return (
+                      <div className="mt-1 mr-0.5 flex items-center justify-end" title={`Seen by ${sName}`}>
+                        {sSrc ? (
+                          <img
+                            src={sSrc}
+                            alt={`Seen by ${sName}`}
+                            className="w-4 h-4 rounded-full object-cover ring-1 ring-white/50 dark:ring-slate-900"
+                          />
+                        ) : (
+                          <span className="w-4 h-4 rounded-full connectro-gradient text-white text-[8px] font-bold flex items-center justify-center">
+                            {sName[0]?.toUpperCase() || 'S'}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })}
@@ -928,9 +1040,9 @@ export const ChatDetailPane: React.FC<{
       </div>
 
       {/* Bottom Composer */}
-      <footer className="bg-[var(--bg-surface)] border-t border-[var(--border-subtle)] shrink-0">
+      <footer className="px-2.5 sm:px-4 pb-2.5 pt-1 shrink-0">
         {replyTo && (
-          <div className="px-4 py-2 bg-[var(--bg-surface-variant)]/60 flex items-center gap-3 border-b border-[var(--border-subtle)]">
+          <div className="mb-1.5 px-4 py-2 rounded-2xl liquid-glass flex items-center gap-3">
             <Reply size={16} className="text-[#1E6FFF] shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="text-xs font-semibold">Replying to {replyTo.senderName}</div>
@@ -950,7 +1062,7 @@ export const ChatDetailPane: React.FC<{
 
         {recMode === 'TAP' ? (
           /* Single-Tap Hands-Free Animated Voice Studio */
-          <div className="p-4 bg-[var(--bg-surface-variant)]/60 space-y-3">
+          <div className="p-4 rounded-3xl liquid-glass-strong space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-full bg-[#22C55E] animate-pulse" />
@@ -1002,10 +1114,10 @@ export const ChatDetailPane: React.FC<{
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSendText} className="p-2.5 sm:px-4 flex items-center gap-2">
+          <form onSubmit={handleSendText} className="px-2 py-1.5 rounded-full liquid-glass-strong flex items-center gap-1.5">
             {recMode === 'HOLD' ? (
               <div
-                className={`flex-1 h-12 rounded-full px-4 flex items-center gap-3 ${
+                className={`flex-1 h-11 rounded-full px-4 flex items-center gap-3 ${
                   willCancelHold ? 'bg-red-500/15 text-red-600' : 'bg-[#1E6FFF]/12 text-[#1E6FFF]'
                 }`}
               >
@@ -1032,7 +1144,7 @@ export const ChatDetailPane: React.FC<{
               <>
                 <label
                   title="Send photo"
-                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer shrink-0"
+                  className="w-10 h-10 rounded-full hover:bg-[#1E6FFF]/10 flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
                 >
                   <ImageIcon size={20} />
                   <input type="file" accept="image/*" className="hidden" onChange={handlePickImage} />
@@ -1049,7 +1161,7 @@ export const ChatDetailPane: React.FC<{
                   value={inputText}
                   onChange={(e) => handleTyping(e.target.value)}
                   placeholder="Message..."
-                  className="flex-1 px-4 py-2.5 rounded-full bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
+                  className="flex-1 px-3 py-2 rounded-full bg-transparent text-sm focus:outline-none"
                 />
               </>
             )}
@@ -1068,7 +1180,7 @@ export const ChatDetailPane: React.FC<{
                       : undefined
                 }}
                 title="Tap or hold to record voice message"
-                className={`w-11 h-11 rounded-full text-white flex items-center justify-center shrink-0 shadow-md transition-colors touch-none select-none cursor-pointer ${
+                className={`w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0 shadow-md transition-colors touch-none select-none cursor-pointer ${
                   willCancelHold
                     ? 'bg-red-500'
                     : recMode === 'HOLD'
@@ -1076,15 +1188,15 @@ export const ChatDetailPane: React.FC<{
                     : 'bg-[#1E6FFF] hover:bg-[#1558D6]'
                 }`}
               >
-                {willCancelHold ? <Trash2 size={19} /> : <Mic size={19} />}
+                {willCancelHold ? <Trash2 size={18} /> : <Mic size={18} />}
               </button>
             ) : (
               <button
                 type="submit"
-                className="w-11 h-11 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white flex items-center justify-center shrink-0 shadow-md cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white flex items-center justify-center shrink-0 shadow-md cursor-pointer"
                 aria-label="Send message"
               >
-                <Send size={18} />
+                <Send size={17} />
               </button>
             )}
           </form>
@@ -1369,7 +1481,9 @@ export const ChatDetailPane: React.FC<{
                   const isGrp = targetChat.type === 'GROUP';
                   const pUid = targetChat.memberUids.find((u) => u !== currentUser.uid) || '';
                   const pUser = pUid ? usersCache[pUid] : undefined;
-                  const cTitle = isGrp ? targetChat.title || 'Group Chat' : pUser?.displayName || 'Chat';
+                  const cTitle = isGrp
+                    ? targetChat.title || 'Group Chat'
+                    : pUser?.displayName || (pUser?.username ? `@${pUser.username}` : 'User');
                   const busy = forwardingChatId === targetChat.id;
 
                   return (

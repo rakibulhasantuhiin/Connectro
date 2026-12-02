@@ -122,7 +122,9 @@ class CallForegroundService : Service() {
             )
             builder.setFullScreenIntent(fullScreenPending, true)
             builder.setContentTitle(state.peerName)
-            builder.setContentText("Incoming Connectro voice call")
+            builder.setContentText(
+                if (state.isVideo) "Incoming Connectro video call" else "Incoming Connectro voice call"
+            )
         } else {
             val hangupIntent = Intent(this, CallNotificationReceiver::class.java).apply {
                 action = CallNotificationReceiver.ACTION_HANGUP
@@ -154,7 +156,10 @@ class CallForegroundService : Service() {
             )
             builder.setContentTitle(state.peerName)
             builder.setContentText(
-                if (state.connectedAtMs != null) "Voice call active" else "Calling..."
+                when {
+                    state.connectedAtMs != null -> if (state.isVideo) "Video call active" else "Voice call active"
+                    else -> if (state.isVideo) "Video calling..." else "Calling..."
+                }
             )
             builder.setSilent(true)
         }
@@ -164,10 +169,18 @@ class CallForegroundService : Service() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+        val hasCameraPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPermission && mode == MODE_ONGOING) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                if (state.isVideo && hasCameraPermission) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                } else {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
             } else {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             }

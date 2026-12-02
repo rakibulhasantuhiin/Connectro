@@ -113,6 +113,32 @@ class ChatRepository(
         }
     }
 
+    private suspend fun requiresMessageRequest(currentUid: String, otherUid: String): Boolean {
+        return withTimeoutOrNull(1200L) {
+            try {
+                val targetSnap = db.collection("users").document(otherUid).get(Source.DEFAULT).await()
+                val targetPrivacy = targetSnap.getString("accountPrivacy") ?: "PUBLIC"
+                if (targetPrivacy != "PRIVATE") return@withTimeoutOrNull false
+                val following = db.collection("follows").document("${currentUid}_${otherUid}").get(Source.DEFAULT).await().exists()
+                val followedBy = db.collection("follows").document("${otherUid}_${currentUid}").get(Source.DEFAULT).await().exists()
+                !(following || followedBy)
+            } catch (_: Exception) {
+                false
+            }
+        } ?: try {
+            val targetSnap = db.collection("users").document(otherUid).get(Source.CACHE).await()
+            val targetPrivacy = targetSnap.getString("accountPrivacy") ?: "PUBLIC"
+            if (targetPrivacy != "PRIVATE") false
+            else {
+                val following = db.collection("follows").document("${currentUid}_${otherUid}").get(Source.CACHE).await().exists()
+                val followedBy = db.collection("follows").document("${otherUid}_${currentUid}").get(Source.CACHE).await().exists()
+                !(following || followedBy)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun getOrCreateDirectChat(otherUid: String): Result<String> {
         val uid = try {
             requireUserId()
@@ -141,11 +167,13 @@ class ChatRepository(
             }
 
             if (snap == null || !snap.exists()) {
+                val isRequest = requiresMessageRequest(uid, otherUid)
+                val initialAdmins = if (isRequest) listOf(otherUid) else sorted
                 val payload = mapOf(
                     "type" to ChatType.DIRECT.name,
                     "title" to "",
                     "memberUids" to sorted,
-                    "adminUids" to sorted,
+                    "adminUids" to initialAdmins,
                     "createdBy" to uid,
                     "lastMessageText" to "",
                     "lastMessageType" to "NONE",
@@ -161,7 +189,7 @@ class ChatRepository(
                             "chatId" to chatId,
                             "userId" to member,
                             "memberUids" to sorted,
-                            "role" to "ADMIN",
+                            "role" to if (initialAdmins.contains(member)) "ADMIN" else "MEMBER",
                             "unreadCount" to 0L,
                             "muted" to false,
                             "createdAt" to FieldValue.serverTimestamp(),
@@ -179,6 +207,49 @@ class ChatRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptMessageRequest(chatId: String, memberUids: List<String>): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        return try {
+            val admins = memberUids.distinct().sorted()
+            db.collection("chats").document(chatId).update(
+                mapOf(
+                    "adminUids" to admins,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            memberUids.filter { it == uid }.forEach {
+                try {
+                    db.collection("chatMembers").document("${chatId}_${it}").update(
+                        mapOf("role" to "ADMIN", "updatedAt" to FieldValue.serverTimestamp())
+                    ).await()
+                } catch (_: Exception) {}
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun declineMessageRequest(chatId: String): Result<Unit> {
+        return try {
+            requireUserId()
+            db.collection("chats").document(chatId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "chats/$chatId")
             Result.failure(e)
         }
     }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DataSaverOn
@@ -35,8 +36,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +82,7 @@ import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.liquidGlass
 import com.example.viewmodel.ChatListViewModel
 import com.example.viewmodel.SocialViewModel
 
@@ -106,10 +111,14 @@ fun HomeChatListScreen(
     val searchQuery by chatListViewModel.searchQuery.collectAsStateWithLifecycle()
 
     var showSearch by remember { mutableStateOf(false) }
+    var chatFilterTab by remember { mutableStateOf("ALL") }
 
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                ),
                 title = {
                     if (showSearch) {
                         OutlinedTextField(
@@ -259,7 +268,40 @@ fun HomeChatListScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val filtered = state.data.filter { chat ->
+                    val incomingRequests = state.data.filter { it.isIncomingRequestFor(currentUser.uid) }
+                    val inboxChats = state.data.filter { !it.isIncomingRequestFor(currentUser.uid) }
+                    val activeTab = if (incomingRequests.isEmpty() && chatFilterTab == "REQUESTS") {
+                        "ALL"
+                    } else {
+                        chatFilterTab
+                    }
+
+                    if (incomingRequests.isNotEmpty()) {
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = activeTab == "ALL",
+                                    onClick = { chatFilterTab = "ALL" },
+                                    label = { Text("Chats (${inboxChats.size})") },
+                                    modifier = Modifier.testTag("chats_filter_all")
+                                )
+                                FilterChip(
+                                    selected = activeTab == "REQUESTS",
+                                    onClick = { chatFilterTab = "REQUESTS" },
+                                    label = { Text("Requests (${incomingRequests.size})") },
+                                    modifier = Modifier.testTag("chats_filter_requests")
+                                )
+                            }
+                        }
+                    }
+
+                    val sourceList = if (activeTab == "REQUESTS") incomingRequests else inboxChats
+                    val filtered = sourceList.filter { chat ->
                         if (searchQuery.isBlank()) true
                         else {
                             val title = resolveChatTitle(chat, currentUser.uid, peerProfiles)
@@ -270,11 +312,15 @@ fun HomeChatListScreen(
                     if (filtered.isEmpty()) {
                         item {
                             EmptyStateView(
-                                title = "No conversations yet",
-                                subtitle = "Search for people by @username or start a group chat to begin messaging.",
+                                title = if (activeTab == "REQUESTS") "No message requests" else "No conversations yet",
+                                subtitle = if (activeTab == "REQUESTS") {
+                                    "Requests from accounts you don't follow will appear here."
+                                } else {
+                                    "Search for people by @username or start a group chat to begin messaging."
+                                },
                                 imageRes = R.drawable.img_empty_chats,
-                                actionLabel = "Find People",
-                                onAction = onOpenContacts
+                                actionLabel = if (activeTab == "REQUESTS") null else "Find People",
+                                onAction = if (activeTab == "REQUESTS") null else onOpenContacts
                             )
                         }
                     } else {
@@ -288,6 +334,10 @@ fun HomeChatListScreen(
                                 otherUser = otherUser,
                                 title = resolveChatTitle(chat, currentUser.uid, peerProfiles),
                                 unreadCount = unread,
+                                isIncomingRequest = chat.isIncomingRequestFor(currentUser.uid),
+                                isOutgoingRequest = chat.isOutgoingRequestFrom(currentUser.uid),
+                                onAcceptRequest = { chatListViewModel.acceptMessageRequest(chat) },
+                                onDeclineRequest = { chatListViewModel.declineMessageRequest(chat.id) },
                                 onClick = { onOpenChat(chat.id) },
                                 onOpenProfile = {
                                     if (otherUid != null) onOpenUserProfile(otherUid)
@@ -387,69 +437,127 @@ private fun ChatListRow(
     otherUser: UserProfile?,
     title: String,
     unreadCount: Long,
+    isIncomingRequest: Boolean = false,
+    isOutgoingRequest: Boolean = false,
+    onAcceptRequest: () -> Unit = {},
+    onDeclineRequest: () -> Unit = {},
     onClick: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
     val isGroup = ChatType.safeValueOf(chat.type) == ChatType.GROUP
     val isTyping = chat.typingUids.any { it != currentUid }
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag("chat_item_${chat.id}"),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 12.dp, vertical = 11.dp)
+            .testTag("chat_item_${chat.id}")
     ) {
-        AvatarView(
-            avatarData = if (isGroup) "" else (otherUser?.avatarData ?: ""),
-            displayName = title,
-            size = 54.dp,
-            isOnline = !isGroup && (otherUser?.isActuallyOnline() == true),
-            modifier = if (!isGroup) Modifier.clickable(onClick = onOpenProfile) else Modifier
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.Top) {
-                NameWithBadge(
-                    name = title,
-                    verified = !isGroup && (otherUser?.verified == true),
-                    modifier = Modifier.weight(1f)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AvatarView(
+                    avatarData = if (isGroup) "" else (otherUser?.avatarData ?: ""),
+                    displayName = title.ifBlank { "U" },
+                    size = 54.dp,
+                    isOnline = !isGroup && !isIncomingRequest && (otherUser?.isActuallyOnline() == true),
+                    modifier = if (!isGroup) Modifier.clickable(onClick = onOpenProfile) else Modifier
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = formatTimestamp(chat.lastMessageAt ?: chat.updatedAt),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = when {
-                        isTyping -> "typing..."
-                        chat.lastMessageText.isNotBlank() -> chat.lastMessageText
-                        else -> "Tap to start chatting"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isTyping) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (unreadCount > 0L) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (unreadCount > 0L) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = CircleShape
-                    ) {
+                Spacer(Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        if (title.isNotBlank()) {
+                            NameWithBadge(
+                                name = title,
+                                verified = !isGroup && (otherUser?.verified == true),
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 24.dp, top = 4.dp)
+                                    .height(14.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = unreadCount.coerceAtMost(99L).toString(),
+                            text = formatTimestamp(chat.lastMessageAt ?: chat.updatedAt),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp)
                         )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = when {
+                                isTyping -> "typing..."
+                                isIncomingRequest -> "Message request • ${chat.lastMessageText.ifBlank { "Tap to review" }}"
+                                isOutgoingRequest -> "Request pending • ${chat.lastMessageText.ifBlank { "Waiting for acceptance" }}"
+                                chat.lastMessageText.isNotBlank() -> chat.lastMessageText
+                                else -> "Tap to start chatting"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = when {
+                                isTyping -> MaterialTheme.colorScheme.primary
+                                isIncomingRequest -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (unreadCount > 0L || isIncomingRequest) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (unreadCount > 0L) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = CircleShape
+                            ) {
+                                Text(
+                                    text = unreadCount.coerceAtMost(99L).toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (isIncomingRequest) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDeclineRequest,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("decline_msg_request_${chat.id}")
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Decline")
+                    }
+                    Button(
+                        onClick = onAcceptRequest,
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("accept_msg_request_${chat.id}")
+                    ) {
+                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Accept")
                     }
                 }
             }
@@ -466,8 +574,10 @@ private fun resolveChatTitle(
         return chat.title.ifBlank { "Group Chat" }
     }
     val otherUid = chat.memberUids.firstOrNull { it != currentUid } ?: currentUid
-    return profiles[otherUid]?.displayName?.ifBlank { "@${profiles[otherUid]?.username}" }
-        ?: "Direct Message"
+    val peer = profiles[otherUid] ?: return ""
+    return peer.displayName.ifBlank {
+        peer.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -545,11 +655,10 @@ fun ContactsSearchScreen(
                             contentPadding = PaddingValues(bottom = 84.dp)
                         ) {
                             items(state.data, key = { it.uid }) { person ->
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    tonalElevation = 1.dp,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
                                         .clickable { onOpenUserProfile(person.uid) }
                                         .testTag("contact_row_${person.uid}")
                                 ) {
@@ -561,7 +670,7 @@ fun ContactsSearchScreen(
                                             avatarData = person.avatarData,
                                             displayName = person.displayName,
                                             size = 48.dp,
-                                            isOnline = person.isActuallyOnline()
+                                            isOnline = !person.isPrivateAccount() && person.isActuallyOnline()
                                         )
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
@@ -600,7 +709,11 @@ fun ContactsSearchScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Chat,
-                                                contentDescription = "Message ${person.displayName}",
+                                                contentDescription = if (person.isPrivateAccount()) {
+                                                    "Send message request to ${person.displayName}"
+                                                } else {
+                                                    "Message ${person.displayName}"
+                                                },
                                                 tint = MaterialTheme.colorScheme.primary
                                             )
                                         }

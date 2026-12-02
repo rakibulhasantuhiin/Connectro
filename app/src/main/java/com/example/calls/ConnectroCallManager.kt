@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import org.webrtc.EglBase
+import org.webrtc.VideoTrack
 import java.util.UUID
 
 data class ActiveCallUiState(
@@ -47,6 +49,9 @@ data class ActiveCallUiState(
     val peerVerified: Boolean,
     val isIncoming: Boolean,
     val status: CallStatus,
+    val isVideo: Boolean = false,
+    val isCameraOn: Boolean = true,
+    val isFrontCamera: Boolean = true,
     val offerSdp: String = "",
     val connectedAtMs: Long? = null,
     val isMuted: Boolean = false,
@@ -67,6 +72,15 @@ object ConnectroCallManager {
 
     private val _isAppInForeground = MutableStateFlow(false)
     val isAppInForeground: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
+
+    private val _localVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val localVideoTrack: StateFlow<VideoTrack?> = _localVideoTrack.asStateFlow()
+
+    private val _remoteVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val remoteVideoTrack: StateFlow<VideoTrack?> = _remoteVideoTrack.asStateFlow()
+
+    val eglContext: EglBase.Context?
+        get() = webRtcClient?.eglContext
 
     private var callDocListener: ListenerRegistration? = null
     private var candidatesListener: ListenerRegistration? = null
@@ -93,7 +107,8 @@ object ConnectroCallManager {
         context: Context,
         currentUser: UserProfile,
         targetUser: UserProfile,
-        chatId: String = ""
+        chatId: String = "",
+        isVideo: Boolean = false
     ) {
         val existing = _activeCall.value
         if (existing != null && existing.status in listOf(CallStatus.RINGING, CallStatus.ACCEPTED)) {
@@ -121,10 +136,22 @@ object ConnectroCallManager {
             peerVerified = targetUser.verified,
             isIncoming = false,
             status = CallStatus.RINGING,
+            isVideo = isVideo,
+            isCameraOn = isVideo,
+            isFrontCamera = true,
+            isSpeakerOn = isVideo,
             isMinimizedInApp = false
         )
 
-        val client = WebRtcAudioClient(appContext)
+        val client = WebRtcAudioClient(
+            context = appContext,
+            isVideo = isVideo,
+            onLocalVideoTrack = { track -> _localVideoTrack.value = track },
+            onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
+            onCameraFacingChanged = { isFront ->
+                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+            }
+        )
         webRtcClient = client
 
         client.createOffer(
@@ -200,6 +227,7 @@ object ConnectroCallManager {
         handledCallIds.add(call.callId)
         val appContext = context.applicationContext
         val showBannerOnlyInApp = _isAppInForeground.value && !isDeviceLockedOrScreenOff(appContext)
+        val isVideo = call.offerSdp.contains("m=video", ignoreCase = true)
 
         _activeCall.value = ActiveCallUiState(
             callId = call.callId,
@@ -211,6 +239,10 @@ object ConnectroCallManager {
             peerVerified = call.callerVerified,
             isIncoming = true,
             status = CallStatus.RINGING,
+            isVideo = isVideo,
+            isCameraOn = isVideo,
+            isFrontCamera = true,
+            isSpeakerOn = isVideo,
             offerSdp = call.offerSdp,
             isMinimizedInApp = showBannerOnlyInApp
         )
@@ -242,7 +274,15 @@ object ConnectroCallManager {
             errorMessage = null
         )
 
-        val client = WebRtcAudioClient(appContext)
+        val client = WebRtcAudioClient(
+            context = appContext,
+            isVideo = state.isVideo,
+            onLocalVideoTrack = { track -> _localVideoTrack.value = track },
+            onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
+            onCameraFacingChanged = { isFront ->
+                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+            }
+        )
         webRtcClient = client
 
         client.acceptOffer(
@@ -343,6 +383,20 @@ object ConnectroCallManager {
         val nextSpeaker = !cur.isSpeakerOn
         webRtcClient?.setSpeakerphone(nextSpeaker)
         _activeCall.value = cur.copy(isSpeakerOn = nextSpeaker)
+    }
+
+    fun toggleCamera() {
+        val cur = _activeCall.value ?: return
+        if (!cur.isVideo) return
+        val nextCameraOn = !cur.isCameraOn
+        webRtcClient?.setVideoEnabled(nextCameraOn)
+        _activeCall.value = cur.copy(isCameraOn = nextCameraOn)
+    }
+
+    fun switchCamera() {
+        val cur = _activeCall.value ?: return
+        if (!cur.isVideo) return
+        webRtcClient?.switchCamera()
     }
 
     fun setMinimizedInApp(minimized: Boolean) {
@@ -570,6 +624,8 @@ object ConnectroCallManager {
         candidatesListener = null
         seenCandidateIds.clear()
         stopRingtoneAndVibration(appContext)
+        _localVideoTrack.value = null
+        _remoteVideoTrack.value = null
         webRtcClient?.close()
         webRtcClient = null
         _callDurationSeconds.value = 0L

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
+import com.example.data.LocalCacheStore
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
 import com.example.model.Chat
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -30,13 +32,20 @@ class ChatDetailViewModel(
     private val appContext: Context? = null
 ) : ViewModel() {
 
+    private val localCache = appContext?.let { LocalCacheStore(it, currentUserId) }
+    private val initialCachedChats = localCache?.loadChats().orEmpty()
+    private val initialCachedChat = initialCachedChats.firstOrNull { it.id == chatId }
+    private val initialCachedProfiles = localCache?.loadProfiles().orEmpty()
+    private val initialCachedMessages = localCache?.loadMessages(chatId).orEmpty()
+
     val chatState: StateFlow<Chat?> = chatRepo.observeChat(chatId)
-        .catch { emit(null) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+        .catch { emit(initialCachedChat) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedChat)
 
     val userChats: StateFlow<List<Chat>> = chatRepo.observeChats(currentUserId)
-        .catch { emit(emptyList()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        .onEach { chats -> localCache?.saveChats(chats) }
+        .catch { emit(initialCachedChats) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedChats)
 
     private val prefs = appContext?.getSharedPreferences("connectro_deleted_for_me_$currentUserId", Context.MODE_PRIVATE)
     private val _deletedForMeIds = MutableStateFlow<Set<String>>(
@@ -51,7 +60,7 @@ class ChatDetailViewModel(
     private val _loadingOlder = MutableStateFlow(false)
     val loadingOlder: StateFlow<Boolean> = _loadingOlder.asStateFlow()
 
-    private val _memberProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    private val _memberProfiles = MutableStateFlow<Map<String, UserProfile>>(initialCachedProfiles)
     val memberProfiles: StateFlow<Map<String, UserProfile>> = _memberProfiles.asStateFlow()
 
     private val _replyTo = MutableStateFlow<Message?>(null)
@@ -70,21 +79,43 @@ class ChatDetailViewModel(
         _olderMessages,
         _deletedForMeIds
     ) { latest, older, deletedForMe ->
+        if (latest.isNotEmpty()) {
+            localCache?.saveMessages(chatId, latest)
+        }
         val merged = (latest + older)
             .distinctBy { it.id }
             .filter { !deletedForMe.contains(it.id) }
         UiState.Success(merged) as UiState<List<Message>>
     }.catch { error ->
-        emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load messages")))
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+        val cachedFiltered = initialCachedMessages.filter { !_deletedForMeIds.value.contains(it.id) }
+        if (cachedFiltered.isNotEmpty()) {
+            emit(UiState.Success(cachedFiltered))
+        } else {
+            emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load messages")))
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        if (initialCachedMessages.isNotEmpty()) {
+            UiState.Success(initialCachedMessages.filter { !_deletedForMeIds.value.contains(it.id) })
+        } else {
+            UiState.Loading
+        }
+    )
 
     init {
         viewModelScope.launch {
             chatState.collect { chat ->
                 if (chat != null) {
                     val missing = chat.memberUids.filter { !_memberProfiles.value.containsKey(it) }
-                    if (missing.isNotEmpty()) {
-                        _memberProfiles.value = _memberProfiles.value + userRepo.getUsersByIds(missing)
+                    val refresh = if (missing.isNotEmpty()) missing else chat.memberUids
+                    if (refresh.isNotEmpty()) {
+                        val loaded = userRepo.getUsersByIds(refresh)
+                        if (loaded.isNotEmpty()) {
+                            val merged = _memberProfiles.value + loaded
+                            _memberProfiles.value = merged
+                            localCache?.saveProfiles(merged)
+                        }
                     }
                 }
             }
@@ -94,7 +125,12 @@ class ChatDetailViewModel(
                 val allIds = chats.flatMap { it.memberUids }.distinct()
                 val missing = allIds.filter { !_memberProfiles.value.containsKey(it) }
                 if (missing.isNotEmpty()) {
-                    _memberProfiles.value = _memberProfiles.value + userRepo.getUsersByIds(missing)
+                    val loaded = userRepo.getUsersByIds(missing)
+                    if (loaded.isNotEmpty()) {
+                        val merged = _memberProfiles.value + loaded
+                        _memberProfiles.value = merged
+                        localCache?.saveProfiles(merged)
+                    }
                 }
             }
         }
@@ -248,6 +284,21 @@ class ChatDetailViewModel(
         val next = _deletedForMeIds.value + messageId
         _deletedForMeIds.value = next
         prefs?.edit()?.putStringSet("deleted_$chatId", next)?.apply()
+    }
+
+    fun acceptMessageRequest(chat: Chat) {
+        viewModelScope.launch {
+            chatRepo.acceptMessageRequest(chat.id, chat.memberUids)
+                .onFailure { err -> _actionError.value = err.message ?: "Failed to accept request" }
+        }
+    }
+
+    fun declineMessageRequest(onDeclined: () -> Unit) {
+        viewModelScope.launch {
+            chatRepo.declineMessageRequest(chatId)
+                .onSuccess { onDeclined() }
+                .onFailure { err -> _actionError.value = err.message ?: "Failed to decline request" }
+        }
     }
 
     fun forwardMessage(

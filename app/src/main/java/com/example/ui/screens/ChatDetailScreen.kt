@@ -119,9 +119,13 @@ import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.sp
@@ -146,6 +150,7 @@ import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.liquidGlass
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.IncomingBubbleDark
@@ -227,7 +232,7 @@ fun ChatDetailScreen(
     var isHoldRecording by remember { mutableStateOf(false) }
     var isTapRecording by remember { mutableStateOf(false) }
     var holdDragX by remember { mutableFloatStateOf(0f) }
-    var pendingVoiceCallTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var pendingCallTarget by remember { mutableStateOf<Pair<UserProfile, Boolean>?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -285,50 +290,64 @@ fun ChatDetailScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val pendingTarget = pendingVoiceCallTarget
-        pendingVoiceCallTarget = null
         if (granted) {
-            if (pendingTarget != null) {
-                ConnectroCallManager.startOutgoingCall(context, currentUser, pendingTarget, viewModel.chatId)
-            } else {
-                isHoldRecording = false
-                isTapRecording = true
-                voiceRecorder.start(scope).onFailure {
-                    isTapRecording = false
-                    mediaError = it.message
-                }
+            isHoldRecording = false
+            isTapRecording = true
+            voiceRecorder.start(scope).onFailure {
+                isTapRecording = false
+                mediaError = it.message
             }
         } else {
-            mediaError = if (pendingTarget != null) {
-                "Microphone permission is required to start voice calls."
-            } else {
-                "Microphone permission is required to record voice messages."
-            }
+            mediaError = "Microphone permission is required to record voice messages."
+        }
+    }
+
+    val callPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val pendingTarget = pendingCallTarget
+        pendingCallTarget = null
+        val micGranted = perms[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && pendingTarget != null) {
+            ConnectroCallManager.startOutgoingCall(
+                context = context,
+                currentUser = currentUser,
+                targetUser = pendingTarget.first,
+                chatId = viewModel.chatId,
+                isVideo = pendingTarget.second
+            )
+        } else if (!micGranted && pendingTarget != null) {
+            mediaError = "Microphone permission is required to start calls."
         }
     }
 
     val isGroup = chat?.let { ChatType.safeValueOf(it.type) == ChatType.GROUP } ?: false
     val peerUid = chat?.memberUids?.firstOrNull { it != currentUser.uid }
     val peerUser = peerUid?.let { memberProfiles[it] }
-    val peerStories = remember(allStories, peerUid) {
-        if (peerUid.isNullOrBlank()) emptyList()
+    val isPendingRequest = chat?.isPendingDirectRequest() == true
+    val isIncomingRequest = chat?.isIncomingRequestFor(currentUser.uid) == true
+    val isOutgoingRequest = chat?.isOutgoingRequestFrom(currentUser.uid) == true
+    val peerStories = remember(allStories, peerUid, isPendingRequest) {
+        if (peerUid.isNullOrBlank() || isPendingRequest) emptyList()
         else allStories.filter { it.userId == peerUid && !it.isExpired() }
     }
     val hasActiveStory = !isGroup && peerStories.isNotEmpty()
     val headerTitle = if (isGroup) {
-        chat?.title?.ifBlank { "Group Chat" } ?: "Group Chat"
+        chat?.title?.ifBlank { "Group Chat" } ?: ""
     } else {
-        peerUser?.displayName ?: "Chat"
+        peerUser?.displayName?.ifBlank {
+            peerUser.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
+        } ?: ""
     }
     val typingOthers = chat?.typingUids?.filter { it != currentUser.uid }.orEmpty()
 
     Scaffold(
         topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp), elevationAlpha = 0.96f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -370,9 +389,9 @@ fun ChatDetailScreen(
                         ) {
                             AvatarView(
                                 avatarData = if (isGroup) "" else (peerUser?.avatarData ?: ""),
-                                displayName = headerTitle,
+                                displayName = headerTitle.ifBlank { "C" },
                                 size = 44.dp,
-                                isOnline = !isGroup && (peerUser?.isActuallyOnline() == true),
+                                isOnline = !isGroup && !isPendingRequest && (peerUser?.isActuallyOnline() == true),
                                 hasStoryRing = hasActiveStory
                             )
                             if (hasActiveStory) {
@@ -398,15 +417,25 @@ fun ChatDetailScreen(
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            NameWithBadge(
-                                name = headerTitle,
-                                verified = !isGroup && (peerUser?.verified == true),
-                                textStyle = MaterialTheme.typography.titleMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 15.sp,
-                                    lineHeight = 19.sp
+                            if (headerTitle.isNotBlank()) {
+                                NameWithBadge(
+                                    name = headerTitle,
+                                    verified = !isGroup && (peerUser?.verified == true),
+                                    textStyle = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        lineHeight = 19.sp
+                                    )
                                 )
-                            )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .width(120.dp)
+                                        .height(15.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                )
+                            }
                             Spacer(Modifier.height(2.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -443,14 +472,17 @@ fun ChatDetailScreen(
                                 }
                                 Text(
                                     text = when {
+                                        isIncomingRequest -> "Message Request"
+                                        isOutgoingRequest -> "Request Pending"
                                         typingOthers.isNotEmpty() -> "typing..."
                                         isGroup -> "${chat?.memberUids?.size ?: 0} members"
                                         peerUser?.isActuallyOnline() == true -> "Online"
                                         peerUser?.lastSeenAt != null -> "Last seen ${formatTimestamp(peerUser.lastSeenAt)}"
-                                        else -> "Offline"
+                                        peerUser != null -> "Offline"
+                                        else -> ""
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (typingOthers.isNotEmpty() || (!isGroup && peerUser?.isActuallyOnline() == true)) {
+                                    color = if (typingOthers.isNotEmpty() || (!isGroup && !isPendingRequest && peerUser?.isActuallyOnline() == true)) {
                                         OnlineGreen
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -460,7 +492,7 @@ fun ChatDetailScreen(
                         }
                     }
 
-                    if (!isGroup && peerUser != null) {
+                    if (!isGroup && peerUser != null && !isPendingRequest) {
                         IconButton(
                             onClick = {
                                 mediaError = null
@@ -468,15 +500,37 @@ fun ChatDetailScreen(
                                     context, Manifest.permission.RECORD_AUDIO
                                 ) == PackageManager.PERMISSION_GRANTED
                                 if (hasMic) {
-                                    ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId)
+                                    ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId, isVideo = false)
                                 } else {
-                                    pendingVoiceCallTarget = peerUser
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    pendingCallTarget = peerUser to false
+                                    callPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                                 }
                             },
                             modifier = Modifier.testTag("chat_voice_call_button")
                         ) {
                             Icon(Icons.Filled.Call, contentDescription = "Voice call", tint = MaterialTheme.colorScheme.primary)
+                        }
+                        IconButton(
+                            onClick = {
+                                mediaError = null
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val hasCam = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic && hasCam) {
+                                    ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId, isVideo = true)
+                                } else {
+                                    pendingCallTarget = peerUser to true
+                                    callPermissionsLauncher.launch(
+                                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                    )
+                                }
+                            },
+                            modifier = Modifier.testTag("chat_video_call_button")
+                        ) {
+                            Icon(Icons.Filled.Videocam, contentDescription = "Video call", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                     IconButton(onClick = {
@@ -601,50 +655,69 @@ fun ChatDetailScreen(
                         }
                     )
                 } else {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .liquidGlass(RoundedCornerShape(28.dp), elevationAlpha = 0.96f)
                     ) {
-                        if (isHoldRecording && isRecording) {
-                            HoldToRecordAnimatedBar(
-                                durationMs = recordingDuration,
-                                amplitudes = liveAmplitudes,
-                                willCancel = willCancelHold,
-                                modifier = Modifier.weight(1f)
-                            )
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    imagePicker.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isHoldRecording && isRecording) {
+                                HoldToRecordAnimatedBar(
+                                    durationMs = recordingDuration,
+                                    amplitudes = liveAmplitudes,
+                                    willCancel = willCancelHold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        imagePicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("chat_pick_image_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Image,
+                                        contentDescription = "Send image",
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
-                                },
-                                modifier = Modifier.testTag("chat_pick_image_button")
-                            ) {
-                                Icon(Icons.Filled.Image, contentDescription = "Send image")
+                                }
+                                IconButton(
+                                    onClick = { filePicker.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.testTag("chat_pick_file_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.AttachFile,
+                                        contentDescription = "Attach file",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextField(
+                                    value = inputText,
+                                    onValueChange = {
+                                        inputText = it
+                                        viewModel.onTypingChanged(it)
+                                    },
+                                    placeholder = { Text("Message...") },
+                                    maxLines = 4,
+                                    colors = TextFieldDefaults.colors(
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("chat_message_input")
+                                )
                             }
-                            IconButton(
-                                onClick = { filePicker.launch(arrayOf("*/*")) },
-                                modifier = Modifier.testTag("chat_pick_file_button")
-                            ) {
-                                Icon(Icons.Filled.AttachFile, contentDescription = "Attach file")
-                            }
-                            OutlinedTextField(
-                                value = inputText,
-                                onValueChange = {
-                                    inputText = it
-                                    viewModel.onTypingChanged(it)
-                                },
-                                placeholder = { Text("Message...") },
-                                maxLines = 4,
-                                shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("chat_message_input")
-                            )
-                        }
                         Spacer(Modifier.width(6.dp))
                         if (inputText.isBlank()) {
                             val orbScale by animateFloatAsState(
@@ -760,12 +833,81 @@ fun ChatDetailScreen(
                 }
             }
         }
+    }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            if (isIncomingRequest && chat != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.94f)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text(
+                            text = "Message Request",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Accept to allow calls and keep chatting, or decline to remove this conversation.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.declineMessageRequest(onDeclined = onBack) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chat_decline_request_button")
+                            ) {
+                                Text("Decline")
+                            }
+                            Button(
+                                onClick = { viewModel.acceptMessageRequest(chat!!) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("chat_accept_request_button")
+                            ) {
+                                Text("Accept")
+                            }
+                        }
+                    }
+                }
+            } else if (isOutgoingRequest) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Message request sent — calls unlock once accepted.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+
             if (!networkStatus.isConnected || lowDataMode || networkStatus.isLowBandwidth) {
                 Surface(
                     color = if (!networkStatus.isConnected) {
@@ -836,6 +978,14 @@ fun ChatDetailScreen(
                         else msg.text.contains(searchQuery.trim(), ignoreCase = true) ||
                             msg.fileName.contains(searchQuery.trim(), ignoreCase = true)
                     }
+                    val lastSeenOutgoingMsgId = remember(filtered, currentUser.uid) {
+                        filtered.firstOrNull { msg ->
+                            msg.senderId == currentUser.uid &&
+                                !msg.deleted &&
+                                !msg.isPendingSync &&
+                                msg.seenBy.any { it != currentUser.uid }
+                        }?.id
+                    }
                     LazyColumn(
                         reverseLayout = true,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -845,11 +995,15 @@ fun ChatDetailScreen(
                         items(filtered, key = { it.id }) { msg ->
                             val isMine = msg.senderId == currentUser.uid
                             val senderProfile = memberProfiles[msg.senderId]
+                            val seenByPeerUid = msg.seenBy.firstOrNull { it != currentUser.uid }
+                            val seenPeerProfile = seenByPeerUid?.let { memberProfiles[it] } ?: peerUser
                             MessageBubble(
                                 message = msg,
                                 isMine = isMine,
                                 showSenderName = isGroup && !isMine,
                                 senderVerified = senderProfile?.verified ?: false,
+                                showSeenAvatar = isMine && msg.id == lastSeenOutgoingMsgId,
+                                seenPeerProfile = seenPeerProfile,
                                 isPlayingVoice = playingId == msg.id && isPlaying,
                                 voiceProgress = if (playingId == msg.id) playProgress else 0f,
                                 onTogglePlayVoice = {
@@ -1210,7 +1364,7 @@ fun ChatDetailScreen(
                                 val label = if (isGrp) {
                                     targetChat.title.ifBlank { "Group Chat" }
                                 } else {
-                                    otherProf?.displayName ?: "Direct Message"
+                                    otherProf?.displayName?.ifBlank { "@${otherProf.username}" } ?: "User"
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -1397,6 +1551,8 @@ private fun MessageBubble(
     isMine: Boolean,
     showSenderName: Boolean,
     senderVerified: Boolean,
+    showSeenAvatar: Boolean,
+    seenPeerProfile: UserProfile?,
     isPlayingVoice: Boolean,
     voiceProgress: Float,
     onTogglePlayVoice: () -> Unit,
@@ -1624,26 +1780,42 @@ private fun MessageBubble(
                         color = subColor
                     )
                     if (isMine) {
-                        Spacer(Modifier.width(4.dp))
+                        val isSeen = message.seenBy.any { it != message.senderId }
+                        val isDelivered = message.deliveredTo.any { it != message.senderId }
                         if (message.isPendingSync) {
+                            Spacer(Modifier.width(4.dp))
                             Icon(
                                 imageVector = Icons.Filled.Schedule,
                                 contentDescription = "Queued for sync",
                                 tint = subColor,
                                 modifier = Modifier.size(14.dp)
                             )
-                        } else {
-                            val isSeen = message.seenBy.any { it != message.senderId }
-                            val isDelivered = message.deliveredTo.any { it != message.senderId }
+                        } else if (!isSeen) {
+                            Spacer(Modifier.width(4.dp))
                             Icon(
-                                imageVector = if (isSeen || isDelivered) Icons.Filled.DoneAll else Icons.Filled.Done,
-                                contentDescription = if (isSeen) "Seen" else "Delivered",
-                                tint = if (isSeen) CyanPulse else subColor,
+                                imageVector = if (isDelivered) Icons.Filled.DoneAll else Icons.Filled.Done,
+                                contentDescription = if (isDelivered) "Delivered" else "Sent",
+                                tint = subColor,
                                 modifier = Modifier.size(14.dp)
                             )
                         }
                     }
                 }
+            }
+        }
+        if (isMine && showSeenAvatar) {
+            Spacer(Modifier.height(3.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.padding(end = 2.dp)
+            ) {
+                AvatarView(
+                    avatarData = seenPeerProfile?.avatarData ?: "",
+                    displayName = seenPeerProfile?.displayName?.ifBlank { "S" } ?: "S",
+                    size = 16.dp,
+                    modifier = Modifier.testTag("seen_avatar_${message.id}")
+                )
             }
         }
     }

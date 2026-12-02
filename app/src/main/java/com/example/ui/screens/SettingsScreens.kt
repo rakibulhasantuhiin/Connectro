@@ -156,7 +156,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Instant Heads-Up & Shade Reply", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Keep real-time notifications active for messages & follows",
+                            "Receive heads-up message & call alerts with direct reply in the shade",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

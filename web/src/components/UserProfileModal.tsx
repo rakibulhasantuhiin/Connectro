@@ -8,6 +8,7 @@ import {
   Phone,
   UserCheck,
   UserPlus,
+  Video,
   X
 } from 'lucide-react';
 import {
@@ -35,7 +36,7 @@ export const UserProfileModal: React.FC<{
   currentUser: UserProfile;
   onClose: () => void;
   onOpenChat: (chatId: string) => void;
-  onStartCall: (targetUser: UserProfile) => void;
+  onStartCall: (targetUser: UserProfile, isVideo?: boolean) => void;
 }> = ({ targetUid, currentUser, onClose, onOpenChat, onStartCall }) => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [relationship, setRelationship] = useState<'FOLLOWING' | 'REQUESTED' | 'NONE'>('NONE');
@@ -178,142 +179,188 @@ export const UserProfileModal: React.FC<{
           <LoadingSpinner label="Loading profile..." />
         ) : !profile ? (
           <ErrorAlert message={error || 'Profile not found.'} />
-        ) : (
-          <div className="flex flex-col items-center text-center pt-2">
-            <AvatarView
-              avatarData={profile.avatarData}
-              displayName={profile.displayName}
-              size="xl"
-              isOnline={isActuallyOnline(profile)}
-            />
+        ) : (() => {
+          const canViewFull =
+            profile.accountPrivacy !== 'PRIVATE' || isMe || relationship === 'FOLLOWING';
+          return (
+            <div className="flex flex-col items-center text-center pt-2">
+              <AvatarView
+                avatarData={profile.avatarData}
+                displayName={profile.displayName}
+                size="xl"
+                isOnline={canViewFull && isActuallyOnline(profile)}
+              />
 
-            <h2 className="mt-3 text-xl font-bold text-center max-w-full px-2">
-              <NameWithBadge name={profile.displayName} verified={profile.verified} badgeSize={18} />
-            </h2>
-            <div className="text-sm text-[var(--text-secondary)]">@{profile.username || 'user'}</div>
-            <div
-              className={`text-xs font-medium mt-1 ${
-                isActuallyOnline(profile) ? 'text-[#22C55E]' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              {isActuallyOnline(profile)
-                ? 'Online now'
-                : profile.lastSeenAt
-                ? `Last seen ${formatTimestamp(profile.lastSeenAt)}`
-                : 'Offline'}
-            </div>
+              <h2 className="mt-3 text-xl font-bold text-center max-w-full px-2">
+                <NameWithBadge name={profile.displayName} verified={profile.verified} badgeSize={18} />
+              </h2>
+              <div className="text-sm text-[var(--text-secondary)]">@{profile.username || 'user'}</div>
+              {canViewFull && (
+                <div
+                  className={`text-xs font-medium mt-1 ${
+                    isActuallyOnline(profile) ? 'text-[#22C55E]' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {isActuallyOnline(profile)
+                    ? 'Online now'
+                    : profile.lastSeenAt
+                    ? `Last seen ${formatTimestamp(profile.lastSeenAt)}`
+                    : 'Offline'}
+                </div>
+              )}
 
-            {profile.bio && (
-              <p className="mt-3 text-sm text-[var(--text-primary)]/90 bg-[var(--bg-surface-variant)]/50 px-4 py-2.5 rounded-2xl w-full">
-                {profile.bio}
-              </p>
-            )}
+              {canViewFull ? (
+                <>
+                  {profile.bio && (
+                    <p className="mt-3 text-sm text-[var(--text-primary)]/90 bg-[var(--bg-surface-variant)]/50 px-4 py-2.5 rounded-2xl w-full">
+                      {profile.bio}
+                    </p>
+                  )}
 
-            <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1E6FFF]/10 text-[#1E6FFF] text-xs font-semibold">
-              <Cake size={14} />
-              <span>Born {formatBirthDate(profile)}</span>
-            </div>
+                  <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1E6FFF]/10 text-[#1E6FFF] text-xs font-semibold">
+                    <Cake size={14} />
+                    <span>Born {formatBirthDate(profile)}</span>
+                  </div>
+                </>
+              ) : (
+                <div className="mt-4 w-full p-3.5 rounded-2xl bg-[var(--bg-surface-variant)]/55 border border-[var(--border-subtle)] flex items-center gap-3 text-left">
+                  <div className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] flex items-center justify-center shrink-0">
+                    <Lock size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold">This Account is Private</div>
+                    <div className="text-[11px] text-[var(--text-secondary)]">
+                      Follow to see bio, details, stories &amp; calls, or send a Message Request.
+                    </div>
+                  </div>
+                </div>
+              )}
 
-            {profile.accountPrivacy === 'PRIVATE' && (
-              <div className="mt-2 inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">
-                <Lock size={12} />
-                <span>Private Account</span>
+              {profile.accountPrivacy === 'PRIVATE' && (
+                <div className="mt-2 inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">
+                  <Lock size={12} />
+                  <span>Private Account</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 w-full mt-5">
+                <button
+                  type="button"
+                  disabled={!canViewFull}
+                  onClick={() => canViewFull && openList('FOLLOWERS')}
+                  className={`p-3 rounded-2xl bg-[var(--bg-surface-variant)]/60 transition ${
+                    canViewFull ? 'hover:bg-[var(--bg-surface-variant)] cursor-pointer' : 'opacity-80 cursor-default'
+                  }`}
+                >
+                  <div className="text-lg font-bold">{profile.followersCount}</div>
+                  <div className="text-xs text-[var(--text-secondary)]">Followers</div>
+                </button>
+                <button
+                  type="button"
+                  disabled={!canViewFull}
+                  onClick={() => canViewFull && openList('FOLLOWING')}
+                  className={`p-3 rounded-2xl bg-[var(--bg-surface-variant)]/60 transition ${
+                    canViewFull ? 'hover:bg-[var(--bg-surface-variant)] cursor-pointer' : 'opacity-80 cursor-default'
+                  }`}
+                >
+                  <div className="text-lg font-bold">{profile.followingCount}</div>
+                  <div className="text-xs text-[var(--text-secondary)]">Following</div>
+                </button>
               </div>
-            )}
 
-            <div className="grid grid-cols-2 gap-3 w-full mt-5">
-              <button
-                type="button"
-                onClick={() => openList('FOLLOWERS')}
-                className="p-3 rounded-2xl bg-[var(--bg-surface-variant)]/60 hover:bg-[var(--bg-surface-variant)] transition cursor-pointer"
-              >
-                <div className="text-lg font-bold">{profile.followersCount}</div>
-                <div className="text-xs text-[var(--text-secondary)]">Followers</div>
-              </button>
-              <button
-                type="button"
-                onClick={() => openList('FOLLOWING')}
-                className="p-3 rounded-2xl bg-[var(--bg-surface-variant)]/60 hover:bg-[var(--bg-surface-variant)] transition cursor-pointer"
-              >
-                <div className="text-lg font-bold">{profile.followingCount}</div>
-                <div className="text-xs text-[var(--text-secondary)]">Following</div>
-              </button>
-            </div>
+              {!isMe && (
+                <>
+                  <div className={`grid gap-2 w-full mt-4 ${canViewFull ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleFollowToggle}
+                      className={`py-2.5 px-2 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        relationship === 'FOLLOWING'
+                          ? 'bg-[var(--bg-surface-variant)] text-[var(--text-primary)]'
+                          : relationship === 'REQUESTED'
+                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                          : 'bg-[#1E6FFF] text-white'
+                      }`}
+                    >
+                      {relationship === 'FOLLOWING' ? (
+                        <>
+                          <UserCheck size={15} />
+                          <span>Following</span>
+                        </>
+                      ) : relationship === 'REQUESTED' ? (
+                        <span>Requested</span>
+                      ) : (
+                        <>
+                          <UserPlus size={15} />
+                          <span>{profile.accountPrivacy === 'PRIVATE' ? 'Request' : 'Follow'}</span>
+                        </>
+                      )}
+                    </button>
 
-            {!isMe && (
-              <>
-                <div className="grid grid-cols-3 gap-2 w-full mt-4">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleFollowToggle}
-                    className={`py-2.5 px-2 rounded-xl font-semibold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                      relationship === 'FOLLOWING'
-                        ? 'bg-[var(--bg-surface-variant)] text-[var(--text-primary)]'
-                        : relationship === 'REQUESTED'
-                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                        : 'bg-[#1E6FFF] text-white'
-                    }`}
-                  >
-                    {relationship === 'FOLLOWING' ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleMessage}
+                      className="py-2.5 px-2 rounded-xl bg-[#00C2A8]/15 text-[#00A892] dark:text-[#66E8D6] font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-[#00C2A8]/25 transition cursor-pointer"
+                    >
+                      <MessageCircle size={15} />
+                      <span>{canViewFull ? 'Message' : 'Msg Request'}</span>
+                    </button>
+
+                    {canViewFull && (
                       <>
-                        <UserCheck size={15} />
-                        <span>Following</span>
-                      </>
-                    ) : relationship === 'REQUESTED' ? (
-                      <span>Requested</span>
-                    ) : (
-                      <>
-                        <UserPlus size={15} />
-                        <span>Follow</span>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            onClose();
+                            onStartCall(profile, false);
+                          }}
+                          className="py-2.5 px-2 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-500/25 transition cursor-pointer"
+                          title="Voice Call"
+                        >
+                          <Phone size={15} />
+                          <span>Call</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            onClose();
+                            onStartCall(profile, true);
+                          }}
+                          className="py-2.5 px-2 rounded-xl bg-[#1E6FFF]/15 text-[#1E6FFF] dark:text-[#66A3FF] font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-[#1E6FFF]/25 transition cursor-pointer"
+                          title="Video Call"
+                        >
+                          <Video size={15} />
+                          <span>Video</span>
+                        </button>
                       </>
                     )}
-                  </button>
+                  </div>
 
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleMessage}
-                    className="py-2.5 px-2 rounded-xl bg-[#00C2A8]/15 text-[#00A892] dark:text-[#66E8D6] font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-[#00C2A8]/25 transition cursor-pointer"
-                  >
-                    <MessageCircle size={15} />
-                    <span>Message</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      onClose();
-                      onStartCall(profile);
-                    }}
-                    className="py-2.5 px-2 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-semibold text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-500/25 transition cursor-pointer"
-                  >
-                    <Phone size={15} />
-                    <span>Call</span>
-                  </button>
-                </div>
-
-                <div className="flex gap-3 mt-4 text-xs">
-                  <button
-                    type="button"
-                    onClick={handleBlock}
-                    className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
-                  >
-                    <Ban size={13} />
-                    <span>Block User</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowReport(!showReport)}
-                    className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:underline cursor-pointer"
-                  >
-                    <Flag size={13} />
-                    <span>Report</span>
-                  </button>
-                </div>
-              </>
-            )}
+                  <div className="flex gap-3 mt-4 text-xs">
+                    <button
+                      type="button"
+                      onClick={handleBlock}
+                      className="inline-flex items-center gap-1 text-red-500 hover:underline cursor-pointer"
+                    >
+                      <Ban size={13} />
+                      <span>Block User</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowReport(!showReport)}
+                      className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:underline cursor-pointer"
+                    >
+                      <Flag size={13} />
+                      <span>Report</span>
+                    </button>
+                  </div>
+                </>
+              )}
 
             {showReport && (
               <form onSubmit={handleReportSubmit} className="w-full mt-4 p-3 rounded-2xl bg-[var(--bg-surface-variant)]/50 text-left space-y-2">
@@ -382,8 +429,9 @@ export const UserProfileModal: React.FC<{
                 )}
               </div>
             )}
-          </div>
-        )}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

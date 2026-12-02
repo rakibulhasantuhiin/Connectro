@@ -1,8 +1,10 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
+import com.example.data.LocalCacheStore
 import com.example.data.StoryRepository
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -26,19 +29,35 @@ class ChatListViewModel(
     private val chatRepo: ChatRepository,
     private val userRepo: UserRepository,
     private val storyRepo: StoryRepository,
-    private val currentUserId: String
+    private val currentUserId: String,
+    appContext: Context? = null
 ) : ViewModel() {
 
+    private val localCache = appContext?.let { LocalCacheStore(it, currentUserId) }
+    private val initialCachedChats = localCache?.loadChats().orEmpty()
+    private val initialCachedMembers = localCache?.loadChatMembers().orEmpty()
+    private val initialCachedProfiles = localCache?.loadProfiles().orEmpty()
+
     val chatsState: StateFlow<UiState<List<Chat>>> = chatRepo.observeChats(currentUserId)
+        .onEach { chats -> localCache?.saveChats(chats) }
         .map<List<Chat>, UiState<List<Chat>>> { UiState.Success(it) }
         .catch { error ->
-            emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load chats")))
+            if (initialCachedChats.isNotEmpty()) {
+                emit(UiState.Success(initialCachedChats))
+            } else {
+                emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load chats")))
+            }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            if (initialCachedChats.isNotEmpty()) UiState.Success(initialCachedChats) else UiState.Loading
+        )
 
     val chatMembersMap: StateFlow<Map<String, ChatMember>> = chatRepo.observeChatMembers(currentUserId)
-        .catch { emit(emptyMap()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
+        .onEach { members -> localCache?.saveChatMembers(members) }
+        .catch { emit(initialCachedMembers) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedMembers)
 
     private val _followedPrivateStories = MutableStateFlow<List<Story>>(emptyList())
 
@@ -55,7 +74,7 @@ class ChatListViewModel(
         emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load stories")))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
-    private val _peerProfiles = MutableStateFlow<Map<String, UserProfile>>(emptyMap())
+    private val _peerProfiles = MutableStateFlow<Map<String, UserProfile>>(initialCachedProfiles)
     val peerProfiles: StateFlow<Map<String, UserProfile>> = _peerProfiles.asStateFlow()
 
     private val _searchQuery = MutableStateFlow("")
@@ -71,9 +90,14 @@ class ChatListViewModel(
                 if (state is UiState.Success) {
                     val neededIds = state.data.flatMap { it.memberUids }.distinct()
                     val missing = neededIds.filter { !_peerProfiles.value.containsKey(it) }
-                    if (missing.isNotEmpty()) {
-                        val loaded = userRepo.getUsersByIds(missing)
-                        _peerProfiles.value = _peerProfiles.value + loaded
+                    val refreshIds = if (missing.isNotEmpty()) missing else neededIds.take(25)
+                    if (refreshIds.isNotEmpty()) {
+                        val loaded = userRepo.getUsersByIds(refreshIds)
+                        if (loaded.isNotEmpty()) {
+                            val merged = _peerProfiles.value + loaded
+                            _peerProfiles.value = merged
+                            localCache?.saveProfiles(merged)
+                        }
                     }
                 }
             }
@@ -158,6 +182,18 @@ class ChatListViewModel(
     fun startDirectChat(otherUid: String, onResult: (Result<String>) -> Unit) {
         viewModelScope.launch {
             onResult(chatRepo.getOrCreateDirectChat(otherUid))
+        }
+    }
+
+    fun acceptMessageRequest(chat: Chat, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            onResult(chatRepo.acceptMessageRequest(chat.id, chat.memberUids))
+        }
+    }
+
+    fun declineMessageRequest(chatId: String, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            onResult(chatRepo.declineMessageRequest(chatId))
         }
     }
 

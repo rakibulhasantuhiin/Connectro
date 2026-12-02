@@ -21,6 +21,12 @@ export interface WebCallState {
   peerAvatar: string;
   peerVerified: boolean;
   isIncoming: boolean;
+  isVideo: boolean;
+  isVideoOn: boolean;
+  hasLocalVideo: boolean;
+  hasRemoteVideo: boolean;
+  streamRevision: number;
+  facingMode: 'user' | 'environment';
   status: CallStatus;
   offerSdp: string;
   connectedAtMs: number | null;
@@ -32,13 +38,20 @@ export interface WebCallState {
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' }
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:stun4.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.services.mozilla.com:3478' }
 ];
 
 export class WebCallController {
   private pc: RTCPeerConnection | null = null;
   private localStream: MediaStream | null = null;
+  private remoteStream: MediaStream | null = null;
   private remoteAudio: HTMLAudioElement | null = null;
+  private facingMode: 'user' | 'environment' = 'user';
   private callDocUnsub: Unsubscribe | null = null;
   private candidatesUnsub: Unsubscribe | null = null;
   private incomingUnsub: Unsubscribe | null = null;
@@ -74,6 +87,7 @@ export class WebCallController {
         if (this.state && (this.state.status === 'RINGING' || this.state.status === 'ACCEPTED')) continue;
 
         this.handledCalls.add(call.callId);
+        const isVideo = /\bm=video\b/i.test(call.offerSdp || '');
         this.emit({
           callId: call.callId,
           chatId: call.chatId || '',
@@ -83,6 +97,12 @@ export class WebCallController {
           peerAvatar: call.callerAvatar || '',
           peerVerified: Boolean(call.callerVerified),
           isIncoming: true,
+          isVideo,
+          isVideoOn: isVideo,
+          hasLocalVideo: false,
+          hasRemoteVideo: false,
+          streamRevision: 0,
+          facingMode: 'user',
           status: 'RINGING',
           offerSdp: call.offerSdp || '',
           connectedAtMs: null,
@@ -94,7 +114,7 @@ export class WebCallController {
         this.startRingtone();
         this.attachSignaling(call.callId, myUid, true);
         this.startRingTimeout(call.callId, false);
-        this.showBrowserCallNotification(call);
+        this.showBrowserCallNotification(call, isVideo);
         break;
       }
     });
@@ -106,7 +126,12 @@ export class WebCallController {
     this.cleanup();
   }
 
-  async startOutgoingCall(currentUser: UserProfile, targetUser: UserProfile, chatId = ''): Promise<void> {
+  async startOutgoingCall(
+    currentUser: UserProfile,
+    targetUser: UserProfile,
+    chatId = '',
+    isVideo = false
+  ): Promise<void> {
     if (this.state && (this.state.status === 'RINGING' || this.state.status === 'ACCEPTED')) {
       this.emit({ ...this.state, isMinimized: false });
       return;
@@ -130,6 +155,12 @@ export class WebCallController {
       peerAvatar: targetUser.avatarData || '',
       peerVerified: targetUser.verified,
       isIncoming: false,
+      isVideo,
+      isVideoOn: isVideo,
+      hasLocalVideo: false,
+      hasRemoteVideo: false,
+      streamRevision: 0,
+      facingMode: 'user',
       status: 'RINGING',
       offerSdp: '',
       connectedAtMs: null,
@@ -140,8 +171,11 @@ export class WebCallController {
     });
 
     try {
-      await this.initPeerConnection(callId, currentUser.uid);
-      const offer = await this.pc!.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
+      await this.initPeerConnection(callId, currentUser.uid, isVideo);
+      const offer = await this.pc!.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: isVideo
+      });
       await this.pc!.setLocalDescription(offer);
 
       const payload: Record<string, unknown> = {
@@ -169,7 +203,7 @@ export class WebCallController {
       this.startRingTimeout(callId, true);
       this.startOutgoingTone('ringing');
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Microphone or call setup failed';
+      const msg = e instanceof Error ? e.message : 'Microphone or camera setup failed';
       if (this.state) this.emit({ ...this.state, errorMessage: msg });
       setTimeout(() => this.cleanup(), 1800);
     }
@@ -185,7 +219,7 @@ export class WebCallController {
     this.emit({ ...s, status: 'ACCEPTED', isMinimized: false, errorMessage: null });
 
     try {
-      await this.initPeerConnection(s.callId, myUid);
+      await this.initPeerConnection(s.callId, myUid, s.isVideo);
       await this.pc!.setRemoteDescription({ type: 'offer', sdp: s.offerSdp });
       this.remoteDescriptionReady = true;
       await this.flushPendingCandidates();
@@ -251,18 +285,71 @@ export class WebCallController {
   }
 
   getRemoteStream(): MediaStream | null {
-    if (this.remoteAudio && this.remoteAudio.srcObject instanceof MediaStream) {
-      return this.remoteAudio.srcObject;
-    }
-    return null;
+    return this.remoteStream;
   }
 
-  toggleVideo(enabled: boolean): void {
+  toggleVideo(enabled?: boolean): void {
+    if (!this.state || !this.state.isVideo) return;
+    const next = typeof enabled === 'boolean' ? enabled : !this.state.isVideoOn;
     if (this.localStream) {
       this.localStream.getVideoTracks().forEach((t) => {
-        t.enabled = enabled;
+        t.enabled = next;
       });
     }
+    this.emit({
+      ...this.state,
+      isVideoOn: next,
+      streamRevision: this.state.streamRevision + 1
+    });
+  }
+
+  async switchCamera(): Promise<void> {
+    if (!this.state || !this.state.isVideo || !this.pc) return;
+    const nextFacing: 'user' | 'environment' =
+      this.facingMode === 'user' ? 'environment' : 'user';
+    try {
+      const camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: nextFacing },
+          width: { ideal: 960, max: 1280 },
+          height: { ideal: 540, max: 720 },
+          frameRate: { ideal: 24, max: 30 }
+        },
+        audio: false
+      });
+      const newTrack = camStream.getVideoTracks()[0];
+      if (!newTrack) return;
+      newTrack.enabled = this.state.isVideoOn;
+
+      const sender = this.pc.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(newTrack);
+      } else if (this.localStream) {
+        this.pc.addTrack(newTrack, this.localStream);
+      }
+
+      if (this.localStream) {
+        this.localStream.getVideoTracks().forEach((oldTrack) => {
+          this.localStream?.removeTrack(oldTrack);
+          try {
+            oldTrack.stop();
+          } catch {}
+        });
+        this.localStream.addTrack(newTrack);
+      } else {
+        this.localStream = camStream;
+      }
+
+      this.facingMode = nextFacing;
+      if (this.state) {
+        this.emit({
+          ...this.state,
+          facingMode: nextFacing,
+          hasLocalVideo: true,
+          streamRevision: this.state.streamRevision + 1
+        });
+      }
+    } catch {}
   }
 
   setMinimized(minimized: boolean): void {
@@ -270,27 +357,98 @@ export class WebCallController {
     this.emit({ ...this.state, isMinimized: minimized });
   }
 
-  private async initPeerConnection(callId: string, myUid: string): Promise<void> {
+  private async initPeerConnection(callId: string, myUid: string, isVideo: boolean): Promise<void> {
     this.remoteDescriptionReady = false;
     this.pendingRemoteCandidates = [];
-    this.localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      video: false
-    });
+    this.facingMode = 'user';
+    this.remoteStream = new MediaStream();
 
-    const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+    const audioConstraints: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true
+    };
+
+    let needsRecvOnlyVideoTransceiver = false;
+    if (isVideo) {
+      try {
+        this.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: {
+            facingMode: 'user',
+            width: { ideal: 960, max: 1280 },
+            height: { ideal: 540, max: 720 },
+            frameRate: { ideal: 24, max: 30 }
+          }
+        });
+      } catch {
+        this.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: false
+        });
+        needsRecvOnlyVideoTransceiver = true;
+      }
+    } else {
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: false
+      });
+    }
+
+    const pc = new RTCPeerConnection({
+      iceServers: ICE_SERVERS,
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require',
+      iceCandidatePoolSize: 5
+    });
     this.pc = pc;
 
     this.localStream.getTracks().forEach((track) => pc.addTrack(track, this.localStream!));
+    if (needsRecvOnlyVideoTransceiver && !this.state?.isIncoming) {
+      pc.addTransceiver('video', { direction: 'recvonly' });
+    }
+
+    if (this.state) {
+      const videoTracks = this.localStream.getVideoTracks();
+      this.emit({
+        ...this.state,
+        hasLocalVideo: videoTracks.length > 0,
+        isVideoOn: videoTracks.length > 0 && videoTracks.some((t) => t.enabled),
+        streamRevision: this.state.streamRevision + 1
+      });
+    }
 
     pc.ontrack = (event) => {
-      const [remoteStream] = event.streams;
+      if (!this.remoteStream) {
+        this.remoteStream = new MediaStream();
+      }
+      if (event.streams && event.streams[0]) {
+        event.streams[0].getTracks().forEach((track) => {
+          if (!this.remoteStream!.getTracks().some((t) => t.id === track.id)) {
+            this.remoteStream!.addTrack(track);
+          }
+        });
+      } else if (event.track) {
+        if (!this.remoteStream.getTracks().some((t) => t.id === event.track.id)) {
+          this.remoteStream.addTrack(event.track);
+        }
+      }
+
       if (!this.remoteAudio) {
         this.remoteAudio = new Audio();
         this.remoteAudio.autoplay = true;
       }
-      this.remoteAudio.srcObject = remoteStream;
+      this.remoteAudio.srcObject = this.remoteStream;
+      this.remoteAudio.muted = Boolean(this.state?.isSpeakerMuted);
       this.remoteAudio.play().catch(() => {});
+
+      if (this.state) {
+        this.emit({
+          ...this.state,
+          hasRemoteVideo: this.remoteStream.getVideoTracks().length > 0,
+          streamRevision: this.state.streamRevision + 1
+        });
+      }
     };
 
     pc.onicecandidate = (event) => {
@@ -308,6 +466,10 @@ export class WebCallController {
     pc.oniceconnectionstatechange = () => {
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         this.markConnected();
+      } else if (pc.iceConnectionState === 'disconnected') {
+        try {
+          pc.restartIce?.();
+        } catch {}
       } else if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
         this.endCall();
       }
@@ -393,16 +555,17 @@ export class WebCallController {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!this.ringCtx) this.ringCtx = new AudioCtx();
         const ctx = this.ringCtx;
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
         const now = ctx.currentTime;
         const osc1 = ctx.createOscillator();
         const osc2 = ctx.createOscillator();
         const gain = ctx.createGain();
         osc1.type = 'sine';
         osc2.type = 'sine';
-        osc1.frequency.setValueAtTime(440, now);
-        osc2.frequency.setValueAtTime(554.37, now);
+        osc1.frequency.setValueAtTime(523.25, now);
+        osc2.frequency.setValueAtTime(659.25, now);
         gain.gain.setValueAtTime(0.001, now);
-        gain.gain.exponentialRampToValueAtTime(0.08, now + 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.09, now + 0.08);
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
         osc1.connect(gain);
         osc2.connect(gain);
@@ -438,6 +601,7 @@ export class WebCallController {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!this.outgoingCtx) this.outgoingCtx = new AudioCtx();
         const ctx = this.outgoingCtx;
+        if (ctx.state === 'suspended') ctx.resume().catch(() => {});
         const now = ctx.currentTime;
         const osc1 = ctx.createOscillator();
         const osc2 = ctx.createOscillator();
@@ -453,7 +617,7 @@ export class WebCallController {
         }
         gain.gain.setValueAtTime(0.001, now);
         gain.gain.exponentialRampToValueAtTime(0.06, now + 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
 
         osc1.connect(gain);
         osc2.connect(gain);
@@ -465,7 +629,7 @@ export class WebCallController {
       } catch {}
     };
     playTone();
-    this.outgoingIntervalId = window.setInterval(playTone, 3500);
+    this.outgoingIntervalId = window.setInterval(playTone, 3200);
   }
 
   private stopOutgoingTone() {
@@ -479,14 +643,17 @@ export class WebCallController {
     this.outgoingCtx = null;
   }
 
-  private showBrowserCallNotification(call: VoiceCall): void {
+  private showBrowserCallNotification(call: VoiceCall, isVideo: boolean): void {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
       try {
-        new Notification(`Incoming Connectro Voice Call`, {
-          body: `${call.callerName} is calling you...`,
-          icon: '/assets/img_connectro_icon_fg.jpg',
-          tag: `call_${call.callId}`
-        });
+        new Notification(
+          isVideo ? 'Incoming Connectro Video Call' : 'Incoming Connectro Voice Call',
+          {
+            body: `${call.callerName} is ${isVideo ? 'video ' : ''}calling you...`,
+            icon: '/assets/img_connectro_icon_fg.jpg',
+            tag: `call_${call.callId}`
+          }
+        );
       } catch {}
     }
   }
@@ -505,11 +672,13 @@ export class WebCallController {
     this.seenCandidates.clear();
     this.pendingRemoteCandidates = [];
     this.remoteDescriptionReady = false;
+    this.facingMode = 'user';
 
     try {
       this.localStream?.getTracks().forEach((t) => t.stop());
     } catch {}
     this.localStream = null;
+    this.remoteStream = null;
     try {
       this.pc?.close();
     } catch {}

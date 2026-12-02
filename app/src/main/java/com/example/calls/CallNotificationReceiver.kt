@@ -18,11 +18,16 @@ class CallNotificationReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             ACTION_ANSWER -> {
+                val isVideo = ConnectroCallManager.activeCall.value?.isVideo == true
                 val hasMic = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-                if (hasMic) {
+                val hasCamera = !isVideo || ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic && hasCamera) {
                     ConnectroCallManager.acceptIncomingCall(context.applicationContext)
                     ConnectroCallManager.openCallActivity(context.applicationContext, autoAccept = false)
                 } else {

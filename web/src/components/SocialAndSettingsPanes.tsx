@@ -174,13 +174,13 @@ export const PeoplePane: React.FC<{
               {users.map((u) => (
                 <div
                   key={u.uid}
-                  className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-3 hover:border-[#1E6FFF]/50 transition"
+                  className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3 hover:border-[#1E6FFF]/50 transition"
                 >
                   <AvatarView
                     avatarData={u.avatarData}
                     displayName={u.displayName}
                     size="md"
-                    isOnline={isActuallyOnline(u)}
+                    isOnline={u.accountPrivacy !== 'PRIVATE' && isActuallyOnline(u)}
                     onClick={() => onOpenUserProfile(u.uid)}
                   />
                   <button
@@ -194,8 +194,9 @@ export const PeoplePane: React.FC<{
                       className="font-bold text-sm block"
                       badgeSize={14}
                     />
-                    <div className="text-xs text-[var(--text-secondary)] truncate">
-                      @{u.username} &bull; {u.followersCount} followers
+                    <div className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1">
+                      <span>@{u.username} &bull; {u.followersCount} followers</span>
+                      {u.accountPrivacy === 'PRIVATE' && <Lock size={11} className="shrink-0" />}
                     </div>
                   </button>
                   <button
@@ -209,7 +210,7 @@ export const PeoplePane: React.FC<{
                       }
                     }}
                     className="p-2.5 rounded-xl bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 cursor-pointer"
-                    title="Message"
+                    title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
                   >
                     <MessageCircle size={18} />
                   </button>
@@ -228,7 +229,7 @@ export const PeoplePane: React.FC<{
             requests.map((req) => (
               <div
                 key={req.id}
-                className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-3"
+                className="p-4 rounded-2xl liquid-glass flex items-center gap-3"
               >
                 <AvatarView avatarData={req.fromAvatar} displayName={req.fromName} size="md" />
                 <div className="flex-1 min-w-0">
@@ -341,7 +342,7 @@ export const SettingsAndProfilePane: React.FC<{
     <div className="h-full overflow-y-auto bg-[var(--bg-app)] p-4 sm:p-6">
       <div className="max-w-2xl mx-auto space-y-5 pb-8">
         {/* Profile Card */}
-        <div className="p-6 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-col sm:flex-row items-center gap-5">
+        <div className="p-6 rounded-3xl liquid-glass flex flex-col sm:flex-row items-center gap-5">
           <AvatarView
             avatarData={currentUser.avatarData}
             displayName={currentUser.displayName}

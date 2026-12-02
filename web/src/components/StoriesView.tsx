@@ -30,6 +30,7 @@ import {
   type StoryMediaType,
   type StoryView,
   type UserProfile,
+  formatStoryTimestamp,
   formatTimestamp
 } from '../types/models';
 import { AvatarView, ErrorAlert, NameWithBadge } from './CommonUi';
@@ -565,8 +566,11 @@ export const StoryViewerModal: React.FC<{
   onClose: () => void;
 }> = ({ stories, currentUser, onClose }) => {
   const [index, setIndex] = useState(0);
+  const [progressPct, setProgressPct] = useState(0);
+  const [holdingPause, setHoldingPause] = useState(false);
   const [viewers, setViewers] = useState<StoryView[] | null>(null);
   const story = stories[index];
+  const elapsedRef = useRef(0);
 
   useEffect(() => {
     if (!story) return;
@@ -574,27 +578,51 @@ export const StoryViewerModal: React.FC<{
   }, [story, currentUser]);
 
   useEffect(() => {
-    if (!story || viewers) return;
-    const t = setTimeout(() => {
-      if (index < stories.length - 1) setIndex((i) => i + 1);
-      else onClose();
-    }, 6000);
-    return () => clearTimeout(t);
-  }, [index, stories.length, story, viewers, onClose]);
+    elapsedRef.current = 0;
+    setProgressPct(0);
+  }, [story?.id]);
+
+  useEffect(() => {
+    if (!story) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const totalMs = 15_000;
+
+    const tick = (now: number) => {
+      const dt = Math.min(100, Math.max(0, now - lastTs));
+      lastTs = now;
+      if (!viewers && !holdingPause) {
+        elapsedRef.current += dt;
+        const pct = Math.min(100, (elapsedRef.current / totalMs) * 100);
+        setProgressPct(pct);
+        if (elapsedRef.current >= totalMs) {
+          if (index < stories.length - 1) setIndex((i) => i + 1);
+          else onClose();
+          return;
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [index, stories.length, story, viewers, holdingPause, onClose]);
 
   if (!story) return null;
   const isMine = story.userId === currentUser.uid;
 
   return (
     <div className="fixed inset-0 z-50 bg-black text-white flex flex-col">
-      <div className="p-3 space-y-2.5 bg-gradient-to-b from-black/80 to-transparent z-10">
+      {/* Clean Top Bar ABOVE the story media frame (no name overlay over photo) */}
+      <div className="p-3 space-y-2.5 bg-black z-10 shrink-0">
         <div className="flex gap-1">
           {stories.map((s, idx) => (
             <div key={s.id} className="flex-1 h-1 rounded-full bg-white/30 overflow-hidden">
               <div
-                className={`h-full bg-white transition-all ${
-                  idx < index ? 'w-full' : idx === index ? 'w-full animate-pulse' : 'w-0'
-                }`}
+                style={{
+                  width: idx < index ? '100%' : idx === index ? `${progressPct}%` : '0%'
+                }}
+                className="h-full bg-white"
               />
             </div>
           ))}
@@ -603,14 +631,8 @@ export const StoryViewerModal: React.FC<{
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <AvatarView avatarData={story.authorAvatar} displayName={story.authorName} size="sm" />
-            <div className="min-w-0">
-              <NameWithBadge
-                name={story.authorName}
-                verified={story.authorVerified}
-                className="text-sm font-bold block"
-                badgeSize={14}
-              />
-              <div className="text-[11px] text-white/75">{formatTimestamp(story.createdAt)}</div>
+            <div className="text-xs font-medium text-white/85">
+              {formatStoryTimestamp(story.createdAt)}
             </div>
           </div>
 
@@ -651,7 +673,12 @@ export const StoryViewerModal: React.FC<{
         </div>
       </div>
 
-      <div className="flex-1 relative flex items-center justify-center overflow-hidden">
+      <div
+        onPointerDown={() => setHoldingPause(true)}
+        onPointerUp={() => setHoldingPause(false)}
+        onPointerCancel={() => setHoldingPause(false)}
+        className="flex-1 relative flex items-center justify-center overflow-hidden select-none"
+      >
         {story.mediaType === 'VIDEO' ? (
           <video src={story.mediaData} controls autoPlay className="max-h-full max-w-full" />
         ) : (

@@ -26,6 +26,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,9 +46,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,9 +59,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,10 +75,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import com.example.model.CallStatus
 import com.example.ui.components.AvatarView
 import com.example.ui.components.NameWithBadge
@@ -81,6 +88,10 @@ import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.ConnectroTheme
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.OnlineGreen
+import org.webrtc.EglBase
+import org.webrtc.RendererCommon
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 
 class CallActivity : ComponentActivity() {
     companion object {
@@ -103,31 +114,54 @@ class CallActivity : ComponentActivity() {
         setContent {
             val callState by ConnectroCallManager.activeCall.collectAsStateWithLifecycle()
             val durationSec by ConnectroCallManager.callDurationSeconds.collectAsStateWithLifecycle()
+            val localVideoTrack by ConnectroCallManager.localVideoTrack.collectAsStateWithLifecycle()
+            val remoteVideoTrack by ConnectroCallManager.remoteVideoTrack.collectAsStateWithLifecycle()
 
-            val micLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                if (granted && autoAcceptPending) {
+            val permissionsLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { permissions ->
+                val micGranted = permissions[Manifest.permission.RECORD_AUDIO] == true ||
+                    ContextCompat.checkSelfPermission(
+                        this@CallActivity,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                if (micGranted && autoAcceptPending) {
                     autoAcceptPending = false
+                    dismissKeyguardIfNeeded()
                     ConnectroCallManager.acceptIncomingCall(applicationContext)
-                } else if (!granted && autoAcceptPending) {
+                } else if (!micGranted && autoAcceptPending) {
                     autoAcceptPending = false
                     ConnectroCallManager.declineIncomingCall(applicationContext)
                 }
             }
 
-            LaunchedEffect(autoAcceptPending) {
-                if (autoAcceptPending) {
-                    val hasMic = ContextCompat.checkSelfPermission(
-                        this@CallActivity,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasMic) {
-                        autoAcceptPending = false
-                        ConnectroCallManager.acceptIncomingCall(applicationContext)
+            fun requestAndAccept(isVideo: Boolean) {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    this@CallActivity,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val hasCam = !isVideo || ContextCompat.checkSelfPermission(
+                    this@CallActivity,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic && hasCam) {
+                    autoAcceptPending = false
+                    dismissKeyguardIfNeeded()
+                    ConnectroCallManager.acceptIncomingCall(applicationContext)
+                } else {
+                    autoAcceptPending = true
+                    val needed = if (isVideo) {
+                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
                     } else {
-                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        arrayOf(Manifest.permission.RECORD_AUDIO)
                     }
+                    permissionsLauncher.launch(needed)
+                }
+            }
+
+            LaunchedEffect(autoAcceptPending, callState?.isVideo) {
+                if (autoAcceptPending && callState != null) {
+                    requestAndAccept(callState?.isVideo == true)
                 }
             }
 
@@ -143,28 +177,27 @@ class CallActivity : ComponentActivity() {
 
             ConnectroTheme {
                 val active = callState ?: return@ConnectroTheme
+                val eglContext = ConnectroCallManager.eglContext
                 if (inPipMode) {
-                    PiPCallCard(state = active, durationSec = durationSec)
+                    PiPCallCard(
+                        state = active,
+                        durationSec = durationSec,
+                        remoteVideoTrack = remoteVideoTrack,
+                        eglContext = eglContext
+                    )
                 } else {
                     FullScreenCallView(
                         state = active,
                         durationSec = durationSec,
-                        onAccept = {
-                            val hasMic = ContextCompat.checkSelfPermission(
-                                this@CallActivity,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasMic) {
-                                dismissKeyguardIfNeeded()
-                                ConnectroCallManager.acceptIncomingCall(applicationContext)
-                            } else {
-                                autoAcceptPending = true
-                                micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
+                        localVideoTrack = localVideoTrack,
+                        remoteVideoTrack = remoteVideoTrack,
+                        eglContext = eglContext,
+                        onAccept = { requestAndAccept(active.isVideo) },
                         onDecline = { ConnectroCallManager.declineIncomingCall(applicationContext) },
                         onEnd = { ConnectroCallManager.endCall(applicationContext) },
                         onToggleMute = { ConnectroCallManager.toggleMute(applicationContext) },
+                        onToggleCamera = { ConnectroCallManager.toggleCamera() },
+                        onSwitchCamera = { ConnectroCallManager.switchCamera() },
                         onToggleSpeaker = { ConnectroCallManager.toggleSpeaker(applicationContext) },
                         onEnterPip = { enterPipOrMinimize() },
                         onOpenMessage = {
@@ -246,7 +279,7 @@ class CallActivity : ComponentActivity() {
             RemoteAction(
                 Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
                 "End",
-                "End voice call",
+                if (state.isVideo) "End video call" else "End voice call",
                 hangupIntent
             )
         )
@@ -298,43 +331,143 @@ class CallActivity : ComponentActivity() {
 }
 
 @Composable
-private fun PiPCallCard(state: ActiveCallUiState, durationSec: Long) {
+private fun WebRtcVideoSurface(
+    videoTrack: VideoTrack?,
+    eglContext: EglBase.Context?,
+    mirror: Boolean,
+    isOverlay: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val rendererState = remember(eglContext) { mutableStateOf<SurfaceViewRenderer?>(null) }
+
+    DisposableEffect(eglContext, videoTrack, rendererState.value) {
+        val renderer = rendererState.value
+        if (renderer != null && videoTrack != null) {
+            try {
+                videoTrack.addSink(renderer)
+            } catch (_: Exception) {}
+        }
+        onDispose {
+            if (renderer != null && videoTrack != null) {
+                try {
+                    videoTrack.removeSink(renderer)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    DisposableEffect(eglContext) {
+        onDispose {
+            rendererState.value?.let { renderer ->
+                try {
+                    renderer.clearImage()
+                    renderer.release()
+                } catch (_: Exception) {}
+                rendererState.value = null
+            }
+        }
+    }
+
+    if (eglContext != null) {
+        AndroidView(
+            factory = { ctx ->
+                SurfaceViewRenderer(ctx).apply {
+                    init(eglContext, null)
+                    setEnableHardwareScaler(true)
+                    setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+                    setMirror(mirror)
+                    setZOrderMediaOverlay(isOverlay)
+                    rendererState.value = this
+                }
+            },
+            update = { view ->
+                view.setMirror(mirror)
+            },
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun PiPCallCard(
+    state: ActiveCallUiState,
+    durationSec: Long,
+    remoteVideoTrack: VideoTrack?,
+    eglContext: EglBase.Context?
+) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(listOf(Color(0xFF061026), CobaltDark, Color(0xFF0A1B3D)))
-            )
-            .padding(10.dp),
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            AvatarView(
-                avatarData = state.peerAvatar,
-                displayName = state.peerName,
-                size = 56.dp,
-                isOnline = true
+        if (state.isVideo && remoteVideoTrack != null && eglContext != null) {
+            WebRtcVideoSurface(
+                videoTrack = remoteVideoTrack,
+                eglContext = eglContext,
+                mirror = false,
+                isOverlay = false,
+                modifier = Modifier.fillMaxSize()
             )
-            Spacer(Modifier.height(8.dp))
-            NameWithBadge(
-                name = state.peerName,
-                verified = state.peerVerified,
-                textStyle = MaterialTheme.typography.labelLarge,
-                color = Color.White
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = when {
-                    state.connectedAtMs != null -> formatCallTimer(durationSec)
-                    state.isIncoming -> "Incoming call"
-                    else -> "Calling..."
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = OnlineGreen,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f)))
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                    NameWithBadge(
+                        name = state.peerName,
+                        verified = state.peerVerified,
+                        textStyle = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                    Text(
+                        text = if (state.connectedAtMs != null) formatCallTimer(durationSec) else "Video",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OnlineGreen,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(10.dp)
+            ) {
+                AvatarView(
+                    avatarData = state.peerAvatar,
+                    displayName = state.peerName,
+                    size = 56.dp,
+                    isOnline = true
+                )
+                Spacer(Modifier.height(8.dp))
+                NameWithBadge(
+                    name = state.peerName,
+                    verified = state.peerVerified,
+                    textStyle = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        state.connectedAtMs != null -> formatCallTimer(durationSec)
+                        state.isIncoming -> if (state.isVideo) "Incoming video" else "Incoming call"
+                        else -> if (state.isVideo) "Video calling..." else "Calling..."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OnlineGreen,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -343,10 +476,15 @@ private fun PiPCallCard(state: ActiveCallUiState, durationSec: Long) {
 private fun FullScreenCallView(
     state: ActiveCallUiState,
     durationSec: Long,
+    localVideoTrack: VideoTrack?,
+    remoteVideoTrack: VideoTrack?,
+    eglContext: EglBase.Context?,
     onAccept: () -> Unit,
     onDecline: () -> Unit,
     onEnd: () -> Unit,
     onToggleMute: () -> Unit,
+    onToggleCamera: () -> Unit,
+    onSwitchCamera: () -> Unit,
     onToggleSpeaker: () -> Unit,
     onEnterPip: () -> Unit,
     onOpenMessage: () -> Unit
@@ -380,6 +518,8 @@ private fun FullScreenCallView(
         label = "pulse2"
     )
 
+    val hasRemoteVideo = state.isVideo && remoteVideoTrack != null && eglContext != null
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -388,210 +528,340 @@ private fun FullScreenCallView(
                     listOf(Color(0xFF040B1A), CobaltDark, Color(0xFF0B1C40), Color(0xFF050A14))
                 )
             )
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(24.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = Color.White.copy(alpha = 0.1f),
-                shape = RoundedCornerShape(20.dp)
-            ) {
-                Text(
-                    text = "Connectro HD Voice",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CyanPulse,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-            IconButton(
-                onClick = onEnterPip,
+        if (hasRemoteVideo) {
+            WebRtcVideoSurface(
+                videoTrack = remoteVideoTrack,
+                eglContext = eglContext,
+                mirror = false,
+                isOverlay = false,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
                 modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.12f))
-                    .testTag("call_pip_button")
-            ) {
-                Icon(
-                    Icons.Filled.PictureInPictureAlt,
-                    contentDescription = "Minimize to Picture in Picture",
-                    tint = Color.White
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier.align(Alignment.Center),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.size(180.dp)) {
-                if (state.status == CallStatus.RINGING || state.connectedAtMs != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(124.dp)
-                            .scale(pulse1)
-                            .alpha(pulseAlpha1)
-                            .clip(CircleShape)
-                            .background(
-                                if (state.connectedAtMs != null) OnlineGreen.copy(alpha = 0.35f)
-                                else CobaltPrimary.copy(alpha = 0.45f)
-                            )
+                    .fillMaxWidth()
+                    .height(180.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent))
                     )
-                    Box(
-                        modifier = Modifier
-                            .size(124.dp)
-                            .scale(pulse2)
-                            .alpha(pulseAlpha1 * 0.8f)
-                            .clip(CircleShape)
-                            .background(CyanPulse.copy(alpha = 0.3f))
-                    )
-                }
-                AvatarView(
-                    avatarData = state.peerAvatar,
-                    displayName = state.peerName,
-                    size = 116.dp,
-                    isOnline = state.connectedAtMs != null
-                )
-            }
-
-            Spacer(Modifier.height(20.dp))
-            NameWithBadge(
-                name = state.peerName,
-                verified = state.peerVerified,
-                textStyle = MaterialTheme.typography.headlineMedium,
-                color = Color.White
             )
-            if (state.peerUsername.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "@${state.peerUsername}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.68f)
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = when {
-                    state.errorMessage != null -> state.errorMessage
-                    state.connectedAtMs != null -> formatCallTimer(durationSec)
-                    state.status == CallStatus.ACCEPTED -> "Connecting voice..."
-                    state.isIncoming -> "Incoming Connectro Voice Call"
-                    else -> "Calling..."
-                },
-                style = MaterialTheme.typography.titleMedium,
-                color = if (state.connectedAtMs != null) OnlineGreen else CyanPulse,
-                fontWeight = FontWeight.SemiBold
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)))
+                    )
             )
         }
 
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(20.dp)
         ) {
-            if (state.isIncoming && state.status == CallStatus.RINGING) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Surface(
-                    onClick = onOpenMessage,
-                    color = Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.testTag("call_message_chip")
+                    color = Color.Black.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(20.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Chat,
-                            contentDescription = "Message caller",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                        if (state.isVideo) {
+                            Icon(
+                                Icons.Filled.Videocam,
+                                contentDescription = null,
+                                tint = CyanPulse,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = if (state.isVideo) {
+                                if (hasRemoteVideo && state.connectedAtMs != null) {
+                                    "${state.peerName} • ${formatCallTimer(durationSec)}"
+                                } else {
+                                    "Connectro HD Video"
+                                }
+                            } else {
+                                "Connectro HD Voice"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CyanPulse,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Message", color = Color.White, style = MaterialTheme.typography.labelLarge)
                     }
                 }
-                Spacer(Modifier.height(26.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = onEnterPip,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .testTag("call_pip_button")
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(
-                            onClick = onDecline,
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFEF4444))
-                                .testTag("call_decline_button")
-                        ) {
-                            Icon(Icons.Filled.CallEnd, contentDescription = "Decline call", tint = Color.White, modifier = Modifier.size(30.dp))
+                    Icon(
+                        Icons.Filled.PictureInPictureAlt,
+                        contentDescription = "Minimize to Picture in Picture",
+                        tint = Color.White
+                    )
+                }
+            }
+
+            if (state.isVideo && eglContext != null && (!state.isIncoming || state.status == CallStatus.ACCEPTED)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 64.dp)
+                        .width(112.dp)
+                        .height(156.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF0E1729))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(18.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (localVideoTrack != null && state.isCameraOn) {
+                        WebRtcVideoSurface(
+                            videoTrack = localVideoTrack,
+                            eglContext = eglContext,
+                            mirror = state.isFrontCamera,
+                            isOverlay = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                Icons.Filled.VideocamOff,
+                                contentDescription = "Camera off",
+                                tint = Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Camera Off",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.7f)
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text("Decline", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+
+            if (!hasRemoteVideo) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(180.dp)) {
+                        if (state.status == CallStatus.RINGING || state.connectedAtMs != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(124.dp)
+                                    .scale(pulse1)
+                                    .alpha(pulseAlpha1)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (state.connectedAtMs != null) OnlineGreen.copy(alpha = 0.35f)
+                                        else CobaltPrimary.copy(alpha = 0.45f)
+                                    )
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(124.dp)
+                                    .scale(pulse2)
+                                    .alpha(pulseAlpha1 * 0.8f)
+                                    .clip(CircleShape)
+                                    .background(CyanPulse.copy(alpha = 0.3f))
+                            )
+                        }
+                        AvatarView(
+                            avatarData = state.peerAvatar,
+                            displayName = state.peerName,
+                            size = 116.dp,
+                            isOnline = state.connectedAtMs != null
+                        )
                     }
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        IconButton(
-                            onClick = onAccept,
-                            modifier = Modifier
-                                .size(68.dp)
-                                .clip(CircleShape)
-                                .background(OnlineGreen)
-                                .testTag("call_accept_button")
-                        ) {
-                            Icon(Icons.Filled.Call, contentDescription = "Accept call", tint = Color.White, modifier = Modifier.size(30.dp))
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text("Accept", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                    Spacer(Modifier.height(20.dp))
+                    NameWithBadge(
+                        name = state.peerName,
+                        verified = state.peerVerified,
+                        textStyle = MaterialTheme.typography.headlineMedium,
+                        color = Color.White
+                    )
+                    if (state.peerUsername.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "@${state.peerUsername}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.68f)
+                        )
                     }
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = when {
+                            state.errorMessage != null -> state.errorMessage
+                            state.connectedAtMs != null -> formatCallTimer(durationSec)
+                            state.status == CallStatus.ACCEPTED -> if (state.isVideo) "Connecting video..." else "Connecting voice..."
+                            state.isIncoming -> if (state.isVideo) "Incoming Connectro Video Call" else "Incoming Connectro Voice Call"
+                            else -> if (state.isVideo) "Video calling..." else "Calling..."
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (state.connectedAtMs != null) OnlineGreen else CyanPulse,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CallCircleControl(
-                        icon = if (state.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                        label = if (state.isMuted) "Unmute" else "Mute",
-                        active = state.isMuted,
-                        onClick = onToggleMute,
-                        tag = "call_mute_button"
-                    )
-                    CallCircleControl(
-                        icon = Icons.Filled.VolumeUp,
-                        label = "Speaker",
-                        active = state.isSpeakerOn,
-                        onClick = onToggleSpeaker,
-                        tag = "call_speaker_button"
-                    )
-                    CallCircleControl(
-                        icon = Icons.AutoMirrored.Filled.Chat,
-                        label = "Message",
-                        active = false,
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (state.isIncoming && state.status == CallStatus.RINGING) {
+                    Surface(
                         onClick = onOpenMessage,
-                        tag = "call_message_button"
-                    )
-                }
-                Spacer(Modifier.height(26.dp))
-                IconButton(
-                    onClick = onEnd,
-                    modifier = Modifier
-                        .size(68.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFEF4444))
-                        .testTag("call_end_button")
-                ) {
-                    Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(30.dp))
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.testTag("call_message_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Chat,
+                                contentDescription = "Message caller",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Message", color = Color.White, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    Spacer(Modifier.height(26.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(
+                                onClick = onDecline,
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444))
+                                    .testTag("call_decline_button")
+                            ) {
+                                Icon(Icons.Filled.CallEnd, contentDescription = "Decline call", tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text("Decline", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                        }
+
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(
+                                onClick = onAccept,
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(CircleShape)
+                                    .background(OnlineGreen)
+                                    .testTag("call_accept_button")
+                            ) {
+                                Icon(
+                                    if (state.isVideo) Icons.Filled.Videocam else Icons.Filled.Call,
+                                    contentDescription = if (state.isVideo) "Accept video call" else "Accept call",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text("Accept", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                } else {
+                    val btnSize = if (state.isVideo) 50.dp else 58.dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                if (hasRemoteVideo) Color.Black.copy(alpha = 0.45f) else Color.Transparent
+                            )
+                            .padding(vertical = if (hasRemoteVideo) 10.dp else 0.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CallCircleControl(
+                            icon = if (state.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                            label = if (state.isMuted) "Unmute" else "Mute",
+                            active = state.isMuted,
+                            onClick = onToggleMute,
+                            tag = "call_mute_button",
+                            buttonSize = btnSize
+                        )
+                        if (state.isVideo) {
+                            CallCircleControl(
+                                icon = if (state.isCameraOn) Icons.Filled.Videocam else Icons.Filled.VideocamOff,
+                                label = if (state.isCameraOn) "Camera" else "Cam Off",
+                                active = !state.isCameraOn,
+                                onClick = onToggleCamera,
+                                tag = "call_camera_button",
+                                buttonSize = btnSize
+                            )
+                            CallCircleControl(
+                                icon = Icons.Filled.Cameraswitch,
+                                label = "Flip",
+                                active = false,
+                                onClick = onSwitchCamera,
+                                tag = "call_switch_camera_button",
+                                buttonSize = btnSize
+                            )
+                        }
+                        CallCircleControl(
+                            icon = Icons.Filled.VolumeUp,
+                            label = "Speaker",
+                            active = state.isSpeakerOn,
+                            onClick = onToggleSpeaker,
+                            tag = "call_speaker_button",
+                            buttonSize = btnSize
+                        )
+                        CallCircleControl(
+                            icon = Icons.AutoMirrored.Filled.Chat,
+                            label = "Message",
+                            active = false,
+                            onClick = onOpenMessage,
+                            tag = "call_message_button",
+                            buttonSize = btnSize
+                        )
+                    }
+                    Spacer(Modifier.height(22.dp))
+                    IconButton(
+                        onClick = onEnd,
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFEF4444))
+                            .testTag("call_end_button")
+                    ) {
+                        Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
                 }
             }
         }
@@ -604,13 +874,14 @@ private fun CallCircleControl(
     label: String,
     active: Boolean,
     onClick: () -> Unit,
-    tag: String
+    tag: String,
+    buttonSize: Dp = 58.dp
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(
             onClick = onClick,
             modifier = Modifier
-                .size(58.dp)
+                .size(buttonSize)
                 .clip(CircleShape)
                 .background(if (active) Color.White else Color.White.copy(alpha = 0.16f))
                 .testTag(tag)
@@ -619,7 +890,7 @@ private fun CallCircleControl(
                 icon,
                 contentDescription = label,
                 tint = if (active) Color(0xFF0A152C) else Color.White,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
         Spacer(Modifier.height(6.dp))

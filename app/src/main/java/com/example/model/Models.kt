@@ -148,7 +148,19 @@ data class Chat(
     val typingUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun isPendingDirectRequest(): Boolean =
+        ChatType.safeValueOf(type) == ChatType.DIRECT &&
+            adminUids.size == 1 &&
+            createdBy.isNotBlank() &&
+            !adminUids.contains(createdBy)
+
+    fun isIncomingRequestFor(uid: String): Boolean =
+        isPendingDirectRequest() && adminUids.contains(uid)
+
+    fun isOutgoingRequestFrom(uid: String): Boolean =
+        isPendingDirectRequest() && createdBy == uid
+}
 
 @Keep
 @IgnoreExtraProperties

@@ -35,8 +35,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -106,17 +108,24 @@ fun UserProfileScreen(
     val feedback by socialViewModel.feedbackMessage.collectAsStateWithLifecycle()
     var showReportDialog by remember { mutableStateOf(false) }
     var messageError by remember { mutableStateOf<String?>(null) }
-    var pendingCallTarget by remember { mutableStateOf<UserProfile?>(null) }
+    var pendingCallTarget by remember { mutableStateOf<Pair<UserProfile, Boolean>?>(null) }
 
-    val callMicPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    val callPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
         val target = pendingCallTarget
         pendingCallTarget = null
-        if (granted && target != null) {
-            ConnectroCallManager.startOutgoingCall(context, currentUser, target)
-        } else if (!granted) {
-            messageError = "Microphone permission is required for voice calls."
+        val micGranted = perms[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && target != null) {
+            ConnectroCallManager.startOutgoingCall(
+                context = context,
+                currentUser = currentUser,
+                targetUser = target.first,
+                isVideo = target.second
+            )
+        } else if (!micGranted) {
+            messageError = "Microphone permission is required for calls."
         }
     }
 
@@ -162,6 +171,8 @@ fun UserProfileScreen(
             return@Scaffold
         }
 
+        val canViewFullProfile = !profile.isPrivateAccount() || isSelf || relStatus == "FOLLOWING"
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -174,7 +185,7 @@ fun UserProfileScreen(
                 avatarData = profile.avatarData,
                 displayName = profile.displayName,
                 size = 96.dp,
-                isOnline = profile.isActuallyOnline()
+                isOnline = canViewFullProfile && profile.isActuallyOnline()
             )
             Spacer(Modifier.height(14.dp))
             NameWithBadge(
@@ -212,69 +223,105 @@ fun UserProfileScreen(
                         )
                     }
                 }
-                Text(
-                    text = if (profile.isActuallyOnline()) "Online now"
-                    else "Last seen ${formatTimestamp(profile.lastSeenAt)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (profile.isActuallyOnline()) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (canViewFullProfile) {
+                    Text(
+                        text = if (profile.isActuallyOnline()) "Online now"
+                        else "Last seen ${formatTimestamp(profile.lastSeenAt)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (profile.isActuallyOnline()) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
-            if (profile.bio.isNotBlank()) {
+            if (canViewFullProfile) {
+                if (profile.bio.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = profile.bio,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = profile.bio,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Filled.Cake,
+                                contentDescription = "Birth Date",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Born ${profile.formattedBirthDate()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.clickable {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("Connectro UID", profile.uid))
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "UID: ${profile.uid.take(12)}...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UID", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(14.dp))
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            Icons.Filled.Cake,
-                            contentDescription = "Birth Date",
+                            Icons.Filled.Lock,
+                            contentDescription = "Private Account",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(22.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Born ${profile.formattedBirthDate()}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.clickable {
-                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("Connectro UID", profile.uid))
-                    }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "UID: ${profile.uid.take(12)}...",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy UID", modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "This Account is Private",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Follow to view bio, details, stories & calls, or send a Message Request.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -287,12 +334,12 @@ fun UserProfileScreen(
                 ProfileStatBox(
                     value = profile.followersCount.toString(),
                     label = "Followers",
-                    onClick = { onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
+                    onClick = { if (canViewFullProfile) onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
                 )
                 ProfileStatBox(
                     value = profile.followingCount.toString(),
                     label = "Following",
-                    onClick = { onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
+                    onClick = { if (canViewFullProfile) onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
                 )
             }
 
@@ -332,7 +379,7 @@ fun UserProfileScreen(
                             when (relStatus) {
                                 "FOLLOWING" -> "Following"
                                 "REQUESTED" -> "Requested"
-                                else -> if (profile.isPrivateAccount()) "Request" else "Follow"
+                                else -> if (profile.isPrivateAccount()) "Follow Request" else "Follow"
                             }
                         )
                     }
@@ -349,25 +396,56 @@ fun UserProfileScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("Message")
+                        Text(if (canViewFullProfile) "Message" else "Msg Request", maxLines = 1)
                     }
-                    OutlinedButton(
-                        onClick = {
-                            messageError = null
-                            val hasMic = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasMic) {
-                                ConnectroCallManager.startOutgoingCall(context, currentUser, profile)
-                            } else {
-                                pendingCallTarget = profile
-                                callMicPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.testTag("profile_call_button")
-                    ) {
-                        Icon(Icons.Filled.Call, contentDescription = "Voice Call", modifier = Modifier.size(18.dp))
+                    if (canViewFullProfile) {
+                        OutlinedButton(
+                            onClick = {
+                                messageError = null
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic) {
+                                    ConnectroCallManager.startOutgoingCall(context, currentUser, profile, isVideo = false)
+                                } else {
+                                    pendingCallTarget = profile to false
+                                    callPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("profile_call_button")
+                        ) {
+                            Icon(Icons.Filled.Call, contentDescription = "Voice Call", modifier = Modifier.size(18.dp))
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                messageError = null
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val hasCam = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic && hasCam) {
+                                    ConnectroCallManager.startOutgoingCall(context, currentUser, profile, isVideo = true)
+                                } else {
+                                    pendingCallTarget = profile to true
+                                    callPermissionsLauncher.launch(
+                                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("profile_video_call_button")
+                        ) {
+                            Icon(Icons.Filled.Videocam, contentDescription = "Video Call", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))

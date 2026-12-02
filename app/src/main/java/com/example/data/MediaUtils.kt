@@ -19,6 +19,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.util.Base64
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.CoroutineScope
@@ -446,12 +447,20 @@ object MediaUtils {
         }
     }
 
+    private val imageBitmapCache = LruCache<String, ImageBitmap>(56)
+
     fun decodeBase64ToImageBitmap(data: String): ImageBitmap? {
         if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) return null
+        val key = "${data.length}_${data.hashCode()}_${data.take(24)}"
+        imageBitmapCache.get(key)?.let { return it }
         return try {
             val clean = data.substringAfter("base64,", data)
             val bytes = Base64.decode(clean, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            if (bmp != null) {
+                imageBitmapCache.put(key, bmp)
+            }
+            bmp
         } catch (_: Exception) {
             null
         }

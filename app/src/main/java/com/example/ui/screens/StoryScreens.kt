@@ -120,6 +120,9 @@ import com.example.model.UserProfile
 import com.example.ui.components.AvatarView
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.NameWithBadge
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.foundation.gestures.detectTapGestures
+import com.example.ui.components.formatStoryTimestamp
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CyanPulse
@@ -1079,16 +1082,24 @@ fun StoriesViewerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    var isHoldingPause by remember { mutableStateOf(false) }
+
     LaunchedEffect(currentStory.id) {
         socialViewModel.recordStoryView(currentStory, currentUser)
         if (currentStory.userId == currentUser.uid) {
             socialViewModel.loadStoryViewers(currentStory.id)
         }
         progress = 0f
-        while (progress < 1f) {
-            delay(60L)
-            if (isResumed && !showViewersSheet) {
-                progress += 0.012f
+        var elapsedNs = 0L
+        val totalDurationNs = 15_000_000_000L
+        var lastFrameNs = 0L
+        while (elapsedNs < totalDurationNs) {
+            withFrameNanos { frameNs ->
+                if (lastFrameNs != 0L && isResumed && !showViewersSheet && !isHoldingPause) {
+                    elapsedNs += (frameNs - lastFrameNs).coerceIn(0L, 100_000_000L)
+                }
+                lastFrameNs = frameNs
+                progress = (elapsedNs.toFloat() / totalDurationNs.toFloat()).coerceIn(0f, 1f)
             }
         }
         if (index < stories.lastIndex) {
@@ -1098,78 +1109,19 @@ fun StoriesViewerScreen(
         }
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (StoryMediaType.safeValueOf(currentStory.mediaType) == StoryMediaType.VIDEO) {
-            val videoFile = remember(currentStory.id) {
-                MediaUtils.writeBase64ToTempFile(context, currentStory.mediaData, "story_${currentStory.id}.mp4")
-            }
-            if (videoFile != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        VideoView(ctx).apply {
-                            setVideoURI(Uri.fromFile(videoFile))
-                            setOnPreparedListener { mp ->
-                                mp.isLooping = true
-                                start()
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        } else if (currentStory.mediaData.startsWith("http://") || currentStory.mediaData.startsWith("https://")) {
-            AsyncImage(
-                model = currentStory.mediaData,
-                contentDescription = "Full HD Story photo",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            val bmp = remember(currentStory.mediaData) {
-                MediaUtils.decodeBase64ToImageBitmap(currentStory.mediaData)
-            }
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp,
-                    contentDescription = "Story photo",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        // Left / right tap navigation zones
-        Row(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .clickable {
-                        if (index > 0) index--
-                    }
-            )
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .clickable {
-                        if (index < stories.lastIndex) index++ else onClose()
-                    }
-            )
-        }
-
-        // Top overlay: progress bars + clickable author info
+        // Clean top header ABOVE the story media frame (no name overlay over story photo)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)))
-                .padding(14.dp)
+                .background(Color.Black)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 stories.forEachIndexed { idx, _ ->
@@ -1183,13 +1135,14 @@ fun StoriesViewerScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .height(3.dp),
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp)),
                         color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.35f)
+                        trackColor = Color.White.copy(alpha = 0.3f)
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1205,34 +1158,15 @@ fun StoriesViewerScreen(
                     AvatarView(
                         avatarData = currentStory.authorAvatar,
                         displayName = currentStory.authorName,
-                        size = 40.dp
+                        size = 38.dp
                     )
                     Spacer(Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
-                        NameWithBadge(
-                            name = currentStory.authorName,
-                            verified = currentStory.authorVerified,
-                            color = Color.White,
-                            textStyle = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "@${currentStory.authorUsername} • ${formatTimestamp(currentStory.createdAt)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        color = Color.White.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(
-                            text = "Profile",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
+                    Text(
+                        text = formatStoryTimestamp(currentStory.createdAt),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontWeight = FontWeight.Medium
+                    )
                 }
                 if (currentStory.userId == currentUser.uid) {
                     IconButton(onClick = {
@@ -1247,32 +1181,95 @@ fun StoriesViewerScreen(
             }
         }
 
-        // Bottom overlay: caption + viewers trigger for owner
-        Column(
+        // Story Media Canvas
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .weight(1f)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
-                .padding(18.dp)
+                .pointerInput(currentStory.id) {
+                    detectTapGestures(
+                        onPress = { offset ->
+                            isHoldingPause = true
+                            val released = tryAwaitRelease()
+                            isHoldingPause = false
+                            if (released) {
+                                if (offset.x < size.width / 2f) {
+                                    if (index > 0) index--
+                                } else {
+                                    if (index < stories.lastIndex) index++ else onClose()
+                                }
+                            }
+                        }
+                    )
+                }
         ) {
-            if (currentStory.caption.isNotBlank()) {
-                Text(
-                    text = currentStory.caption,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White
+            if (StoryMediaType.safeValueOf(currentStory.mediaType) == StoryMediaType.VIDEO) {
+                val videoFile = remember(currentStory.id) {
+                    MediaUtils.writeBase64ToTempFile(context, currentStory.mediaData, "story_${currentStory.id}.mp4")
+                }
+                if (videoFile != null) {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoURI(Uri.fromFile(videoFile))
+                                setOnPreparedListener { mp ->
+                                    mp.isLooping = true
+                                    start()
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else if (currentStory.mediaData.startsWith("http://") || currentStory.mediaData.startsWith("https://")) {
+                AsyncImage(
+                    model = currentStory.mediaData,
+                    contentDescription = "Full HD Story photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
                 )
-                Spacer(Modifier.height(10.dp))
+            } else {
+                val bmp = remember(currentStory.mediaData) {
+                    MediaUtils.decodeBase64ToImageBitmap(currentStory.mediaData)
+                }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = "Story photo",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
-            if (currentStory.userId == currentUser.uid) {
-                OutlinedButton(
-                    onClick = {
-                        socialViewModel.loadStoryViewers(currentStory.id)
-                        showViewersSheet = true
-                    }
+
+            if (currentStory.caption.isNotBlank() || currentStory.userId == currentUser.uid) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
+                        .padding(18.dp)
                 ) {
-                    Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White)
-                    Spacer(Modifier.width(6.dp))
-                    Text("${viewers.size} Viewers", color = Color.White)
+                    if (currentStory.caption.isNotBlank()) {
+                        Text(
+                            text = currentStory.caption,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color.White
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (currentStory.userId == currentUser.uid) {
+                        OutlinedButton(
+                            onClick = {
+                                socialViewModel.loadStoryViewers(currentStory.id)
+                                showViewersSheet = true
+                            }
+                        ) {
+                            Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text("${viewers.size} Viewers", color = Color.White)
+                        }
+                    }
                 }
             }
         }
