@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -176,7 +177,8 @@ fun NameWithBadge(
     modifier: Modifier = Modifier,
     textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.titleMedium,
     color: Color = MaterialTheme.colorScheme.onSurface,
-    maxLines: Int = Int.MAX_VALUE
+    maxLines: Int = Int.MAX_VALUE,
+    enableMarquee: Boolean = false
 ) {
     val safeName = name.ifBlank { "Connectro User" }
     val fontSizeSp = if (textStyle.fontSize != androidx.compose.ui.unit.TextUnit.Unspecified) {
@@ -184,7 +186,32 @@ fun NameWithBadge(
     } else {
         16f
     }
+    val badgeDp = (fontSizeSp * 1.05f).coerceIn(14f, 22f).dp
     val badgeSizeSp = (fontSizeSp * 1.05f).coerceIn(14f, 24f).sp
+
+    if (maxLines == 1) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = modifier
+        ) {
+            Text(
+                text = safeName,
+                style = textStyle,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .then(if (enableMarquee) Modifier.basicMarquee() else Modifier)
+            )
+            if (verified) {
+                Spacer(Modifier.width(4.dp))
+                VerifiedBadge(size = badgeDp)
+            }
+        }
+        return
+    }
 
     val annotated = remember(safeName, verified) {
         buildAnnotatedString {
@@ -426,14 +453,29 @@ fun formatStoryTimestamp(ts: Timestamp?): String {
 @Composable
 fun Modifier.liquidGlass(
     shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
-    elevationAlpha: Float = 0.9f
+    elevationAlpha: Float = 0.78f
 ): Modifier {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-    val bg = if (isDark) GlassSurfaceDark.copy(alpha = (0.74f * elevationAlpha).coerceIn(0.4f, 0.92f))
-    else GlassSurfaceLight.copy(alpha = (0.86f * elevationAlpha).coerceIn(0.55f, 0.95f))
+    val topAlpha = (if (isDark) 0.70f else 0.78f) * elevationAlpha
+    val bottomAlpha = (if (isDark) 0.56f else 0.62f) * elevationAlpha
+    val glassBrush = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                GlassSurfaceDark.copy(alpha = topAlpha.coerceIn(0.42f, 0.88f)),
+                GlassSurfaceDark.copy(alpha = bottomAlpha.coerceIn(0.36f, 0.82f))
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                GlassSurfaceLight.copy(alpha = topAlpha.coerceIn(0.50f, 0.90f)),
+                GlassSurfaceLight.copy(alpha = bottomAlpha.coerceIn(0.42f, 0.84f))
+            )
+        )
+    }
     val border = if (isDark) GlassBorderDark else GlassBorderLight
     return this
         .clip(shape)
-        .background(bg)
+        .background(glassBrush)
         .border(width = 1.dp, color = border, shape = shape)
 }

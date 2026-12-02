@@ -26,6 +26,26 @@ export const VideoCallComponent: React.FC<{
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
 
+  const attachStream = (el: HTMLVideoElement | null, stream: MediaStream | null) => {
+    if (!el || !stream) return;
+    try {
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
+      el.play().catch(() => {});
+    } catch {}
+  };
+
+  const setLocalVideoEl = (el: HTMLVideoElement | null) => {
+    localVideoRef.current = el;
+    attachStream(el, controller.getLocalStream());
+  };
+
+  const setRemoteVideoEl = (el: HTMLVideoElement | null) => {
+    remoteVideoRef.current = el;
+    attachStream(el, controller.getRemoteStream());
+  };
+
   useEffect(() => {
     if (!call?.connectedAtMs) {
       setElapsedMs(0);
@@ -39,23 +59,17 @@ export const VideoCallComponent: React.FC<{
 
   useEffect(() => {
     if (!call || call.isMinimized) return;
-    try {
-      const localStream = controller.getLocalStream();
-      if (localVideoRef.current && localStream) {
-        if (localVideoRef.current.srcObject !== localStream) {
-          localVideoRef.current.srcObject = localStream;
-        }
-        localVideoRef.current.play().catch(() => {});
-      }
-      const remoteStream = controller.getRemoteStream();
-      if (remoteVideoRef.current && remoteStream) {
-        if (remoteVideoRef.current.srcObject !== remoteStream) {
-          remoteVideoRef.current.srcObject = remoteStream;
-        }
-        remoteVideoRef.current.play().catch(() => {});
-      }
-    } catch {}
-  }, [call?.status, call?.streamRevision, call?.isVideoOn, call?.isMinimized, controller]);
+    attachStream(localVideoRef.current, controller.getLocalStream());
+    attachStream(remoteVideoRef.current, controller.getRemoteStream());
+  }, [
+    call?.status,
+    call?.streamRevision,
+    call?.isVideoOn,
+    call?.hasLocalVideo,
+    call?.hasRemoteVideo,
+    call?.isMinimized,
+    controller
+  ]);
 
   if (!call) return null;
 
@@ -194,7 +208,7 @@ export const VideoCallComponent: React.FC<{
         {call.status === 'ACCEPTED' ? (
           <div className="relative w-full h-full max-w-5xl max-h-[82vh] rounded-3xl overflow-hidden bg-slate-950 border border-white/10 shadow-2xl flex items-center justify-center">
             <video
-              ref={remoteVideoRef}
+              ref={setRemoteVideoEl}
               autoPlay
               playsInline
               muted
@@ -217,7 +231,7 @@ export const VideoCallComponent: React.FC<{
             <div className="absolute bottom-24 sm:bottom-6 right-4 sm:right-6 w-28 sm:w-44 aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden bg-slate-900 border-2 border-white/25 shadow-2xl flex items-center justify-center">
               {call.isVideoOn && call.hasLocalVideo ? (
                 <video
-                  ref={localVideoRef}
+                  ref={setLocalVideoEl}
                   autoPlay
                   playsInline
                   muted
@@ -254,7 +268,7 @@ export const VideoCallComponent: React.FC<{
               <div className="absolute bottom-28 right-4 sm:right-8 w-28 sm:w-40 aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden bg-slate-900 border-2 border-white/25 shadow-2xl">
                 {call.isVideoOn ? (
                   <video
-                    ref={localVideoRef}
+                    ref={setLocalVideoEl}
                     autoPlay
                     playsInline
                     muted
@@ -272,7 +286,7 @@ export const VideoCallComponent: React.FC<{
       </div>
 
       {/* Call Action Bar */}
-      <div className="max-w-lg w-full mx-auto z-10 pb-2 mt-auto">
+      <div className="max-w-lg w-full mx-auto z-20 pb-2 mt-auto">
         {isRingingIncoming ? (
           <div className="flex items-center justify-around">
             <button

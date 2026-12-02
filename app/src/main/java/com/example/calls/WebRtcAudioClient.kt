@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
@@ -22,25 +23,35 @@ import org.webrtc.EglBase
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.audio.JavaAudioDeviceModule
+import kotlin.math.abs
 
 class WebRtcAudioClient(
     context: Context,
     private val isVideo: Boolean = false,
     private val onLocalVideoTrack: (VideoTrack?) -> Unit = {},
     private val onRemoteVideoTrack: (VideoTrack?) -> Unit = {},
-    private val onCameraFacingChanged: (Boolean) -> Unit = {}
+    private val onCameraFacingChanged: (Boolean) -> Unit = {},
+    private val onIceStateMessage: (String?) -> Unit = {}
 ) {
     companion object {
         private const val TAG = "WebRtcAudioClient"
+        private const val TARGET_WIDTH = 1920
+        private const val TARGET_HEIGHT = 1080
+        private const val TARGET_FPS = 30
+        private const val MAX_VIDEO_BITRATE_BPS = 2_500_000
+        private const val MIN_VIDEO_BITRATE_BPS = 300_000
 
         @Volatile
         private var factoryInitialized = false
@@ -79,6 +90,7 @@ class WebRtcAudioClient(
     private var previousAudioMode: Int = AudioManager.MODE_NORMAL
     private var previousSpeakerOn: Boolean = false
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
+    private var lastRemoteVideoTrackId: String? = null
 
     @Volatile
     private var remoteDescriptionSet = false
@@ -102,7 +114,8 @@ class WebRtcAudioClient(
                 audioManager.requestAudioFocus(req)
             }
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-            audioManager.isSpeakerphoneOn = speakerOn
+            audioManager.isMicrophoneMute = false
+            setSpeakerphone(speakerOn)
         } catch (e: Exception) {
             Log.w(TAG, "Audio mode setup failed", e)
         }
@@ -116,8 +129,25 @@ class WebRtcAudioClient(
 
     fun setSpeakerphone(speakerOn: Boolean) {
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val targetType = if (speakerOn) {
+                    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                } else {
+                    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                }
+                val device = audioManager.availableCommunicationDevices
+                    .firstOrNull { it.type == targetType }
+                if (device != null) {
+                    audioManager.setCommunicationDevice(device)
+                } else if (!speakerOn) {
+                    audioManager.clearCommunicationDevice()
+                }
+            }
+            @Suppress("DEPRECATION")
             audioManager.isSpeakerphoneOn = speakerOn
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            Log.w(TAG, "Speaker routing update failed", e)
+        }
     }
 
     fun setVideoEnabled(enabled: Boolean) {
@@ -143,6 +173,49 @@ class WebRtcAudioClient(
         }
     }
 
+    private fun buildIceServers(): List<PeerConnection.IceServer> {
+        return listOf(
+            // Global STUN servers
+            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
+            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
+            PeerConnection.IceServer.builder("stun:openrelay.metered.ca:80").createIceServer(),
+            // Free TURN relay servers (UDP, TCP, and TLS on 80/443) for Mobile Data / CGNAT / Firewalls
+            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:80")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer(),
+            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:80?transport=tcp")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer(),
+            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer(),
+            PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443?transport=tcp")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer(),
+            PeerConnection.IceServer.builder("turns:openrelay.metered.ca:443?transport=tcp")
+                .setUsername("openrelayproject")
+                .setPassword("openrelayproject")
+                .createIceServer()
+        )
+    }
+
+    private fun handleRemoteVideoTrack(track: VideoTrack?) {
+        if (!isVideo || closed || track == null) return
+        val id = try { track.id() } catch (_: Exception) { "" }
+        if (id.isNotBlank() && id == lastRemoteVideoTrackId) return
+        lastRemoteVideoTrackId = id
+        try {
+            track.setEnabled(true)
+        } catch (_: Exception) {}
+        onRemoteVideoTrack(track)
+    }
+
     private fun setupPeerConnection(
         onIceCandidate: (IceCandidate) -> Unit,
         onIceConnected: () -> Unit,
@@ -160,37 +233,41 @@ class WebRtcAudioClient(
         val egl = eglBase
         if (isVideo && egl != null) {
             factoryBuilder
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+                // Keep VP8 + standard Baseline H264 for rock-solid Android <-> Web interoperability
+                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, false))
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
         }
         val factory = factoryBuilder.createPeerConnectionFactory()
         peerConnectionFactory = factory
 
-        val iceServers = listOf(
-            PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
-            PeerConnection.IceServer.builder("stun:stun.services.mozilla.com:3478").createIceServer()
-        )
-        val rtcConfig = PeerConnection.RTCConfiguration(iceServers).apply {
+        val rtcConfig = PeerConnection.RTCConfiguration(buildIceServers()).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            iceTransportsType = PeerConnection.IceTransportsType.ALL
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
             tcpCandidatePolicy = PeerConnection.TcpCandidatePolicy.ENABLED
-            iceCandidatePoolSize = 5
+            candidateNetworkPolicy = PeerConnection.CandidateNetworkPolicy.ALL
+            iceCandidatePoolSize = 8
         }
 
         val pc = factory.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
             override fun onSignalingChange(newState: PeerConnection.SignalingState?) {}
 
             override fun onIceConnectionChange(newState: PeerConnection.IceConnectionState?) {
+                Log.d(TAG, "ICE state -> $newState")
                 when (newState) {
                     PeerConnection.IceConnectionState.CONNECTED,
-                    PeerConnection.IceConnectionState.COMPLETED -> onIceConnected()
+                    PeerConnection.IceConnectionState.COMPLETED -> {
+                        onIceStateMessage(null)
+                        onIceConnected()
+                    }
+                    PeerConnection.IceConnectionState.DISCONNECTED -> {
+                        onIceStateMessage("Network unstable, reconnecting...")
+                    }
+                    PeerConnection.IceConnectionState.FAILED -> {
+                        onIceStateMessage("Poor network connection, retrying relay...")
+                    }
                     PeerConnection.IceConnectionState.CLOSED -> onConnectionClosed()
                     else -> {}
                 }
@@ -209,7 +286,7 @@ class WebRtcAudioClient(
 
             override fun onAddStream(stream: MediaStream?) {
                 if (isVideo && !closed && stream != null && stream.videoTracks.isNotEmpty()) {
-                    onRemoteVideoTrack(stream.videoTracks.first())
+                    handleRemoteVideoTrack(stream.videoTracks.first())
                 }
             }
 
@@ -217,12 +294,19 @@ class WebRtcAudioClient(
             override fun onDataChannel(dataChannel: DataChannel?) {}
             override fun onRenegotiationNeeded() {}
 
+            override fun onTrack(transceiver: RtpTransceiver?) {
+                if (!isVideo || closed) return
+                val track = transceiver?.receiver?.track()
+                if (track is VideoTrack) {
+                    handleRemoteVideoTrack(track)
+                }
+            }
+
             override fun onAddTrack(receiver: RtpReceiver?, mediaStreams: Array<out MediaStream>?) {
                 if (!isVideo || closed) return
                 val track = receiver?.track()
                 if (track is VideoTrack) {
-                    track.setEnabled(true)
-                    onRemoteVideoTrack(track)
+                    handleRemoteVideoTrack(track)
                 }
             }
         }) ?: throw IllegalStateException("Unable to initialize WebRTC PeerConnection")
@@ -251,6 +335,33 @@ class WebRtcAudioClient(
         peerConnection = pc
     }
 
+    private fun chooseBestCaptureProfile(
+        enumerator: CameraEnumerator,
+        deviceName: String
+    ): Triple<Int, Int, Int> {
+        return try {
+            val formats = enumerator.getSupportedFormats(deviceName).orEmpty()
+            if (formats.isEmpty()) return Triple(1280, 720, 30)
+
+            // Prefer 1080p (Full HD), fallback to 720p HD, then closest landscape 16:9/4:3 resolution
+            val best = formats.minByOrNull { fmt ->
+                val pixels = fmt.width * fmt.height
+                val targetPixels = TARGET_WIDTH * TARGET_HEIGHT
+                val penalty = if (fmt.width <= TARGET_WIDTH && fmt.height <= TARGET_HEIGHT) {
+                    abs(targetPixels - pixels)
+                } else {
+                    abs(pixels - targetPixels) + 4_000_000
+                }
+                penalty
+            } ?: return Triple(1280, 720, 30)
+
+            val maxFps = (best.framerate.max / 1000).coerceIn(15, TARGET_FPS)
+            Triple(best.width, best.height, maxFps)
+        } catch (_: Exception) {
+            Triple(1280, 720, 30)
+        }
+    }
+
     private fun setupLocalVideoTrack(
         factory: PeerConnectionFactory,
         pc: PeerConnection,
@@ -262,7 +373,8 @@ class WebRtcAudioClient(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (!hasCameraPerm) {
-            Log.w(TAG, "Camera permission missing, continuing video call in receive-only camera mode")
+            Log.w(TAG, "Camera permission missing, continuing video call in receive-only mode")
+            ensureVideoRecvOnlyTransceiver(pc)
             onLocalVideoTrack(null)
             return
         }
@@ -282,6 +394,7 @@ class WebRtcAudioClient(
             }
             if (selectedName == null) {
                 Log.w(TAG, "No camera device found on this device")
+                ensureVideoRecvOnlyTransceiver(pc)
                 onLocalVideoTrack(null)
                 return
             }
@@ -289,14 +402,26 @@ class WebRtcAudioClient(
             val capturer = enumerator.createCapturer(selectedName, null)
             if (capturer == null) {
                 Log.w(TAG, "Could not create camera capturer for $selectedName")
+                ensureVideoRecvOnlyTransceiver(pc)
                 onLocalVideoTrack(null)
                 return
             }
 
+            val (capW, capH, capFps) = chooseBestCaptureProfile(enumerator, selectedName)
             val textureHelper = SurfaceTextureHelper.create("ConnectroCaptureThread", egl.eglBaseContext)
             val vSource = factory.createVideoSource(capturer.isScreencast)
+            vSource.adaptOutputFormat(capW, capH, capFps)
             capturer.initialize(textureHelper, appContext, vSource.capturerObserver)
-            capturer.startCapture(640, 480, 30)
+            try {
+                capturer.startCapture(capW, capH, capFps)
+            } catch (firstErr: Exception) {
+                Log.w(TAG, "Preferred capture ${capW}x${capH}@${capFps} failed, retrying 1280x720", firstErr)
+                try {
+                    capturer.startCapture(1280, 720, 30)
+                } catch (_: Exception) {
+                    capturer.startCapture(640, 480, 30)
+                }
+            }
 
             val vTrack = factory.createVideoTrack("connectro_video_track", vSource).apply {
                 setEnabled(true)
@@ -307,13 +432,41 @@ class WebRtcAudioClient(
             videoSource = vSource
             localVideoTrack = vTrack
 
-            pc.addTrack(vTrack, listOf(streamId))
+            val sender = pc.addTrack(vTrack, listOf(streamId))
+            try {
+                val params = sender.parameters
+                params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
+                for (enc in params.encodings) {
+                    enc.maxBitrateBps = MAX_VIDEO_BITRATE_BPS
+                    enc.minBitrateBps = MIN_VIDEO_BITRATE_BPS
+                    enc.maxFramerate = TARGET_FPS
+                }
+                sender.parameters = params
+            } catch (e: Exception) {
+                Log.w(TAG, "Video bitrate config skipped", e)
+            }
+
             onCameraFacingChanged(isFront)
             onLocalVideoTrack(vTrack)
         } catch (e: Exception) {
             Log.w(TAG, "Failed to start local camera capture; continuing audio+remote video", e)
+            ensureVideoRecvOnlyTransceiver(pc)
             onLocalVideoTrack(null)
         }
+    }
+
+    private fun ensureVideoRecvOnlyTransceiver(pc: PeerConnection) {
+        try {
+            val hasVideoTransceiver = pc.transceivers.any {
+                it.mediaType == MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO
+            }
+            if (!hasVideoTransceiver) {
+                pc.addTransceiver(
+                    MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+                    RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.RECV_ONLY)
+                )
+            }
+        } catch (_: Exception) {}
     }
 
     fun createOffer(
@@ -445,6 +598,7 @@ class WebRtcAudioClient(
     }
 
     fun addRemoteIceCandidate(sdpMid: String, sdpMLineIndex: Int, candidate: String) {
+        if (closed) return
         val ice = IceCandidate(sdpMid, sdpMLineIndex, candidate)
         synchronized(pendingRemoteCandidates) {
             if (!remoteDescriptionSet) {
@@ -479,17 +633,39 @@ class WebRtcAudioClient(
             try {
                 videoCapturer?.stopCapture()
             } catch (_: Exception) {}
-            peerConnection?.close()
-            peerConnection?.dispose()
-            videoCapturer?.dispose()
-            surfaceTextureHelper?.dispose()
-            localVideoTrack?.dispose()
-            videoSource?.dispose()
-            localAudioTrack?.dispose()
-            audioSource?.dispose()
-            peerConnectionFactory?.dispose()
-            audioDeviceModule?.release()
-            eglBase?.release()
+            try {
+                peerConnection?.close()
+            } catch (_: Exception) {}
+            try {
+                videoCapturer?.dispose()
+            } catch (_: Exception) {}
+            try {
+                surfaceTextureHelper?.dispose()
+            } catch (_: Exception) {}
+            try {
+                localVideoTrack?.dispose()
+            } catch (_: Exception) {}
+            try {
+                videoSource?.dispose()
+            } catch (_: Exception) {}
+            try {
+                localAudioTrack?.dispose()
+            } catch (_: Exception) {}
+            try {
+                audioSource?.dispose()
+            } catch (_: Exception) {}
+            try {
+                peerConnection?.dispose()
+            } catch (_: Exception) {}
+            try {
+                peerConnectionFactory?.dispose()
+            } catch (_: Exception) {}
+            try {
+                audioDeviceModule?.release()
+            } catch (_: Exception) {}
+            try {
+                eglBase?.release()
+            } catch (_: Exception) {}
         } catch (e: Exception) {
             Log.w(TAG, "Error closing WebRTC resources", e)
         } finally {
@@ -504,7 +680,11 @@ class WebRtcAudioClient(
             audioDeviceModule = null
             eglBase = null
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    audioManager.clearCommunicationDevice()
+                }
                 audioManager.mode = previousAudioMode
+                @Suppress("DEPRECATION")
                 audioManager.isSpeakerphoneOn = previousSpeakerOn
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }

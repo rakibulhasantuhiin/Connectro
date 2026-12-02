@@ -40,10 +40,19 @@ const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:stun.services.mozilla.com:3478' }
+  { urls: 'stun:openrelay.metered.ca:80' },
+  {
+    urls: [
+      'turn:openrelay.metered.ca:80',
+      'turn:openrelay.metered.ca:80?transport=tcp',
+      'turn:openrelay.metered.ca:443',
+      'turn:openrelay.metered.ca:443?transport=tcp',
+      'turns:openrelay.metered.ca:443?transport=tcp'
+    ],
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  }
 ];
 
 export class WebCallController {
@@ -57,6 +66,7 @@ export class WebCallController {
   private incomingUnsub: Unsubscribe | null = null;
   private seenCandidates = new Set<string>();
   private handledCalls = new Set<string>();
+  private cancelledCalls = new Set<string>();
   private ringIntervalId: number | null = null;
   private ringTimeoutId: number | null = null;
   private ringCtx: AudioContext | null = null;
@@ -74,6 +84,22 @@ export class WebCallController {
     this.onStateChange(next);
   }
 
+  /**
+   * Unlock an HTMLAudioElement synchronously inside the user click gesture so
+   * Chrome/Safari/iOS never block remote call audio autoplay when ontrack fires later.
+   */
+  private unlockRemoteAudioElement(): void {
+    try {
+      if (!this.remoteAudio) {
+        this.remoteAudio = new Audio();
+        this.remoteAudio.autoplay = true;
+        this.remoteAudio.setAttribute('playsinline', 'true');
+      }
+      this.remoteAudio.muted = Boolean(this.state?.isSpeakerMuted);
+      this.remoteAudio.play().catch(() => {});
+    } catch {}
+  }
+
   observeIncomingCalls(myUid: string): void {
     this.incomingUnsub?.();
     const q = query(collection(db, 'calls'), where('memberUids', 'array-contains', myUid));
@@ -83,7 +109,7 @@ export class WebCallController {
         if (call.calleeUid !== myUid || call.status !== 'RINGING') continue;
         const createdMs = tsToMillis(call.createdAt) || Date.now();
         if (Date.now() - createdMs > 55_000) continue;
-        if (this.handledCalls.has(call.callId)) continue;
+        if (this.handledCalls.has(call.callId) || this.cancelledCalls.has(call.callId)) continue;
         if (this.state && (this.state.status === 'RINGING' || this.state.status === 'ACCEPTED')) continue;
 
         this.handledCalls.add(call.callId);
@@ -108,7 +134,7 @@ export class WebCallController {
           connectedAtMs: null,
           isMuted: false,
           isSpeakerMuted: false,
-          isMinimized: true, // Top floating banner in web browser!
+          isMinimized: true,
           errorMessage: null
         });
         this.startRingtone();
@@ -170,13 +196,24 @@ export class WebCallController {
       errorMessage: null
     });
 
+    this.unlockRemoteAudioElement();
+
     try {
       await this.initPeerConnection(callId, currentUser.uid, isVideo);
+      if (this.cancelledCalls.has(callId) || this.state?.callId !== callId) {
+        this.cleanup();
+        return;
+      }
       const offer = await this.pc!.createOffer({
         offerToReceiveAudio: true,
         offerToReceiveVideo: isVideo
       });
       await this.pc!.setLocalDescription(offer);
+
+      if (this.cancelledCalls.has(callId) || this.state?.callId !== callId) {
+        this.cleanup();
+        return;
+      }
 
       const payload: Record<string, unknown> = {
         callId,
@@ -191,7 +228,7 @@ export class WebCallController {
         calleeVerified: targetUser.verified,
         memberUids: [currentUser.uid, targetUser.uid],
         status: 'RINGING',
-        offerSdp: (offer.sdp || '').slice(0, 28_000),
+        offerSdp: (offer.sdp || '').slice(0, 29_500),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       };
@@ -199,13 +236,24 @@ export class WebCallController {
       if (targetUser.avatarData) payload.calleeAvatar = targetUser.avatarData.slice(0, 160_000);
 
       await setDoc(doc(db, 'calls', callId), payload);
+      if (this.cancelledCalls.has(callId) || this.state?.callId !== callId) {
+        updateDoc(doc(db, 'calls', callId), {
+          status: 'ENDED',
+          updatedAt: serverTimestamp()
+        }).catch(() => {});
+        this.cleanup();
+        return;
+      }
+
       this.attachSignaling(callId, currentUser.uid, false);
       this.startRingTimeout(callId, true);
       this.startOutgoingTone('ringing');
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Microphone or camera setup failed';
       if (this.state) this.emit({ ...this.state, errorMessage: msg });
-      setTimeout(() => this.cleanup(), 1800);
+      setTimeout(() => {
+        if (this.state?.callId === callId) this.cleanup();
+      }, 1800);
     }
   }
 
@@ -216,52 +264,66 @@ export class WebCallController {
     this.stopRingtone();
     if (this.ringTimeoutId) clearTimeout(this.ringTimeoutId);
 
+    this.unlockRemoteAudioElement();
     this.emit({ ...s, status: 'ACCEPTED', isMinimized: false, errorMessage: null });
 
     try {
       await this.initPeerConnection(s.callId, myUid, s.isVideo);
-      await this.pc!.setRemoteDescription({ type: 'offer', sdp: s.offerSdp });
+      if (this.cancelledCalls.has(s.callId) || this.state?.callId !== s.callId || !this.pc) {
+        this.cleanup();
+        return;
+      }
+      await this.pc.setRemoteDescription({ type: 'offer', sdp: s.offerSdp });
       this.remoteDescriptionReady = true;
       await this.flushPendingCandidates();
 
-      const answer = await this.pc!.createAnswer();
-      await this.pc!.setLocalDescription(answer);
+      const answer = await this.pc.createAnswer();
+      await this.pc.setLocalDescription(answer);
+
+      if (this.cancelledCalls.has(s.callId) || this.state?.callId !== s.callId) {
+        this.cleanup();
+        return;
+      }
 
       await updateDoc(doc(db, 'calls', s.callId), {
         status: 'ACCEPTED',
-        answerSdp: (answer.sdp || '').slice(0, 28_000),
+        answerSdp: (answer.sdp || '').slice(0, 29_500),
         updatedAt: serverTimestamp()
       });
-      this.markConnected();
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Failed to answer call';
       if (this.state) this.emit({ ...this.state, errorMessage: msg });
     }
   }
 
-  async declineIncomingCall(): Promise<void> {
+  declineIncomingCall(): void {
     const s = this.state;
-    this.stopRingtone();
     if (s) {
-      await updateDoc(doc(db, 'calls', s.callId), {
+      this.cancelledCalls.add(s.callId);
+    }
+    this.cleanup();
+    if (s) {
+      updateDoc(doc(db, 'calls', s.callId), {
         status: 'DECLINED',
         updatedAt: serverTimestamp()
       }).catch(() => {});
     }
-    this.cleanup();
   }
 
-  async endCall(): Promise<void> {
+  endCall(): void {
     const s = this.state;
-    this.stopRingtone();
+    const nextStatus = s && s.status === 'RINGING' && s.isIncoming ? 'DECLINED' : 'ENDED';
     if (s) {
-      const nextStatus = s.status === 'RINGING' && s.isIncoming ? 'DECLINED' : 'ENDED';
-      await updateDoc(doc(db, 'calls', s.callId), {
+      this.cancelledCalls.add(s.callId);
+    }
+    // Synchronously close UI, PeerConnection, camera & mic immediately so hanging up never hangs
+    this.cleanup();
+    if (s) {
+      updateDoc(doc(db, 'calls', s.callId), {
         status: nextStatus,
         updatedAt: serverTimestamp()
       }).catch(() => {});
     }
-    this.cleanup();
   }
 
   toggleMute(): void {
@@ -311,9 +373,9 @@ export class WebCallController {
       const camStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: nextFacing },
-          width: { ideal: 960, max: 1280 },
-          height: { ideal: 540, max: 720 },
-          frameRate: { ideal: 24, max: 30 }
+          width: { ideal: 1920, min: 640 },
+          height: { ideal: 1080, min: 360 },
+          frameRate: { ideal: 30, min: 15 }
         },
         audio: false
       });
@@ -324,21 +386,21 @@ export class WebCallController {
       const sender = this.pc.getSenders().find((s) => s.track?.kind === 'video');
       if (sender) {
         await sender.replaceTrack(newTrack);
+        await this.tuneVideoSender(sender);
       } else if (this.localStream) {
-        this.pc.addTrack(newTrack, this.localStream);
+        const added = this.pc.addTrack(newTrack, this.localStream);
+        await this.tuneVideoSender(added);
       }
 
+      const oldAudioTracks = this.localStream ? this.localStream.getAudioTracks() : [];
       if (this.localStream) {
         this.localStream.getVideoTracks().forEach((oldTrack) => {
-          this.localStream?.removeTrack(oldTrack);
           try {
             oldTrack.stop();
           } catch {}
         });
-        this.localStream.addTrack(newTrack);
-      } else {
-        this.localStream = camStream;
       }
+      this.localStream = new MediaStream([...oldAudioTracks, newTrack]);
 
       this.facingMode = nextFacing;
       if (this.state) {
@@ -357,53 +419,103 @@ export class WebCallController {
     this.emit({ ...this.state, isMinimized: minimized });
   }
 
-  private async initPeerConnection(callId: string, myUid: string, isVideo: boolean): Promise<void> {
-    this.remoteDescriptionReady = false;
-    this.pendingRemoteCandidates = [];
-    this.facingMode = 'user';
-    this.remoteStream = new MediaStream();
-
+  private async acquireLocalMedia(isVideo: boolean): Promise<{
+    stream: MediaStream;
+    needsRecvOnlyVideoTransceiver: boolean;
+  }> {
     const audioConstraints: MediaTrackConstraints = {
       echoCancellation: true,
       noiseSuppression: true,
       autoGainControl: true
     };
-
-    let needsRecvOnlyVideoTransceiver = false;
-    if (isVideo) {
-      try {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: audioConstraints,
-          video: {
-            facingMode: 'user',
-            width: { ideal: 960, max: 1280 },
-            height: { ideal: 540, max: 720 },
-            frameRate: { ideal: 24, max: 30 }
-          }
-        });
-      } catch {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: audioConstraints,
-          video: false
-        });
-        needsRecvOnlyVideoTransceiver = true;
-      }
-    } else {
-      this.localStream = await navigator.mediaDevices.getUserMedia({
+    if (!isVideo) {
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: audioConstraints,
         video: false
       });
+      return { stream, needsRecvOnlyVideoTransceiver: false };
     }
+
+    // Try Full HD 1080p -> HD 720p -> standard video -> audio-only receive-only fallback
+    const videoProfiles: MediaTrackConstraints[] = [
+      {
+        facingMode: { ideal: 'user' },
+        width: { ideal: 1920, min: 640 },
+        height: { ideal: 1080, min: 360 },
+        frameRate: { ideal: 30, min: 15 }
+      },
+      {
+        facingMode: { ideal: 'user' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      }
+    ];
+
+    for (const profile of videoProfiles) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: audioConstraints,
+          video: profile
+        });
+        return { stream, needsRecvOnlyVideoTransceiver: false };
+      } catch {}
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: true
+      });
+      return { stream, needsRecvOnlyVideoTransceiver: false };
+    } catch {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: audioConstraints,
+        video: false
+      });
+      return { stream, needsRecvOnlyVideoTransceiver: true };
+    }
+  }
+
+  private async tuneVideoSender(sender: RTCRtpSender): Promise<void> {
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.degradationPreference = 'balanced';
+      params.encodings.forEach((enc) => {
+        enc.maxBitrate = 2_500_000;
+        enc.maxFramerate = 30;
+      });
+      await sender.setParameters(params);
+    } catch {}
+  }
+
+  private async initPeerConnection(callId: string, myUid: string, isVideo: boolean): Promise<void> {
+    // IMPORTANT: Do NOT wipe this.pendingRemoteCandidates here!
+    // Early ICE candidates from caller can arrive while callee is still ringing before acceptIncomingCall() runs.
+    this.remoteDescriptionReady = false;
+    this.facingMode = 'user';
+    this.remoteStream = new MediaStream();
+
+    const { stream, needsRecvOnlyVideoTransceiver } = await this.acquireLocalMedia(isVideo);
+    this.localStream = stream;
 
     const pc = new RTCPeerConnection({
       iceServers: ICE_SERVERS,
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require',
-      iceCandidatePoolSize: 5
+      iceCandidatePoolSize: 8
     });
     this.pc = pc;
 
-    this.localStream.getTracks().forEach((track) => pc.addTrack(track, this.localStream!));
+    this.localStream.getTracks().forEach((track) => {
+      const sender = pc.addTrack(track, this.localStream!);
+      if (track.kind === 'video') {
+        this.tuneVideoSender(sender);
+      }
+    });
     if (needsRecvOnlyVideoTransceiver && !this.state?.isIncoming) {
       pc.addTransceiver('video', { direction: 'recvonly' });
     }
@@ -419,40 +531,53 @@ export class WebCallController {
     }
 
     pc.ontrack = (event) => {
-      if (!this.remoteStream) {
-        this.remoteStream = new MediaStream();
-      }
-      if (event.streams && event.streams[0]) {
-        event.streams[0].getTracks().forEach((track) => {
-          if (!this.remoteStream!.getTracks().some((t) => t.id === track.id)) {
-            this.remoteStream!.addTrack(track);
-          }
-        });
-      } else if (event.track) {
-        if (!this.remoteStream.getTracks().some((t) => t.id === event.track.id)) {
-          this.remoteStream.addTrack(event.track);
+      const existingTracks = this.remoteStream ? [...this.remoteStream.getTracks()] : [];
+      const incomingTracks =
+        event.streams && event.streams[0]
+          ? event.streams[0].getTracks()
+          : event.track
+          ? [event.track]
+          : [];
+
+      for (const track of incomingTracks) {
+        if (!existingTracks.some((t) => t.id === track.id)) {
+          existingTracks.push(track);
+          track.onunmute = () => {
+            if (this.state) {
+              this.emit({
+                ...this.state,
+                hasRemoteVideo: existingTracks.some((t) => t.kind === 'video' && t.readyState === 'live'),
+                streamRevision: this.state.streamRevision + 1
+              });
+            }
+          };
         }
       }
+
+      // Create a fresh MediaStream instance so <video>.srcObject always picks up newly added tracks!
+      const freshRemote = new MediaStream(existingTracks);
+      this.remoteStream = freshRemote;
 
       if (!this.remoteAudio) {
         this.remoteAudio = new Audio();
         this.remoteAudio.autoplay = true;
+        this.remoteAudio.setAttribute('playsinline', 'true');
       }
-      this.remoteAudio.srcObject = this.remoteStream;
+      this.remoteAudio.srcObject = freshRemote;
       this.remoteAudio.muted = Boolean(this.state?.isSpeakerMuted);
       this.remoteAudio.play().catch(() => {});
 
       if (this.state) {
         this.emit({
           ...this.state,
-          hasRemoteVideo: this.remoteStream.getVideoTracks().length > 0,
+          hasRemoteVideo: freshRemote.getVideoTracks().length > 0,
           streamRevision: this.state.streamRevision + 1
         });
       }
     };
 
     pc.onicecandidate = (event) => {
-      if (!event.candidate) return;
+      if (!event.candidate || this.cancelledCalls.has(callId)) return;
       const candId = `ice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       setDoc(doc(db, 'calls', callId, 'candidates', candId), {
         senderUid: myUid,
@@ -464,13 +589,20 @@ export class WebCallController {
     };
 
     pc.oniceconnectionstatechange = () => {
+      if (!this.state || this.state.callId !== callId) return;
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         this.markConnected();
       } else if (pc.iceConnectionState === 'disconnected') {
+        this.emit({ ...this.state, errorMessage: 'Network unstable, reconnecting...' });
         try {
           pc.restartIce?.();
         } catch {}
-      } else if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'closed') {
+      } else if (pc.iceConnectionState === 'failed') {
+        this.emit({ ...this.state, errorMessage: 'Switching to relay network...' });
+        try {
+          pc.restartIce?.();
+        } catch {}
+      } else if (pc.iceConnectionState === 'closed') {
         this.endCall();
       }
     };
@@ -484,12 +616,15 @@ export class WebCallController {
       if (call.status === 'ACCEPTED') {
         if (!isIncoming && call.answerSdp && this.pc && !this.remoteDescriptionReady) {
           this.stopRingtone();
+          this.stopOutgoingTone();
           if (this.ringTimeoutId) clearTimeout(this.ringTimeoutId);
+          if (this.state && this.state.status === 'RINGING') {
+            this.emit({ ...this.state, status: 'ACCEPTED', errorMessage: null });
+          }
           try {
             await this.pc.setRemoteDescription({ type: 'answer', sdp: call.answerSdp });
             this.remoteDescriptionReady = true;
             await this.flushPendingCandidates();
-            this.markConnected();
           } catch {}
         }
       } else if (call.status === 'DECLINED' || call.status === 'ENDED' || call.status === 'MISSED') {
@@ -520,16 +655,24 @@ export class WebCallController {
 
   private async flushPendingCandidates(): Promise<void> {
     if (!this.pc) return;
-    for (const c of this.pendingRemoteCandidates) {
+    const queued = [...this.pendingRemoteCandidates];
+    this.pendingRemoteCandidates = [];
+    for (const c of queued) {
       await this.pc.addIceCandidate(c).catch(() => {});
     }
-    this.pendingRemoteCandidates = [];
   }
 
   private markConnected(): void {
-    if (this.state && !this.state.connectedAtMs) {
+    if (this.state) {
       this.stopOutgoingTone();
-      this.emit({ ...this.state, status: 'ACCEPTED', connectedAtMs: Date.now() });
+      if (!this.state.connectedAtMs || this.state.errorMessage) {
+        this.emit({
+          ...this.state,
+          status: 'ACCEPTED',
+          connectedAtMs: this.state.connectedAtMs ?? Date.now(),
+          errorMessage: null
+        });
+      }
     }
   }
 
@@ -552,7 +695,9 @@ export class WebCallController {
     this.stopRingtone();
     const playChime = () => {
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!this.ringCtx) this.ringCtx = new AudioCtx();
         const ctx = this.ringCtx;
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});
@@ -598,7 +743,9 @@ export class WebCallController {
     this.stopOutgoingTone();
     const playTone = () => {
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         if (!this.outgoingCtx) this.outgoingCtx = new AudioCtx();
         const ctx = this.outgoingCtx;
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});

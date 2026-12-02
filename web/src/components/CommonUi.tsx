@@ -18,17 +18,24 @@ export const NameWithBadge: React.FC<{
   verified?: boolean;
   className?: string;
   badgeSize?: number;
-}> = ({ name, verified, className = '', badgeSize = 15 }) => (
-  <span className={`min-w-0 break-words leading-snug ${className}`}>
-    <span>{name || 'Connectro User'}</span>
-    {verified && (
-      <VerifiedBadge
-        size={badgeSize}
-        className="inline-block ml-1 align-text-bottom"
-      />
-    )}
-  </span>
-);
+  singleLine?: boolean;
+}> = ({ name, verified, className = '', badgeSize = 15, singleLine = false }) =>
+  singleLine ? (
+    <span className={`inline-flex items-center gap-1 max-w-full min-w-0 leading-snug ${className}`}>
+      <span className="truncate">{name || 'Connectro User'}</span>
+      {verified && <VerifiedBadge size={badgeSize} className="shrink-0" />}
+    </span>
+  ) : (
+    <span className={`min-w-0 break-words leading-snug ${className}`}>
+      <span>{name || 'Connectro User'}</span>
+      {verified && (
+        <VerifiedBadge
+          size={badgeSize}
+          className="inline-block ml-1 align-text-bottom"
+        />
+      )}
+    </span>
+  );
 
 export const AvatarView: React.FC<{
   avatarData?: string;

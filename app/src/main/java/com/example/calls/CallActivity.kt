@@ -177,7 +177,7 @@ class CallActivity : ComponentActivity() {
 
             ConnectroTheme {
                 val active = callState ?: return@ConnectroTheme
-                val eglContext = ConnectroCallManager.eglContext
+                val eglContext by ConnectroCallManager.eglContextFlow.collectAsStateWithLifecycle()
                 if (inPipMode) {
                     PiPCallCard(
                         state = active,
@@ -193,8 +193,14 @@ class CallActivity : ComponentActivity() {
                         remoteVideoTrack = remoteVideoTrack,
                         eglContext = eglContext,
                         onAccept = { requestAndAccept(active.isVideo) },
-                        onDecline = { ConnectroCallManager.declineIncomingCall(applicationContext) },
-                        onEnd = { ConnectroCallManager.endCall(applicationContext) },
+                        onDecline = {
+                            ConnectroCallManager.declineIncomingCall(applicationContext)
+                            finishAndRemoveTaskSafely()
+                        },
+                        onEnd = {
+                            ConnectroCallManager.endCall(applicationContext)
+                            finishAndRemoveTaskSafely()
+                        },
                         onToggleMute = { ConnectroCallManager.toggleMute(applicationContext) },
                         onToggleCamera = { ConnectroCallManager.toggleCamera() },
                         onSwitchCamera = { ConnectroCallManager.switchCamera() },
@@ -336,6 +342,7 @@ private fun WebRtcVideoSurface(
     eglContext: EglBase.Context?,
     mirror: Boolean,
     isOverlay: Boolean,
+    onFirstFrameRendered: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val rendererState = remember(eglContext) { mutableStateOf<SurfaceViewRenderer?>(null) }
@@ -372,7 +379,20 @@ private fun WebRtcVideoSurface(
         AndroidView(
             factory = { ctx ->
                 SurfaceViewRenderer(ctx).apply {
-                    init(eglContext, null)
+                    init(
+                        eglContext,
+                        object : RendererCommon.RendererEvents {
+                            override fun onFirstFrameRendered() {
+                                post { onFirstFrameRendered() }
+                            }
+
+                            override fun onFrameResolutionChanged(
+                                videoWidth: Int,
+                                videoHeight: Int,
+                                rotation: Int
+                            ) {}
+                        }
+                    )
                     setEnableHardwareScaler(true)
                     setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                     setMirror(mirror)
@@ -518,7 +538,8 @@ private fun FullScreenCallView(
         label = "pulse2"
     )
 
-    val hasRemoteVideo = state.isVideo && remoteVideoTrack != null && eglContext != null
+    var hasFirstRemoteFrame by remember(state.callId, remoteVideoTrack) { mutableStateOf(false) }
+    val hasRemoteVideo = state.isVideo && remoteVideoTrack != null && eglContext != null && hasFirstRemoteFrame
 
     Box(
         modifier = Modifier
@@ -529,14 +550,20 @@ private fun FullScreenCallView(
                 )
             )
     ) {
-        if (hasRemoteVideo) {
+        // Always mount the base remote SurfaceViewRenderer FIRST (isOverlay = false) so Z-order never jumps above the local PiP SurfaceViewRenderer
+        if (state.isVideo && eglContext != null) {
             WebRtcVideoSurface(
                 videoTrack = remoteVideoTrack,
                 eglContext = eglContext,
                 mirror = false,
                 isOverlay = false,
-                modifier = Modifier.fillMaxSize()
+                onFirstFrameRendered = { hasFirstRemoteFrame = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (hasRemoteVideo) 1f else 0f)
             )
+        }
+        if (hasRemoteVideo) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -593,7 +620,7 @@ private fun FullScreenCallView(
                                 if (hasRemoteVideo && state.connectedAtMs != null) {
                                     "${state.peerName} • ${formatCallTimer(durationSec)}"
                                 } else {
-                                    "Connectro HD Video"
+                                    "Connectro Full HD Video"
                                 }
                             } else {
                                 "Connectro HD Voice"

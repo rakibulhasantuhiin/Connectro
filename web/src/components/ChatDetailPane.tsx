@@ -465,310 +465,306 @@ export const ChatDetailPane: React.FC<{
   const willCancelHold = recMode === 'HOLD' && holdDragX < -90;
 
   return (
-    <div className="flex flex-col h-full bg-[var(--bg-app)]">
-      {/* Chat Header */}
-      <header className="px-3 sm:px-5 py-2.5 min-h-[64px] liquid-glass-strong border-b border-[var(--border-subtle)] flex items-center gap-3 shrink-0 z-10">
-        {onBack && (
-          <button
-            type="button"
-            onClick={onBack}
-            className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer shrink-0"
-            aria-label="Back to chats"
-          >
-            <ArrowLeft size={20} />
-          </button>
-        )}
+    <div className="relative flex flex-col h-full bg-[var(--bg-app)] overflow-hidden">
+      {/* Floating Translucent Liquid Glass Header & Banners */}
+      <div className="absolute top-0 inset-x-0 z-20 p-2 sm:px-4 space-y-2 pointer-events-none">
+        <header className="pointer-events-auto px-2.5 sm:px-4 py-1.5 min-h-[56px] rounded-3xl liquid-glass-strong flex items-center gap-2.5">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer shrink-0"
+              aria-label="Back to chats"
+            >
+              <ArrowLeft size={20} />
+            </button>
+          )}
 
-        <div
-          onClick={() => {
-            if (isGroup) setShowMembers(true);
-            else if (peerUid) onOpenUserProfile(peerUid);
-          }}
-          className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer group"
-        >
           <div
-            className="relative shrink-0"
-            onClick={(e) => {
-              if (hasActiveStory && onOpenStoryGroup) {
-                e.stopPropagation();
-                onOpenStoryGroup(peerUid);
-              }
+            onClick={() => {
+              if (isGroup) setShowMembers(true);
+              else if (peerUid) onOpenUserProfile(peerUid);
             }}
-            title={hasActiveStory ? 'View Story' : undefined}
+            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer group"
           >
-            <AvatarView
-              avatarData={isGroup ? '' : peerUser?.avatarData || ''}
-              displayName={headerTitle || 'C'}
-              size="sm"
-              isOnline={!isGroup && !isPendingRequest && isActuallyOnline(peerUser)}
-              hasStoryRing={hasActiveStory}
-            />
-            {hasActiveStory && (
-              <span
-                className="absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1E6FFF] text-white flex items-center justify-center ring-2 ring-white dark:ring-[#0F172A] shadow-xs"
-                title="View Story"
-              >
-                <BookOpen size={9} />
-              </span>
-            )}
-          </div>
-          <div className="min-w-0 flex-1">
-            {headerTitle ? (
-              <NameWithBadge
-                name={headerTitle}
-                verified={!isGroup && peerUser?.verified}
-                className="font-bold text-sm sm:text-base group-hover:text-[#1E6FFF] transition block"
-                badgeSize={15}
+            <div
+              className="relative shrink-0"
+              onClick={(e) => {
+                if (hasActiveStory && onOpenStoryGroup) {
+                  e.stopPropagation();
+                  onOpenStoryGroup(peerUid);
+                }
+              }}
+              title={hasActiveStory ? 'View Story' : undefined}
+            >
+              <AvatarView
+                avatarData={isGroup ? '' : peerUser?.avatarData || ''}
+                displayName={headerTitle || 'C'}
+                size="sm"
+                isOnline={!isGroup && !isPendingRequest && isActuallyOnline(peerUser)}
+                hasStoryRing={hasActiveStory}
               />
-            ) : (
-              <span className="inline-block w-32 h-4 rounded bg-[var(--bg-surface-variant)]" />
-            )}
-            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-              {hasActiveStory && onOpenStoryGroup && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenStoryGroup(peerUid);
-                  }}
-                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1E6FFF]/12 hover:bg-[#1E6FFF]/20 text-[#1E6FFF] text-[10px] font-bold cursor-pointer transition"
-                  title="Tap to view story"
-                >
-                  <BookOpen size={10} />
-                  <span>Story</span>
-                </button>
+            </div>
+            <div className="min-w-0 flex-1">
+              {headerTitle ? (
+                <NameWithBadge
+                  name={headerTitle}
+                  verified={!isGroup && peerUser?.verified}
+                  singleLine
+                  className="font-bold text-sm sm:text-base group-hover:text-[#1E6FFF] transition"
+                  badgeSize={15}
+                />
+              ) : (
+                <span className="inline-block w-32 h-4 rounded bg-[var(--bg-surface-variant)]" />
               )}
-              <span
-                className={`text-xs truncate ${
-                  typingOthers.length > 0 || (!isGroup && !isPendingRequest && isActuallyOnline(peerUser))
-                    ? 'text-[#22C55E] font-medium'
-                    : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                {isIncomingRequest
-                  ? 'Message Request'
-                  : isOutgoingRequest
-                  ? 'Request Pending'
-                  : typingOthers.length > 0
-                  ? 'typing...'
-                  : isGroup
-                  ? `${chat?.memberUids.length || 0} members`
-                  : isActuallyOnline(peerUser)
-                  ? 'Online'
-                  : peerUser?.lastSeenAt
-                  ? `Last seen ${formatTimestamp(peerUser.lastSeenAt)}`
-                  : peerUser
-                  ? 'Offline'
-                  : ''}
-              </span>
+              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                {hasActiveStory && onOpenStoryGroup && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenStoryGroup(peerUid);
+                    }}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1E6FFF]/12 hover:bg-[#1E6FFF]/20 text-[#1E6FFF] text-[10px] font-bold cursor-pointer transition shrink-0"
+                    title="Tap to view story"
+                  >
+                    <BookOpen size={10} />
+                    <span>Story</span>
+                  </button>
+                )}
+                <span
+                  className={`text-[11px] truncate whitespace-nowrap ${
+                    typingOthers.length > 0 || (!isGroup && !isPendingRequest && isActuallyOnline(peerUser))
+                      ? 'text-[#22C55E] font-medium'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {isIncomingRequest
+                    ? 'Message Request'
+                    : isOutgoingRequest
+                    ? 'Request Pending'
+                    : typingOthers.length > 0
+                    ? 'typing...'
+                    : isGroup
+                    ? `${chat?.memberUids.length || 0} members`
+                    : isActuallyOnline(peerUser)
+                    ? 'Online'
+                    : peerUser?.lastSeenAt
+                    ? `Last seen ${formatTimestamp(peerUser.lastSeenAt)}`
+                    : peerUser
+                    ? 'Offline'
+                    : ''}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="flex items-center gap-1 relative">
-          {!isGroup && peerUser && !isPendingRequest && (
-            <>
-              <button
-                type="button"
-                onClick={() => onStartCall(peerUser, chatId, false)}
-                title="Voice Call"
-                className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
-              >
-                <Phone size={19} />
-              </button>
-              <button
-                type="button"
-                onClick={() => onStartCall(peerUser, chatId, true)}
-                title="Video Call"
-                className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
-              >
-                <Video size={19} />
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setShowSearch(!showSearch);
-              if (showSearch) setSearchQuery('');
-            }}
-            title="Search messages"
-            className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer"
-          >
-            <Search size={19} />
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowMenu(!showMenu)}
-            title="Chat options"
-            className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer"
-          >
-            <MoreVertical size={19} />
-          </button>
+          <div className="flex items-center gap-0.5 relative shrink-0">
+            {!isGroup && peerUser && !isPendingRequest && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onStartCall(peerUser, chatId, false)}
+                  title="Voice Call"
+                  className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                >
+                  <Phone size={18} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartCall(peerUser, chatId, true)}
+                  title="Video Call"
+                  className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                >
+                  <Video size={18} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowMenu(!showMenu)}
+              title="Chat options"
+              className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer"
+            >
+              <MoreVertical size={18} />
+            </button>
 
-          {showMenu && (
-            <div className="absolute right-0 top-11 w-48 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-xl py-1.5 z-30">
-              {isGroup ? (
+            {showMenu && (
+              <div className="absolute right-0 top-11 w-48 rounded-2xl liquid-glass-strong shadow-xl py-1.5 z-30">
                 <button
                   type="button"
                   onClick={() => {
                     setShowMenu(false);
-                    setShowMembers(true);
+                    setShowSearch(!showSearch);
+                    if (showSearch) setSearchQuery('');
                   }}
                   className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
                 >
-                  <Users size={15} />
-                  <span>Group Members</span>
+                  <Search size={15} />
+                  <span>{showSearch ? 'Hide Search' : 'Search Messages'}</span>
                 </button>
-              ) : (
-                peerUid && (
-                  <>
-                    {hasActiveStory && onOpenStoryGroup && (
+                {isGroup ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMenu(false);
+                      setShowMembers(true);
+                    }}
+                    className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                  >
+                    <Users size={15} />
+                    <span>Group Members</span>
+                  </button>
+                ) : (
+                  peerUid && (
+                    <>
+                      {hasActiveStory && onOpenStoryGroup && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowMenu(false);
+                            onOpenStoryGroup(peerUid);
+                          }}
+                          className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 text-[#1E6FFF] font-semibold hover:bg-[#1E6FFF]/10 cursor-pointer"
+                        >
+                          <BookOpen size={15} />
+                          <span>View Story</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
                           setShowMenu(false);
-                          onOpenStoryGroup(peerUid);
+                          onOpenUserProfile(peerUid);
                         }}
-                        className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 text-[#1E6FFF] font-semibold hover:bg-[#1E6FFF]/10 cursor-pointer"
+                        className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
                       >
-                        <BookOpen size={15} />
-                        <span>View Story</span>
+                        <User size={15} />
+                        <span>View Profile</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMenu(false);
-                        onOpenUserProfile(peerUid);
-                      }}
-                      className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
-                    >
-                      <User size={15} />
-                      <span>View Profile</span>
-                    </button>
-                    {peerUser && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setShowMenu(false);
-                          await blockUser(peerUser);
-                          onBack?.();
-                        }}
-                        className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 text-red-500 hover:bg-red-500/10 cursor-pointer"
-                      >
-                        <Ban size={15} />
-                        <span>Block User</span>
-                      </button>
-                    )}
-                  </>
-                )
-              )}
+                      {peerUser && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setShowMenu(false);
+                            await blockUser(peerUser);
+                            onBack?.();
+                          }}
+                          className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 text-red-500 hover:bg-red-500/10 cursor-pointer"
+                        >
+                          <Ban size={15} />
+                          <span>Block User</span>
+                        </button>
+                      )}
+                    </>
+                  )
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    setReportTarget({
+                      id: '',
+                      chatId,
+                      senderId: peerUid,
+                      senderName: headerTitle,
+                      memberUids: [],
+                      type: 'TEXT',
+                      text: '',
+                      mediaData: '',
+                      mediaMimeType: '',
+                      fileName: '',
+                      mediaSizeBytes: 0,
+                      audioDurationMs: 0,
+                      waveform: [],
+                      replyToMessageId: '',
+                      replyToPreview: '',
+                      deliveredTo: [],
+                      seenBy: [],
+                      deleted: false
+                    });
+                  }}
+                  className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                >
+                  <Flag size={15} />
+                  <span>Report</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        {/* Message Request Banner */}
+        {isIncomingRequest && chat && (
+          <div className="pointer-events-auto p-3.5 rounded-2xl liquid-glass-strong space-y-2.5">
+            <div>
+              <div className="text-xs font-bold">Message Request</div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                Accept to allow voice/video calls and keep this conversation in your inbox, or decline to remove it.
+              </div>
+            </div>
+            <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  setShowMenu(false);
-                  setReportTarget({
-                    id: '',
-                    chatId,
-                    senderId: peerUid,
-                    senderName: headerTitle,
-                    memberUids: [],
-                    type: 'TEXT',
-                    text: '',
-                    mediaData: '',
-                    mediaMimeType: '',
-                    fileName: '',
-                    mediaSizeBytes: 0,
-                    audioDurationMs: 0,
-                    waveform: [],
-                    replyToMessageId: '',
-                    replyToPreview: '',
-                    deliveredTo: [],
-                    seenBy: [],
-                    deleted: false
-                  });
+                onClick={async () => {
+                  await declineMessageRequest(chat.id);
+                  onBack?.();
                 }}
-                className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                className="flex-1 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
               >
-                <Flag size={15} />
-                <span>Report</span>
+                Decline
+              </button>
+              <button
+                type="button"
+                onClick={() => acceptMessageRequest(chat)}
+                className="flex-1 py-2 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold hover:bg-[#1558D6] cursor-pointer"
+              >
+                Accept
               </button>
             </div>
-          )}
-        </div>
-      </header>
-
-      {/* Message Request Banner */}
-      {isIncomingRequest && chat && (
-        <div className="mx-3 sm:mx-5 mt-2 p-3.5 rounded-2xl liquid-glass space-y-2.5 shrink-0">
-          <div>
-            <div className="text-xs font-bold">Message Request</div>
-            <div className="text-[11px] text-[var(--text-secondary)]">
-              Accept to allow voice/video calls and keep this conversation in your inbox, or decline to remove it.
-            </div>
           </div>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={async () => {
-                await declineMessageRequest(chat.id);
-                onBack?.();
-              }}
-              className="flex-1 py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
-            >
-              Decline
-            </button>
-            <button
-              type="button"
-              onClick={() => acceptMessageRequest(chat)}
-              className="flex-1 py-2 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold hover:bg-[#1558D6] cursor-pointer"
-            >
-              Accept
-            </button>
+        )}
+        {isOutgoingRequest && (
+          <div className="pointer-events-auto px-3.5 py-2 rounded-2xl liquid-glass text-[#1E6FFF] text-xs font-medium flex items-center gap-2">
+            <Lock size={13} />
+            <span>Message request sent &mdash; calls stay disabled until accepted.</span>
           </div>
-        </div>
-      )}
-      {isOutgoingRequest && (
-        <div className="mx-3 sm:mx-5 mt-2 px-3.5 py-2 rounded-xl bg-[#1E6FFF]/10 text-[#1E6FFF] text-xs font-medium flex items-center gap-2 shrink-0">
-          <Lock size={13} />
-          <span>Message request sent &mdash; calls stay disabled until accepted.</span>
-        </div>
-      )}
+        )}
 
-      {/* Network / Low-Data Banner */}
-      {(!isOnlineNet || lowDataMode) && (
-        <div className="px-4 py-1.5 text-xs font-medium flex items-center gap-2 bg-[#1E6FFF]/12 text-[#1E6FFF]">
-          {!isOnlineNet ? <CloudOff size={14} /> : <Zap size={14} />}
-          <span>
-            {!isOnlineNet
-              ? 'Offline — messages are saved locally & auto-sync when internet connects'
-              : 'Ultra-Lite Mode active — reduced media bandwidth'}
-          </span>
-        </div>
-      )}
+        {/* Network / Low-Data Banner */}
+        {(!isOnlineNet || lowDataMode) && (
+          <div className="pointer-events-auto px-4 py-1.5 rounded-2xl liquid-glass text-xs font-medium flex items-center gap-2 text-[#1E6FFF]">
+            {!isOnlineNet ? <CloudOff size={14} /> : <Zap size={14} />}
+            <span>
+              {!isOnlineNet
+                ? 'Offline — messages are saved locally & auto-sync when internet connects'
+                : 'Ultra-Lite Mode active — reduced media bandwidth'}
+            </span>
+          </div>
+        )}
 
-      {showSearch && (
-        <div className="px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)]">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search in conversation..."
-            autoFocus
-            className="w-full px-3.5 py-2 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
-          />
-        </div>
-      )}
+        {showSearch && (
+          <div className="pointer-events-auto p-2 rounded-2xl liquid-glass-strong">
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search in conversation..."
+              autoFocus
+              className="w-full px-3 py-1.5 rounded-xl bg-transparent text-sm focus:outline-none"
+            />
+          </div>
+        )}
 
-      {error && (
-        <div className="px-4 pt-2">
-          <ErrorAlert message={error} onDismiss={() => setError(null)} />
-        </div>
-      )}
+        {error && (
+          <div className="pointer-events-auto">
+            <ErrorAlert message={error} onDismiss={() => setError(null)} />
+          </div>
+        )}
+      </div>
 
-      {/* Messages Feed (reversed flex-col-reverse just like LazyColumn reverseLayout=true) */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 flex flex-col-reverse gap-2.5">
+      {/* Messages Feed (full-bleed so messages glide behind floating Liquid Glass header & composer) */}
+      <div className="flex-1 overflow-y-auto px-3 sm:px-5 pt-24 pb-20 flex flex-col-reverse gap-2.5">
         {loading ? (
           <LoadingSpinner label="Loading messages..." />
         ) : (
@@ -1039,9 +1035,10 @@ export const ChatDetailPane: React.FC<{
         )}
       </div>
 
-      {/* Bottom Composer */}
-      <footer className="px-2.5 sm:px-4 pb-2.5 pt-1 shrink-0">
-        {replyTo && (
+      {/* Compact Floating Translucent Liquid Glass Composer */}
+      <footer className="absolute bottom-0 inset-x-0 z-20 px-3 sm:px-5 pb-2.5 pt-1 pointer-events-none">
+        <div className="pointer-events-auto">
+          {replyTo && (
           <div className="mb-1.5 px-4 py-2 rounded-2xl liquid-glass flex items-center gap-3">
             <Reply size={16} className="text-[#1E6FFF] shrink-0" />
             <div className="flex-1 min-w-0">
@@ -1161,7 +1158,7 @@ export const ChatDetailPane: React.FC<{
                   value={inputText}
                   onChange={(e) => handleTyping(e.target.value)}
                   placeholder="Message..."
-                  className="flex-1 px-3 py-2 rounded-full bg-transparent text-sm focus:outline-none"
+                  className="flex-1 px-2.5 py-1.5 rounded-full bg-transparent text-sm focus:outline-none"
                 />
               </>
             )}
@@ -1180,7 +1177,7 @@ export const ChatDetailPane: React.FC<{
                       : undefined
                 }}
                 title="Tap or hold to record voice message"
-                className={`w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0 shadow-md transition-colors touch-none select-none cursor-pointer ${
+                className={`w-9 h-9 rounded-full text-white flex items-center justify-center shrink-0 shadow-md transition-colors touch-none select-none cursor-pointer ${
                   willCancelHold
                     ? 'bg-red-500'
                     : recMode === 'HOLD'
@@ -1188,19 +1185,20 @@ export const ChatDetailPane: React.FC<{
                     : 'bg-[#1E6FFF] hover:bg-[#1558D6]'
                 }`}
               >
-                {willCancelHold ? <Trash2 size={18} /> : <Mic size={18} />}
+                {willCancelHold ? <Trash2 size={17} /> : <Mic size={17} />}
               </button>
             ) : (
               <button
                 type="submit"
-                className="w-10 h-10 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white flex items-center justify-center shrink-0 shadow-md cursor-pointer"
+                className="w-9 h-9 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white flex items-center justify-center shrink-0 shadow-md cursor-pointer"
                 aria-label="Send message"
               >
-                <Send size={17} />
+                <Send size={16} />
               </button>
             )}
           </form>
         )}
+        </div>
       </footer>
 
       {/* Image Lightbox */}

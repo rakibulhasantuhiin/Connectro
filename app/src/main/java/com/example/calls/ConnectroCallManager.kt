@@ -79,8 +79,11 @@ object ConnectroCallManager {
     private val _remoteVideoTrack = MutableStateFlow<VideoTrack?>(null)
     val remoteVideoTrack: StateFlow<VideoTrack?> = _remoteVideoTrack.asStateFlow()
 
+    private val _eglContext = MutableStateFlow<EglBase.Context?>(null)
+    val eglContextFlow: StateFlow<EglBase.Context?> = _eglContext.asStateFlow()
+
     val eglContext: EglBase.Context?
-        get() = webRtcClient?.eglContext
+        get() = _eglContext.value ?: webRtcClient?.eglContext
 
     private var callDocListener: ListenerRegistration? = null
     private var candidatesListener: ListenerRegistration? = null
@@ -89,7 +92,10 @@ object ConnectroCallManager {
     private var timerJob: Job? = null
     private var ringTimeoutJob: Job? = null
     private val seenCandidateIds = HashSet<String>()
+    private val bufferedCandidates = mutableListOf<Triple<String, Int, String>>()
+    private val candidateLock = Any()
     private val handledCallIds = HashSet<String>()
+    private val cancelledCallIds = HashSet<String>()
 
     fun onAppForegroundChanged(inForeground: Boolean) {
         _isAppInForeground.value = inForeground
@@ -126,6 +132,21 @@ object ConnectroCallManager {
         val callId = "call_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
         handledCallIds.add(callId)
 
+        val client = WebRtcAudioClient(
+            context = appContext,
+            isVideo = isVideo,
+            onLocalVideoTrack = { track -> _localVideoTrack.value = track },
+            onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
+            onCameraFacingChanged = { isFront ->
+                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+            },
+            onIceStateMessage = { msg ->
+                _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
+            }
+        )
+        webRtcClient = client
+        _eglContext.value = client.eglContext
+
         _activeCall.value = ActiveCallUiState(
             callId = callId,
             chatId = resolvedChatId,
@@ -143,23 +164,17 @@ object ConnectroCallManager {
             isMinimizedInApp = false
         )
 
-        val client = WebRtcAudioClient(
-            context = appContext,
-            isVideo = isVideo,
-            onLocalVideoTrack = { track -> _localVideoTrack.value = track },
-            onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
-            onCameraFacingChanged = { isFront ->
-                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
-            }
-        )
-        webRtcClient = client
-
         client.createOffer(
             onIceCandidate = { candidate ->
-                writeIceCandidate(appContext, callId, currentUser.uid, candidate)
+                if (!cancelledCallIds.contains(callId)) {
+                    writeIceCandidate(appContext, callId, currentUser.uid, candidate)
+                }
             },
             onOfferCreated = { offerSdp ->
                 scope.launch {
+                    if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                        return@launch
+                    }
                     try {
                         val db = FirestoreProvider.getInstance(appContext)
                         val payload = mutableMapOf<String, Any>(
@@ -175,7 +190,7 @@ object ConnectroCallManager {
                             "calleeVerified" to targetUser.verified,
                             "memberUids" to listOf(currentUser.uid, targetUser.uid),
                             "status" to CallStatus.RINGING.name,
-                            "offerSdp" to offerSdp.take(28_000),
+                            "offerSdp" to offerSdp.take(29_500),
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -186,6 +201,15 @@ object ConnectroCallManager {
                             payload["calleeAvatar"] = targetUser.avatarData.take(160_000)
                         }
                         db.collection("calls").document(callId).set(payload).await()
+                        if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                            db.collection("calls").document(callId).update(
+                                mapOf(
+                                    "status" to CallStatus.ENDED.name,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                            return@launch
+                        }
                         attachSignalingListeners(appContext, callId, currentUser.uid, isIncoming = false)
                         startRingingTimeout(appContext, callId, isCaller = true)
                         CallForegroundService.startOngoing(appContext)
@@ -201,7 +225,7 @@ object ConnectroCallManager {
                 markConnected(appContext)
             },
             onConnectionClosed = {
-                scope.launch { endCall(appContext) }
+                endCall(appContext)
             },
             onError = { msg ->
                 _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
@@ -218,7 +242,7 @@ object ConnectroCallManager {
         val createdMs = call.createdAt?.toDate()?.time ?: System.currentTimeMillis()
         if (System.currentTimeMillis() - createdMs > 55_000L) return
 
-        if (handledCallIds.contains(call.callId)) return
+        if (handledCallIds.contains(call.callId) || cancelledCallIds.contains(call.callId)) return
         val current = _activeCall.value
         if (current != null && current.status in listOf(CallStatus.RINGING, CallStatus.ACCEPTED)) {
             return
@@ -228,6 +252,11 @@ object ConnectroCallManager {
         val appContext = context.applicationContext
         val showBannerOnlyInApp = _isAppInForeground.value && !isDeviceLockedOrScreenOff(appContext)
         val isVideo = call.offerSdp.contains("m=video", ignoreCase = true)
+
+        synchronized(candidateLock) {
+            seenCandidateIds.clear()
+            bufferedCandidates.clear()
+        }
 
         _activeCall.value = ActiveCallUiState(
             callId = call.callId,
@@ -251,7 +280,6 @@ object ConnectroCallManager {
         attachSignalingListeners(appContext, call.callId, currentUserId, isIncoming = true)
         startRingingTimeout(appContext, call.callId, isCaller = false)
 
-        // Start foreground call banner/fullScreenIntent notification when outside Connectro or screen locked/off
         CallForegroundService.startIncoming(appContext)
         if (!showBannerOnlyInApp) {
             openCallActivity(appContext)
@@ -268,12 +296,6 @@ object ConnectroCallManager {
         ringTimeoutJob?.cancel()
         ringTimeoutJob = null
 
-        _activeCall.value = state.copy(
-            status = CallStatus.ACCEPTED,
-            isMinimizedInApp = false,
-            errorMessage = null
-        )
-
         val client = WebRtcAudioClient(
             context = appContext,
             isVideo = state.isVideo,
@@ -281,28 +303,42 @@ object ConnectroCallManager {
             onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
             onCameraFacingChanged = { isFront ->
                 _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+            },
+            onIceStateMessage = { msg ->
+                _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
             }
         )
         webRtcClient = client
+        _eglContext.value = client.eglContext
+
+        _activeCall.value = state.copy(
+            status = CallStatus.ACCEPTED,
+            isMinimizedInApp = false,
+            errorMessage = null
+        )
 
         client.acceptOffer(
             offerSdp = state.offerSdp,
             onIceCandidate = { candidate ->
-                writeIceCandidate(appContext, state.callId, myUid, candidate)
+                if (!cancelledCallIds.contains(state.callId)) {
+                    writeIceCandidate(appContext, state.callId, myUid, candidate)
+                }
             },
             onAnswerCreated = { answerSdp ->
                 scope.launch {
+                    if (cancelledCallIds.contains(state.callId) || _activeCall.value?.callId != state.callId) {
+                        return@launch
+                    }
                     try {
                         val db = FirestoreProvider.getInstance(appContext)
                         db.collection("calls").document(state.callId).update(
                             mapOf(
                                 "status" to CallStatus.ACCEPTED.name,
-                                "answerSdp" to answerSdp.take(28_000),
+                                "answerSdp" to answerSdp.take(29_500),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
                         CallForegroundService.startOngoing(appContext)
-                        markConnected(appContext)
                     } catch (e: Exception) {
                         Log.e(TAG, "Failed to publish answer SDP", e)
                         _activeCall.value = _activeCall.value?.copy(errorMessage = e.localizedMessage)
@@ -313,58 +349,74 @@ object ConnectroCallManager {
                 markConnected(appContext)
             },
             onConnectionClosed = {
-                scope.launch { endCall(appContext) }
+                endCall(appContext)
             },
             onError = { err ->
                 _activeCall.value = _activeCall.value?.copy(errorMessage = err)
             }
         )
+
+        // Flush any ICE candidates received from caller while phone was ringing!
+        val earlyCandidates = synchronized(candidateLock) {
+            val copy = bufferedCandidates.toList()
+            bufferedCandidates.clear()
+            copy
+        }
+        for ((sdpMid, mLine, cand) in earlyCandidates) {
+            client.addRemoteIceCandidate(sdpMid, mLine, cand)
+        }
     }
 
     fun declineIncomingCall(context: Context) {
-        val state = _activeCall.value ?: return
+        val state = _activeCall.value
         val appContext = context.applicationContext
-        stopRingtoneAndVibration(appContext)
-        scope.launch {
-            try {
-                FirestoreProvider.getInstance(appContext)
-                    .collection("calls").document(state.callId)
-                    .update(
-                        mapOf(
-                            "status" to CallStatus.DECLINED.name,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-            } catch (_: Exception) {}
-            cleanupInternal(appContext)
+        if (state != null) {
+            cancelledCallIds.add(state.callId)
+        }
+        cleanupInternal(appContext)
+        if (state != null) {
+            scope.launch {
+                try {
+                    FirestoreProvider.getInstance(appContext)
+                        .collection("calls").document(state.callId)
+                        .update(
+                            mapOf(
+                                "status" to CallStatus.DECLINED.name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                } catch (_: Exception) {}
+            }
         }
     }
 
     fun endCall(context: Context) {
         val state = _activeCall.value
         val appContext = context.applicationContext
-        stopRingtoneAndVibration(appContext)
-        if (state == null) {
-            cleanupInternal(appContext)
-            return
+        if (state != null) {
+            cancelledCallIds.add(state.callId)
         }
-        val finalStatus = if (state.status == CallStatus.RINGING && state.isIncoming) {
+        val finalStatus = if (state != null && state.status == CallStatus.RINGING && state.isIncoming) {
             CallStatus.DECLINED.name
         } else {
             CallStatus.ENDED.name
         }
-        scope.launch {
-            try {
-                FirestoreProvider.getInstance(appContext)
-                    .collection("calls").document(state.callId)
-                    .update(
-                        mapOf(
-                            "status" to finalStatus,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-            } catch (_: Exception) {}
-            cleanupInternal(appContext)
+        // Immediately close UI, ringtone, service & clear active call so hanging up NEVER lags or freezes!
+        cleanupInternal(appContext)
+
+        if (state != null) {
+            scope.launch {
+                try {
+                    FirestoreProvider.getInstance(appContext)
+                        .collection("calls").document(state.callId)
+                        .update(
+                            mapOf(
+                                "status" to finalStatus,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -452,10 +504,13 @@ object ConnectroCallManager {
                         if (!isIncoming && call.answerSdp.isNotBlank()) {
                             stopRingtoneAndVibration(appContext)
                             ringTimeoutJob?.cancel()
+                            val cur = _activeCall.value
+                            if (cur != null && cur.status == CallStatus.RINGING) {
+                                _activeCall.value = cur.copy(status = CallStatus.ACCEPTED, errorMessage = null)
+                            }
                             webRtcClient?.setRemoteAnswer(call.answerSdp) { errMsg ->
                                 _activeCall.value = _activeCall.value?.copy(errorMessage = errMsg)
                             }
-                            markConnected(appContext)
                         }
                     }
                     CallStatus.DECLINED, CallStatus.ENDED, CallStatus.MISSED -> {
@@ -471,14 +526,21 @@ object ConnectroCallManager {
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
                 for (doc in snap.documents) {
-                    if (!seenCandidateIds.add(doc.id)) continue
                     val senderUid = doc.getString("senderUid").orEmpty()
                     if (senderUid == myUid || senderUid.isBlank()) continue
+                    val cand = doc.getString("candidate").orEmpty()
+                    if (cand.isBlank()) continue
                     val sdpMid = doc.getString("sdpMid").orEmpty()
                     val sdpMLineIndex = (doc.getLong("sdpMLineIndex") ?: 0L).toInt()
-                    val cand = doc.getString("candidate").orEmpty()
-                    if (cand.isNotBlank()) {
-                        webRtcClient?.addRemoteIceCandidate(sdpMid, sdpMLineIndex, cand)
+
+                    synchronized(candidateLock) {
+                        if (!seenCandidateIds.add(doc.id)) continue
+                        val client = webRtcClient
+                        if (client == null) {
+                            bufferedCandidates.add(Triple(sdpMid, sdpMLineIndex, cand))
+                        } else {
+                            client.addRemoteIceCandidate(sdpMid, sdpMLineIndex, cand)
+                        }
                     }
                 }
             }
@@ -515,7 +577,8 @@ object ConnectroCallManager {
             val now = System.currentTimeMillis()
             _activeCall.value = cur.copy(
                 status = CallStatus.ACCEPTED,
-                connectedAtMs = now
+                connectedAtMs = now,
+                errorMessage = null
             )
             startCallTimer(now)
             CallForegroundService.startOngoing(appContext)
@@ -622,14 +685,26 @@ object ConnectroCallManager {
         callDocListener = null
         candidatesListener?.remove()
         candidatesListener = null
-        seenCandidateIds.clear()
+        synchronized(candidateLock) {
+            seenCandidateIds.clear()
+            bufferedCandidates.clear()
+        }
         stopRingtoneAndVibration(appContext)
         _localVideoTrack.value = null
         _remoteVideoTrack.value = null
-        webRtcClient?.close()
-        webRtcClient = null
+        _eglContext.value = null
         _callDurationSeconds.value = 0L
         _activeCall.value = null
         CallForegroundService.stop(appContext)
+
+        val clientToClose = webRtcClient
+        webRtcClient = null
+        if (clientToClose != null) {
+            scope.launch {
+                // Allow Compose SurfaceViewRenderer onDispose to detach sinks cleanly before EglBase.release()
+                delay(150L)
+                clientToClose.close()
+            }
+        }
     }
 }
