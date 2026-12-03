@@ -427,7 +427,7 @@ fun ChatDetailScreen(
                                     name = headerTitle,
                                     verified = !isGroup && (peerUser?.verified == true),
                                     maxLines = 1,
-                                    enableMarquee = true,
+                                    enableMarquee = false,
                                     textStyle = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = if (headerTitle.length > 22) 14.sp else 15.sp,

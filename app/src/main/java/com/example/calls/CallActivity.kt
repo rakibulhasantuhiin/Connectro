@@ -683,8 +683,9 @@ private fun FullScreenCallView(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 66.dp)
-                        .size(116.dp)
+                        .padding(top = 66.dp, end = 12.dp)
+                        .width(110.dp)
+                        .height(154.dp)
                         .clip(RoundedCornerShape(28.dp))
                         .background(
                             Brush.linearGradient(
