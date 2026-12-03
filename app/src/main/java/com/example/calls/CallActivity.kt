@@ -10,10 +10,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Outline
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.TextureView
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
@@ -94,9 +96,15 @@ import com.example.ui.theme.ConnectroTheme
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.OnlineGreen
 import org.webrtc.EglBase
+import org.webrtc.EglRenderer
+import org.webrtc.GlRectDrawer
 import org.webrtc.RendererCommon
 import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoFrame
+import org.webrtc.VideoSink
 import org.webrtc.VideoTrack
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class CallActivity : ComponentActivity() {
     companion object {
@@ -436,6 +444,158 @@ private fun WebRtcVideoSurface(
     }
 }
 
+private class WebRtcTextureView(
+    context: Context,
+    private val eglContext: EglBase.Context?,
+    private var isMirrored: Boolean
+) : TextureView(context), TextureView.SurfaceTextureListener, VideoSink {
+
+    private val eglRenderer = EglRenderer("WebRtcTextureView")
+    private var isInitialized = false
+
+    init {
+        surfaceTextureListener = this
+        isOpaque = false
+        if (eglContext != null) {
+            try {
+                eglRenderer.init(eglContext, EglBase.CONFIG_PLAIN, GlRectDrawer())
+                eglRenderer.setMirror(isMirrored)
+                isInitialized = true
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun setMirror(mirror: Boolean) {
+        if (isMirrored != mirror) {
+            isMirrored = mirror
+            if (isInitialized) {
+                try {
+                    eglRenderer.setMirror(mirror)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        if (isInitialized) {
+            try {
+                eglRenderer.createEglSurface(surface)
+                if (width > 0 && height > 0) {
+                    eglRenderer.setLayoutAspectRatio(width.toFloat() / height.toFloat())
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        if (isInitialized && width > 0 && height > 0) {
+            try {
+                eglRenderer.setLayoutAspectRatio(width.toFloat() / height.toFloat())
+            } catch (_: Exception) {}
+        }
+    }
+
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        if (isInitialized) {
+            val latch = CountDownLatch(1)
+            try {
+                eglRenderer.releaseEglSurface { latch.countDown() }
+                latch.await(200, TimeUnit.MILLISECONDS)
+            } catch (_: Exception) {}
+        }
+        return true
+    }
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+
+    override fun onFrame(frame: VideoFrame) {
+        if (isInitialized) {
+            try {
+                eglRenderer.onFrame(frame)
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun release() {
+        if (isInitialized) {
+            isInitialized = false
+            try {
+                eglRenderer.release()
+            } catch (_: Exception) {}
+        }
+    }
+}
+
+@Composable
+private fun WebRtcTextureSurface(
+    videoTrack: VideoTrack?,
+    eglContext: EglBase.Context?,
+    mirror: Boolean,
+    cornerRadiusDp: Dp = 0.dp,
+    modifier: Modifier = Modifier
+) {
+    val cornerRadiusPx = with(LocalDensity.current) { cornerRadiusDp.toPx() }
+    val viewRef = remember(eglContext) { mutableStateOf<WebRtcTextureView?>(null) }
+
+    DisposableEffect(videoTrack, viewRef.value) {
+        val view = viewRef.value
+        if (view != null && videoTrack != null) {
+            try {
+                videoTrack.addSink(view)
+            } catch (_: Exception) {}
+        }
+        onDispose {
+            if (view != null && videoTrack != null) {
+                try {
+                    videoTrack.removeSink(view)
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    DisposableEffect(eglContext) {
+        onDispose {
+            viewRef.value?.release()
+            viewRef.value = null
+        }
+    }
+
+    if (eglContext != null) {
+        AndroidView(
+            factory = { ctx ->
+                WebRtcTextureView(ctx, eglContext, mirror).apply {
+                    if (cornerRadiusPx > 0f) {
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                if (view.width > 0 && view.height > 0) {
+                                    outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
+                                }
+                            }
+                        }
+                        clipToOutline = true
+                    }
+                    viewRef.value = this
+                }
+            },
+            update = { view ->
+                view.setMirror(mirror)
+                if (cornerRadiusPx > 0f) {
+                    view.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, outline: Outline) {
+                            if (v.width > 0 && v.height > 0) {
+                                outline.setRoundRect(0, 0, v.width, v.height, cornerRadiusPx)
+                            }
+                        }
+                    }
+                    view.clipToOutline = true
+                    view.invalidateOutline()
+                }
+            },
+            modifier = modifier
+        )
+    }
+}
+
 @Composable
 private fun PiPCallCard(
     state: ActiveCallUiState,
@@ -678,32 +838,32 @@ private fun FullScreenCallView(
                 }
             }
 
-            // Liquid Glass Squircle Self-View PiP (native ViewOutlineProvider clipping prevents SurfaceView corner/line artifacts)
+            // Liquid Glass Squircle Self-View PiP (TextureView clipping guarantees video never bleeds outside the rounded glass frame)
             if (state.isVideo && eglContext != null && (!state.isIncoming || state.status == CallStatus.ACCEPTED)) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(top = 66.dp, end = 12.dp)
-                        .width(110.dp)
-                        .height(154.dp)
-                        .clip(RoundedCornerShape(28.dp))
+                        .width(114.dp)
+                        .height(160.dp)
+                        .clip(RoundedCornerShape(30.dp))
                         .background(
                             Brush.linearGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.26f),
                                     Color.White.copy(alpha = 0.08f)
                                 )
                             )
                         )
                         .border(
-                            width = 1.25.dp,
+                            width = 1.5.dp,
                             brush = Brush.linearGradient(
                                 listOf(
-                                    Color.White.copy(alpha = 0.55f),
-                                    Color.White.copy(alpha = 0.18f)
+                                    Color.White.copy(alpha = 0.65f),
+                                    Color.White.copy(alpha = 0.20f)
                                 )
                             ),
-                            shape = RoundedCornerShape(28.dp)
+                            shape = RoundedCornerShape(30.dp)
                         )
                         .padding(4.dp),
                     contentAlignment = Alignment.Center
@@ -711,18 +871,19 @@ private fun FullScreenCallView(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color(0xFF0C1527).copy(alpha = 0.72f)),
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(Color(0xFF0C1527)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (localVideoTrack != null && state.isCameraOn) {
-                            WebRtcVideoSurface(
+                            WebRtcTextureSurface(
                                 videoTrack = localVideoTrack,
                                 eglContext = eglContext,
                                 mirror = state.isFrontCamera,
-                                isOverlay = true,
-                                cornerRadiusDp = 24.dp,
-                                modifier = Modifier.fillMaxSize()
+                                cornerRadiusDp = 26.dp,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(26.dp))
                             )
                         } else {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -730,7 +891,7 @@ private fun FullScreenCallView(
                                     Icons.Filled.VideocamOff,
                                     contentDescription = "Camera off",
                                     tint = Color.White.copy(alpha = 0.75f),
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(24.dp)
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Text(

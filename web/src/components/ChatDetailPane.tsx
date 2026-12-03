@@ -183,6 +183,13 @@ export const ChatDetailPane: React.FC<{
   const pointerActiveRef = useRef(false);
 
   const typingTimeoutRef = useRef<number | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement>(null);
+
+  const scrollToLatest = (smooth = true) => {
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+  };
 
   useEffect(() => {
     const cachedMsgs = loadCachedMessages(currentUser.uid, chatId);
@@ -233,6 +240,13 @@ export const ChatDetailPane: React.FC<{
         (m.fileName || '').toLowerCase().includes(q)
     );
   }, [combinedMessages, searchQuery]);
+
+  // Smoothly auto-scroll to the latest message whenever messages change or a new message arrives
+  useEffect(() => {
+    if (filteredMessages.length > 0) {
+      scrollToLatest(true);
+    }
+  }, [filteredMessages[0]?.id]);
 
   const isGroup = chat?.type === 'GROUP';
   const peerUid = chat?.memberUids.find((m) => m !== currentUser.uid) || '';
@@ -286,8 +300,10 @@ export const ChatDetailPane: React.FC<{
     setReplyTo(null);
     setTyping(chatId, false);
     setError(null);
+    scrollToLatest(true);
     try {
       await sendMessage({ chat, sender: currentUser, type: 'TEXT', text, replyTo: reply });
+      scrollToLatest(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send message');
     }
@@ -316,6 +332,7 @@ export const ChatDetailPane: React.FC<{
         replyTo
       });
       setReplyTo(null);
+      scrollToLatest(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send photo');
     }
@@ -340,6 +357,7 @@ export const ChatDetailPane: React.FC<{
         replyTo
       });
       setReplyTo(null);
+      scrollToLatest(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to attach file');
     }
@@ -398,6 +416,7 @@ export const ChatDetailPane: React.FC<{
         replyTo
       });
       setReplyTo(null);
+      scrollToLatest(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Voice upload failed');
     }
@@ -776,7 +795,10 @@ export const ChatDetailPane: React.FC<{
       </div>
 
       {/* 2. Bounded Scrollable Messages Feed (strictly between header bottom & composer top) */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-3 flex flex-col-reverse gap-2.5">
+      <div
+        ref={messagesContainerRef}
+        className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-3 flex flex-col-reverse gap-2.5"
+      >
         {loading ? (
           <LoadingSpinner label="Loading messages..." />
         ) : (
@@ -896,10 +918,10 @@ export const ChatDetailPane: React.FC<{
                         }
                         setSelectedMsgActions(msg);
                       }}
-                      className={`px-3.5 py-2.5 shadow-xs cursor-pointer select-text transition active:scale-[0.99] ${
+                      className={`px-3.5 py-2.5 shadow-sm cursor-pointer select-text transition-all duration-200 active:scale-[0.98] animate-messenger-pop ${
                         isMine
-                          ? 'connectro-gradient text-white rounded-2xl rounded-br-sm'
-                          : 'bg-[#EEF2F8] dark:bg-[#1E293B] text-[var(--text-primary)] rounded-2xl rounded-bl-sm'
+                          ? 'bg-gradient-to-br from-[#1E6FFF]/85 to-[#00C2A8]/75 backdrop-blur-md text-white rounded-2xl rounded-br-xs border border-white/35 shadow-[0_4px_16px_rgba(30,111,255,0.22)]'
+                          : 'liquid-glass text-[var(--text-primary)] rounded-2xl rounded-bl-xs border border-white/25 dark:border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.06)]'
                       }`}
                     >
                       {msg.replyToPreview && !msg.deleted && (
@@ -1202,7 +1224,7 @@ export const ChatDetailPane: React.FC<{
             ) : (
               <button
                 type="submit"
-                className="w-9 h-9 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white flex items-center justify-center shrink-0 shadow-md cursor-pointer"
+                className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#1E6FFF] to-[#00C2A8] text-white flex items-center justify-center shrink-0 shadow-md border border-white/40 cursor-pointer active:scale-95 transition"
                 aria-label="Send message"
               >
                 <Send size={16} />

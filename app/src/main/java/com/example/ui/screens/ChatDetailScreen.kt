@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -83,6 +84,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +98,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -236,6 +240,7 @@ fun ChatDetailScreen(
     var isTapRecording by remember { mutableStateOf(false) }
     var holdDragX by remember { mutableFloatStateOf(0f) }
     var pendingCallTarget by remember { mutableStateOf<Pair<UserProfile, Boolean>?>(null) }
+    val listState = rememberLazyListState()
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -248,6 +253,7 @@ fun ChatDetailScreen(
                 MediaUtils.compressImageToBase64(context, uri, maxDimension = maxDim, maxBytes = maxBytes)
                     .onSuccess { encoded ->
                         viewModel.sendImage(currentUser, encoded.dataUriOrBase64, encoded.sizeBytes)
+                        scope.launch { listState.animateScrollToItem(0) }
                     }
                     .onFailure { mediaError = it.message ?: "Failed to compress photo" }
             }
@@ -269,6 +275,7 @@ fun ChatDetailScreen(
                             mimeType = encoded.mimeType,
                             sizeBytes = encoded.sizeBytes
                         )
+                        scope.launch { listState.animateScrollToItem(0) }
                     }
                     .onFailure { mediaError = it.message ?: "Failed to attach file" }
             }
@@ -822,7 +829,15 @@ fun ChatDetailScreen(
                         }?.id
                     }
 
+                    // Auto-scroll down to the latest message immediately whenever a message is sent or received
+                    LaunchedEffect(filtered.firstOrNull()?.id) {
+                        if (filtered.isNotEmpty()) {
+                            listState.animateScrollToItem(0)
+                        }
+                    }
+
                     LazyColumn(
+                        state = listState,
                         reverseLayout = true,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -940,6 +955,7 @@ fun ChatDetailScreen(
                         voiceRecorder.stopForUpload()
                             .onSuccess { (audioBytes, dur, wave) ->
                                 viewModel.sendVoice(currentUser, audioBytes, dur, wave)
+                                scope.launch { listState.animateScrollToItem(0) }
                             }
                             .onFailure { mediaError = it.message }
                     }
@@ -1104,6 +1120,7 @@ fun ChatDetailScreen(
                                                     voiceRecorder.stopForUpload()
                                                         .onSuccess { (audioBytes, dur, wave) ->
                                                             viewModel.sendVoice(currentUser, audioBytes, dur, wave)
+                                                            scope.launch { listState.animateScrollToItem(0) }
                                                         }
                                                         .onFailure { mediaError = it.message }
                                                 }
@@ -1132,11 +1149,24 @@ fun ChatDetailScreen(
                                     val toSend = inputText
                                     inputText = ""
                                     viewModel.sendText(currentUser, toSend)
+                                    scope.launch { listState.animateScrollToItem(0) }
                                 },
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                CobaltPrimary,
+                                                CyanPulse
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = Color.White.copy(alpha = 0.40f),
+                                        shape = CircleShape
+                                    )
                                     .testTag("chat_send_button")
                             ) {
                                 Icon(
@@ -1681,15 +1711,71 @@ private fun MessageBubble(
     )
     val replyThresholdPx = with(density) { 55.dp.toPx() }
 
+    var entered by remember(message.id) { mutableStateOf(false) }
+    LaunchedEffect(message.id) {
+        entered = true
+    }
+
+    val popScale by animateFloatAsState(
+        targetValue = if (entered) 1f else 0.70f,
+        animationSpec = spring(
+            dampingRatio = 0.65f,
+            stiffness = 380f
+        ),
+        label = "bubble_pop_scale"
+    )
+    val popAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = spring(stiffness = 500f),
+        label = "bubble_pop_alpha"
+    )
+    val popSlideY by animateFloatAsState(
+        targetValue = if (entered) 0f else 22f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = 400f
+        ),
+        label = "bubble_pop_slide"
+    )
+
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val bubbleShape = RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = if (isMine) 20.dp else 4.dp,
+        bottomEnd = if (isMine) 4.dp else 20.dp
+    )
     val bubbleBrush = if (isMine) {
-        Brush.linearGradient(listOf(OutgoingBubbleStart, OutgoingBubbleEnd))
+        Brush.linearGradient(
+            listOf(
+                Color(0xFF1E6FFF).copy(alpha = 0.85f),
+                Color(0xFF00C2A8).copy(alpha = 0.76f)
+            )
+        )
     } else {
-        val bg = if (isDark) IncomingBubbleDark else IncomingBubbleLight
-        Brush.linearGradient(listOf(bg, bg))
+        if (isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0xFF1E293B).copy(alpha = 0.72f),
+                    Color(0xFF0F172A).copy(alpha = 0.58f)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.88f),
+                    Color(0xFFF1F5F9).copy(alpha = 0.74f)
+                )
+            )
+        }
+    }
+    val bubbleBorderColor = if (isMine) {
+        Color.White.copy(alpha = 0.38f)
+    } else {
+        if (isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.82f)
     }
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
-    val subColor = if (isMine) Color.White.copy(alpha = 0.78f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val subColor = if (isMine) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant
 
     Box(
         modifier = Modifier
@@ -1751,7 +1837,17 @@ private fun MessageBubble(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) },
+                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
+                .graphicsLayer {
+                    scaleX = popScale
+                    scaleY = popScale
+                    alpha = popAlpha
+                    translationY = popSlideY
+                    transformOrigin = TransformOrigin(
+                        pivotFractionX = if (isMine) 0.95f else 0.05f,
+                        pivotFractionY = 1.0f
+                    )
+                },
             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
         ) {
             if (showSenderName) {
@@ -1768,17 +1864,11 @@ private fun MessageBubble(
             Box(
                 modifier = Modifier
                     .widthIn(max = 300.dp)
-                    .clip(
-                        RoundedCornerShape(
-                            topStart = 18.dp,
-                            topEnd = 18.dp,
-                            bottomStart = if (isMine) 18.dp else 4.dp,
-                            bottomEnd = if (isMine) 4.dp else 18.dp
-                        )
-                    )
+                    .clip(bubbleShape)
                     .background(bubbleBrush)
+                    .border(width = 1.dp, color = bubbleBorderColor, shape = bubbleShape)
                     .combinedClickable(onClick = onOpenActions, onLongClick = onOpenActions)
-                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                    .padding(horizontal = 13.dp, vertical = 9.dp)
             ) {
             Column {
                 if (message.replyToPreview.isNotBlank() && !message.deleted) {

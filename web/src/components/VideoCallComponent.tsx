@@ -228,8 +228,8 @@ export const VideoCallComponent: React.FC<{
             )}
 
             {/* Local User Self-View PiP (Liquid Glass Squircle) */}
-            <div className="absolute top-16 sm:top-auto sm:bottom-6 right-3 sm:right-6 w-28 h-28 sm:w-36 sm:h-36 rounded-[26px] sm:rounded-[30px] p-1 bg-gradient-to-br from-white/30 via-white/12 to-white/5 backdrop-blur-2xl border border-white/40 shadow-[0_14px_34px_rgba(0,0,0,0.45)] flex items-center justify-center">
-              <div className="w-full h-full rounded-[22px] sm:rounded-[26px] overflow-hidden bg-slate-900/75 flex items-center justify-center">
+            <div className="absolute top-16 sm:top-auto sm:bottom-6 right-3 sm:right-6 w-28 h-40 sm:w-36 sm:h-52 rounded-[28px] sm:rounded-[32px] p-1 bg-gradient-to-br from-white/30 via-white/12 to-white/5 backdrop-blur-2xl border border-white/40 shadow-[0_14px_34px_rgba(0,0,0,0.45)] flex items-center justify-center">
+              <div className="w-full h-full rounded-[24px] sm:rounded-[28px] overflow-hidden bg-slate-900/75 flex items-center justify-center">
                 {call.isVideoOn && call.hasLocalVideo ? (
                   <video
                     ref={setLocalVideoEl}
@@ -267,8 +267,8 @@ export const VideoCallComponent: React.FC<{
             </div>
 
             {!call.isIncoming && call.hasLocalVideo && (
-              <div className="absolute bottom-28 right-4 sm:right-8 w-28 h-28 sm:w-36 sm:h-36 rounded-[26px] sm:rounded-[30px] p-1 bg-gradient-to-br from-white/30 via-white/12 to-white/5 backdrop-blur-2xl border border-white/40 shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
-                <div className="w-full h-full rounded-[22px] sm:rounded-[26px] overflow-hidden bg-slate-900/75 flex items-center justify-center">
+              <div className="absolute bottom-28 right-4 sm:right-8 w-28 h-40 sm:w-36 sm:h-52 rounded-[28px] sm:rounded-[32px] p-1 bg-gradient-to-br from-white/30 via-white/12 to-white/5 backdrop-blur-2xl border border-white/40 shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
+                <div className="w-full h-full rounded-[24px] sm:rounded-[28px] overflow-hidden bg-slate-900/75 flex items-center justify-center">
                   {call.isVideoOn ? (
                     <video
                       ref={setLocalVideoEl}
