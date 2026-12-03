@@ -465,18 +465,18 @@ export const ChatDetailPane: React.FC<{
   const willCancelHold = recMode === 'HOLD' && holdDragX < -90;
 
   return (
-    <div className="relative flex flex-col h-full bg-[var(--bg-app)] overflow-hidden">
-      {/* Floating Translucent Liquid Glass Header & Banners */}
-      <div className="absolute top-0 inset-x-0 z-20 p-2 sm:px-4 space-y-2 pointer-events-none">
-        <header className="pointer-events-auto px-2.5 sm:px-4 py-1.5 min-h-[56px] rounded-3xl liquid-glass-strong flex items-center gap-2.5">
+    <div className="flex flex-col h-full liquid-backdrop overflow-hidden animate-liquid-slide">
+      {/* 1. Top Liquid Glass Header & Banners (Messages scroll strictly below this!) */}
+      <div className="shrink-0 p-2 sm:px-4 space-y-2 z-20">
+        <header className="px-2.5 sm:px-4 py-1.5 min-h-[56px] rounded-3xl liquid-glass-strong flex items-center gap-2.5">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer shrink-0"
+              className="md:hidden w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer shrink-0"
               aria-label="Back to chats"
             >
-              <ArrowLeft size={20} />
+              <ArrowLeft size={19} />
             </button>
           )}
 
@@ -559,24 +559,24 @@ export const ChatDetailPane: React.FC<{
             </div>
           </div>
 
-          <div className="flex items-center gap-0.5 relative shrink-0">
+          <div className="flex items-center gap-1.5 relative shrink-0">
             {!isGroup && peerUser && !isPendingRequest && (
               <>
                 <button
                   type="button"
                   onClick={() => onStartCall(peerUser, chatId, false)}
                   title="Voice Call"
-                  className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
                 >
-                  <Phone size={18} />
+                  <Phone size={17} />
                 </button>
                 <button
                   type="button"
                   onClick={() => onStartCall(peerUser, chatId, true)}
                   title="Video Call"
-                  className="w-9 h-9 rounded-full hover:bg-[#1E6FFF]/10 text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
                 >
-                  <Video size={18} />
+                  <Video size={17} />
                 </button>
               </>
             )}
@@ -584,9 +584,9 @@ export const ChatDetailPane: React.FC<{
               type="button"
               onClick={() => setShowMenu(!showMenu)}
               title="Chat options"
-              className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
             >
-              <MoreVertical size={18} />
+              <MoreVertical size={17} />
             </button>
 
             {showMenu && (
@@ -696,7 +696,7 @@ export const ChatDetailPane: React.FC<{
 
         {/* Message Request Banner */}
         {isIncomingRequest && chat && (
-          <div className="pointer-events-auto p-3.5 rounded-2xl liquid-glass-strong space-y-2.5">
+          <div className="p-3.5 rounded-2xl liquid-glass-strong space-y-2.5 animate-liquid-fade">
             <div>
               <div className="text-xs font-bold">Message Request</div>
               <div className="text-[11px] text-[var(--text-secondary)]">
@@ -725,7 +725,7 @@ export const ChatDetailPane: React.FC<{
           </div>
         )}
         {isOutgoingRequest && (
-          <div className="pointer-events-auto px-3.5 py-2 rounded-2xl liquid-glass text-[#1E6FFF] text-xs font-medium flex items-center gap-2">
+          <div className="px-3.5 py-2 rounded-2xl liquid-glass text-[#1E6FFF] text-xs font-medium flex items-center gap-2">
             <Lock size={13} />
             <span>Message request sent &mdash; calls stay disabled until accepted.</span>
           </div>
@@ -733,7 +733,7 @@ export const ChatDetailPane: React.FC<{
 
         {/* Network / Low-Data Banner */}
         {(!isOnlineNet || lowDataMode) && (
-          <div className="pointer-events-auto px-4 py-1.5 rounded-2xl liquid-glass text-xs font-medium flex items-center gap-2 text-[#1E6FFF]">
+          <div className="px-4 py-1.5 rounded-2xl liquid-glass text-xs font-medium flex items-center gap-2 text-[#1E6FFF]">
             {!isOnlineNet ? <CloudOff size={14} /> : <Zap size={14} />}
             <span>
               {!isOnlineNet
@@ -744,27 +744,39 @@ export const ChatDetailPane: React.FC<{
         )}
 
         {showSearch && (
-          <div className="pointer-events-auto p-2 rounded-2xl liquid-glass-strong">
+          <div className="p-2 rounded-2xl liquid-glass-strong flex items-center gap-2 animate-liquid-fade">
+            <Search size={15} className="ml-2 text-[var(--text-secondary)] shrink-0" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search in conversation..."
               autoFocus
-              className="w-full px-3 py-1.5 rounded-xl bg-transparent text-sm focus:outline-none"
+              className="flex-1 px-2 py-1 rounded-xl bg-transparent text-sm focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={() => {
+                setShowSearch(false);
+                setSearchQuery('');
+              }}
+              className="w-7 h-7 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+              aria-label="Close search"
+            >
+              <X size={14} />
+            </button>
           </div>
         )}
 
         {error && (
-          <div className="pointer-events-auto">
+          <div>
             <ErrorAlert message={error} onDismiss={() => setError(null)} />
           </div>
         )}
       </div>
 
-      {/* Messages Feed (full-bleed so messages glide behind floating Liquid Glass header & composer) */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-5 pt-24 pb-20 flex flex-col-reverse gap-2.5">
+      {/* 2. Bounded Scrollable Messages Feed (strictly between header bottom & composer top) */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 sm:px-5 py-3 flex flex-col-reverse gap-2.5">
         {loading ? (
           <LoadingSpinner label="Loading messages..." />
         ) : (
@@ -1035,11 +1047,11 @@ export const ChatDetailPane: React.FC<{
         )}
       </div>
 
-      {/* Compact Floating Translucent Liquid Glass Composer */}
-      <footer className="absolute bottom-0 inset-x-0 z-20 px-3 sm:px-5 pb-2.5 pt-1 pointer-events-none">
-        <div className="pointer-events-auto">
+      {/* 3. Bottom Compact Liquid Glass Composer */}
+      <footer className="shrink-0 px-3 sm:px-5 pb-2.5 pt-1.5 z-20">
+        <div>
           {replyTo && (
-          <div className="mb-1.5 px-4 py-2 rounded-2xl liquid-glass flex items-center gap-3">
+          <div className="mb-1.5 px-4 py-2 rounded-2xl liquid-glass flex items-center gap-3 animate-liquid-fade">
             <Reply size={16} className="text-[#1E6FFF] shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="text-xs font-semibold">Replying to {replyTo.senderName}</div>
@@ -1050,9 +1062,9 @@ export const ChatDetailPane: React.FC<{
             <button
               type="button"
               onClick={() => setReplyTo(null)}
-              className="p-1 rounded-full hover:bg-black/10 cursor-pointer"
+              className="w-7 h-7 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
             >
-              <X size={16} />
+              <X size={14} />
             </button>
           </div>
         )}
@@ -1141,16 +1153,16 @@ export const ChatDetailPane: React.FC<{
               <>
                 <label
                   title="Send photo"
-                  className="w-10 h-10 rounded-full hover:bg-[#1E6FFF]/10 flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
                 >
-                  <ImageIcon size={20} />
+                  <ImageIcon size={18} />
                   <input type="file" accept="image/*" className="hidden" onChange={handlePickImage} />
                 </label>
                 <label
                   title="Attach file"
-                  className="w-10 h-10 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer shrink-0"
+                  className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[var(--text-secondary)] cursor-pointer shrink-0"
                 >
-                  <Paperclip size={20} />
+                  <Paperclip size={18} />
                   <input type="file" className="hidden" onChange={handlePickFile} />
                 </label>
                 <input
@@ -1311,11 +1323,11 @@ export const ChatDetailPane: React.FC<{
       {/* Compact Message Options Dialog */}
       {selectedMsgActions && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setSelectedMsgActions(null)}
         >
           <div
-            className="w-full max-w-[290px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-3.5 shadow-2xl space-y-2.5"
+            className="w-full max-w-[295px] liquid-glass-strong rounded-3xl p-3.5 shadow-2xl space-y-2.5 animate-liquid-pop"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Compact 1-line snippet */}
@@ -1451,11 +1463,11 @@ export const ChatDetailPane: React.FC<{
       {/* In-App Forward to Chat Modal */}
       {forwardTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setForwardTarget(null)}
         >
           <div
-            className="w-full max-w-xs bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-4 shadow-2xl space-y-3"
+            className="w-full max-w-xs liquid-glass-strong rounded-3xl p-4 shadow-2xl space-y-3 animate-liquid-pop"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -1463,9 +1475,9 @@ export const ChatDetailPane: React.FC<{
               <button
                 type="button"
                 onClick={() => setForwardTarget(null)}
-                className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                className="w-7 h-7 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
               >
-                <X size={16} />
+                <X size={15} />
               </button>
             </div>
 

@@ -7,10 +7,7 @@ import {
   CheckCircle2,
   Globe,
   Lock,
-  Mail,
-  ShieldCheck,
-  Sparkles,
-  Zap
+  Mail
 } from 'lucide-react';
 import { auth, googleProvider } from '../services/firebase';
 import {
@@ -36,72 +33,41 @@ import { AvatarView, ErrorAlert } from './CommonUi';
 const LAST_EMAIL_KEY = 'connectro_last_signed_in_email';
 
 export const WelcomeScreen: React.FC<{ onGetStarted: () => void }> = ({ onGetStarted }) => (
-  <div className="min-h-screen w-full bg-gradient-to-b from-[#071124] via-[#0B489B] to-[#090E1A] text-white flex items-center justify-center p-5">
-    <div className="w-full max-w-xl flex flex-col justify-between gap-7 py-4">
-      <div>
-        <div className="flex items-center gap-3 mb-6">
+  <div className="relative min-h-screen w-full overflow-hidden bg-gradient-to-b from-[#040914] via-[#0A1D42] to-[#050C1B] text-white flex items-center justify-center p-6">
+    {/* Ambient luminous glow orbs behind the translucent Liquid Glass card */}
+    <div className="pointer-events-none absolute -top-24 -left-20 w-80 h-80 rounded-full bg-[#1E6FFF]/35 blur-3xl" />
+    <div className="pointer-events-none absolute bottom-10 -right-16 w-80 h-80 rounded-full bg-[#00C2A8]/25 blur-3xl" />
+
+    <div className="relative z-10 w-full max-w-md flex flex-col justify-between gap-10 py-6">
+      <div />
+
+      {/* Centered Liquid Glass showcase card */}
+      <div className="rounded-[34px] bg-gradient-to-b from-white/[0.14] to-white/[0.05] backdrop-blur-2xl border border-white/25 shadow-[0_24px_80px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] px-7 py-10 flex flex-col items-center text-center">
+        <div className="w-24 h-24 rounded-[28px] p-2 bg-gradient-to-br from-white/20 to-[#00C2A8]/10 border border-white/30 backdrop-blur-xl shadow-2xl mb-5">
           <img
             src="/assets/img_connectro_icon_fg.jpg"
             alt="Connectro"
-            className="w-11 h-11 rounded-2xl object-cover shadow-lg"
+            className="w-full h-full rounded-[22px] object-cover"
           />
-          <span className="text-2xl font-bold tracking-tight">Connectro</span>
-          <span className="ml-auto text-xs px-2.5 py-1 rounded-full bg-white/10 border border-white/15 text-cyan-300 font-medium">
-            Web &amp; Mobile Synced
-          </span>
         </div>
 
-        <img
-          src="/assets/img_welcome_hero.jpg"
-          alt="Connectro social messaging"
-          className="w-full h-52 sm:h-60 object-cover rounded-3xl shadow-2xl border border-white/10 mb-7"
-        />
-
-        <h1 className="text-3xl sm:text-4xl font-extrabold leading-tight mb-3">
-          Messaging built for fast, expressive connections.
+        <h1 className="text-4xl font-extrabold tracking-tight text-white mb-2.5">
+          Connectro
         </h1>
-        <p className="text-white/80 text-base mb-6">
-          Real-time 1:1 &amp; group chats, crystal-clear voice notes, 24-hour HD stories, voice calls, and verified identities synced live across your phone &amp; browser.
+        <p className="text-white/80 text-base mb-5">
+          Simple, fast &amp; private messaging.
         </p>
 
-        <div className="space-y-3">
-          {[
-            {
-              icon: Zap,
-              title: 'Instant Real-Time Delivery',
-              desc: 'Live typing, delivered/seen receipts, voice waveforms & media'
-            },
-            {
-              icon: Sparkles,
-              title: '24-Hour Ephemeral Stories',
-              desc: 'Full HD stories with custom text & stickers, public or followers-only'
-            },
-            {
-              icon: ShieldCheck,
-              title: 'Privacy-First Controls',
-              desc: 'Public or private accounts, unique @handles & verified badges'
-            }
-          ].map((item) => (
-            <div
-              key={item.title}
-              className="flex items-center gap-3.5 p-3.5 rounded-2xl bg-white/10 backdrop-blur-sm border border-white/10"
-            >
-              <div className="w-10 h-10 rounded-full bg-[#00C2A8]/20 text-[#00C2A8] flex items-center justify-center shrink-0">
-                <item.icon size={20} />
-              </div>
-              <div>
-                <div className="font-semibold text-sm">{item.title}</div>
-                <div className="text-xs text-white/75">{item.desc}</div>
-              </div>
-            </div>
-          ))}
+        <div className="inline-flex items-center px-4 py-2 rounded-full bg-white/[0.09] border border-white/20 backdrop-blur-md text-xs sm:text-sm font-semibold text-[#5EEAD4]">
+          Chats &nbsp;•&nbsp; HD Calls &nbsp;•&nbsp; Stories
         </div>
       </div>
 
+      {/* Liquid Glass CTA Button */}
       <button
         type="button"
         onClick={onGetStarted}
-        className="w-full h-14 rounded-2xl bg-[#1E6FFF] hover:bg-[#1558D6] font-semibold text-base flex items-center justify-center gap-2 shadow-xl shadow-blue-600/30 transition cursor-pointer"
+        className="w-full h-14 rounded-[20px] bg-gradient-to-r from-[#1E6FFF]/80 to-[#0EA5E9]/70 hover:from-[#1E6FFF]/95 hover:to-[#0EA5E9]/85 backdrop-blur-xl border border-white/35 font-semibold text-base text-white flex items-center justify-center gap-2 shadow-[0_14px_38px_rgba(30,111,255,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition cursor-pointer"
       >
         <span>Get Started</span>
         <ArrowRight size={20} />

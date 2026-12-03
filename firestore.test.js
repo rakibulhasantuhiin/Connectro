@@ -679,4 +679,73 @@ test("Voice call signaling and ICE candidate participant isolation", async () =>
   );
 });
 
+test("Story reactions owner/reactor isolation and validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const storyId = "st_alice_react_1";
+  const now = pastDate(2000);
+  const futureExp = new Date(Date.now() + 3600_000);
+
+  await assertSucceeds(
+    aliceDb.collection("stories").doc(storyId).set({
+      userId: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice",
+      authorVerified: true,
+      mediaType: "IMAGE",
+      mediaData: "data:image/jpeg;base64,AAAA",
+      caption: "Sunny day",
+      visibility: "PUBLIC",
+      createdAt: now,
+      expiresAt: futureExp,
+    })
+  );
+
+  const reactionDocId = `${storyId}_${BOB_UID}`;
+  // Bob can react with LOVE and update to WOW; Charlie cannot read Bob's reaction or spoof Bob
+  await assertSucceeds(
+    bobDb.collection("storyReactions").doc(reactionDocId).set({
+      storyId,
+      storyOwnerId: ALICE_UID,
+      reactorUid: BOB_UID,
+      reactorName: "Bob",
+      reactorUsername: "bob",
+      reactionType: "LOVE",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("storyReactions").doc(reactionDocId).update({
+      reactionType: "WOW",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("storyReactions").doc(reactionDocId).get());
+  await assertFails(charlieDb.collection("storyReactions").doc(reactionDocId).get());
+  await assertFails(
+    charlieDb.collection("storyReactions").doc(`${storyId}_${BOB_UID}_spoof`).set({
+      storyId,
+      storyOwnerId: ALICE_UID,
+      reactorUid: BOB_UID,
+      reactorName: "Charlie",
+      reactorUsername: "charlie",
+      reactionType: "HAHA",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("storyReactions").doc(`${storyId}_${BOB_UID}`).update({
+      reactionType: "INVALID_REACTION",
+      updatedAt: pastDate(100),
+    })
+  );
+});
+
+
 

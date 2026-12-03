@@ -86,7 +86,7 @@ export const VideoCallComponent: React.FC<{
 
   if (call.isMinimized) {
     return (
-      <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md rounded-2xl bg-[#0F172A]/95 text-white border border-white/15 shadow-2xl px-3.5 py-2.5 flex items-center gap-3 backdrop-blur-md">
+      <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md rounded-3xl bg-slate-900/75 text-white border border-white/25 shadow-[0_18px_40px_rgba(0,0,0,0.45)] px-3.5 py-2.5 flex items-center gap-3 backdrop-blur-2xl">
         <AvatarView avatarData={call.peerAvatar} displayName={call.peerName} size="sm" isOnline />
         <button
           type="button"
@@ -171,19 +171,19 @@ export const VideoCallComponent: React.FC<{
   return (
     <div className="fixed inset-0 z-50 bg-[#070D1A] text-white flex flex-col justify-between p-4 sm:p-6 overflow-hidden">
       {/* Top Header Controls */}
-      <div className="flex items-center justify-between max-w-4xl w-full mx-auto z-10">
+      <div className="flex items-center justify-between max-w-4xl w-full mx-auto z-10 gap-2">
         <button
           type="button"
           onClick={() => controller.setMinimized(true)}
-          className="px-3.5 py-2 rounded-full bg-black/45 hover:bg-black/65 text-xs font-semibold flex items-center gap-1.5 backdrop-blur-md cursor-pointer border border-white/10"
+          className="px-3.5 py-2 rounded-full bg-white/14 hover:bg-white/22 text-xs font-semibold flex items-center gap-1.5 backdrop-blur-2xl cursor-pointer border border-white/30 shadow-lg transition"
         >
           <Minimize2 size={15} />
-          <span>Mini PiP</span>
+          <span className="hidden xs:inline sm:inline">Mini PiP</span>
         </button>
 
-        <div className="flex items-center gap-2 px-4 py-1.5 rounded-full bg-black/45 backdrop-blur-md border border-white/10 text-xs font-semibold text-[#66E8D6]">
-          <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse" />
-          <span>{statusLabel}</span>
+        <div className="flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-full bg-white/14 backdrop-blur-2xl border border-white/30 text-xs font-semibold text-[#66E8D6] shadow-lg truncate">
+          <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse shrink-0" />
+          <span className="truncate">{statusLabel}</span>
         </div>
 
         {call.chatId ? (
@@ -193,13 +193,13 @@ export const VideoCallComponent: React.FC<{
               controller.setMinimized(true);
               onOpenChat(call.chatId);
             }}
-            className="px-3.5 py-2 rounded-full bg-black/45 hover:bg-black/65 text-xs font-semibold flex items-center gap-1.5 backdrop-blur-md cursor-pointer border border-white/10"
+            className="px-3.5 py-2 rounded-full bg-white/14 hover:bg-white/22 text-xs font-semibold flex items-center gap-1.5 backdrop-blur-2xl cursor-pointer border border-white/30 shadow-lg transition"
           >
             <MessageCircle size={15} />
-            <span>Chat</span>
+            <span className="hidden xs:inline sm:inline">Chat</span>
           </button>
         ) : (
-          <div className="w-16" />
+          <div className="w-12 sm:w-16" />
         )}
       </div>
 
@@ -227,22 +227,24 @@ export const VideoCallComponent: React.FC<{
               </div>
             )}
 
-            {/* Local User Self-View PiP */}
-            <div className="absolute bottom-24 sm:bottom-6 right-4 sm:right-6 w-28 sm:w-44 aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden bg-slate-900 border-2 border-white/25 shadow-2xl flex items-center justify-center">
-              {call.isVideoOn && call.hasLocalVideo ? (
-                <video
-                  ref={setLocalVideoEl}
-                  autoPlay
-                  playsInline
-                  muted
-                  className={`w-full h-full object-cover ${call.facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
-                />
-              ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-slate-800 text-white/60 text-[11px] font-semibold">
-                  <CameraOff size={18} />
-                  <span>Camera Off</span>
-                </div>
-              )}
+            {/* Local User Self-View PiP (Liquid Glass Squircle) */}
+            <div className="absolute top-16 sm:top-auto sm:bottom-6 right-3 sm:right-6 w-28 h-28 sm:w-36 sm:h-36 rounded-[26px] sm:rounded-[30px] p-1 bg-gradient-to-br from-white/30 via-white/12 to-white/5 backdrop-blur-2xl border border-white/40 shadow-[0_14px_34px_rgba(0,0,0,0.45)] flex items-center justify-center">
+              <div className="w-full h-full rounded-[22px] sm:rounded-[26px] overflow-hidden bg-slate-900/75 flex items-center justify-center">
+                {call.isVideoOn && call.hasLocalVideo ? (
+                  <video
+                    ref={setLocalVideoEl}
+                    autoPlay
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover ${call.facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
+                  />
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-white/75 text-[11px] font-semibold">
+                    <CameraOff size={18} />
+                    <span>Cam Off</span>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         ) : (
@@ -265,20 +267,22 @@ export const VideoCallComponent: React.FC<{
             </div>
 
             {!call.isIncoming && call.hasLocalVideo && (
-              <div className="absolute bottom-28 right-4 sm:right-8 w-28 sm:w-40 aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden bg-slate-900 border-2 border-white/25 shadow-2xl">
-                {call.isVideoOn ? (
-                  <video
-                    ref={setLocalVideoEl}
-                    autoPlay
-                    playsInline
-                    muted
-                    className={`w-full h-full object-cover ${call.facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-slate-800 text-white/60 text-[11px] font-semibold">
-                    Camera Off
-                  </div>
-                )}
+              <div className="absolute bottom-28 right-4 sm:right-8 w-28 h-28 sm:w-36 sm:h-36 rounded-[26px] sm:rounded-[30px] p-1 bg-gradient-to-br from-white/30 via-white/12 to-white/5 backdrop-blur-2xl border border-white/40 shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
+                <div className="w-full h-full rounded-[22px] sm:rounded-[26px] overflow-hidden bg-slate-900/75 flex items-center justify-center">
+                  {call.isVideoOn ? (
+                    <video
+                      ref={setLocalVideoEl}
+                      autoPlay
+                      playsInline
+                      muted
+                      className={`w-full h-full object-cover ${call.facingMode === 'user' ? 'scale-x-[-1]' : ''}`}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-white/75 text-[11px] font-semibold">
+                      Cam Off
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -311,7 +315,7 @@ export const VideoCallComponent: React.FC<{
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-around px-4 py-3 rounded-3xl bg-black/55 backdrop-blur-xl border border-white/10 shadow-2xl">
+          <div className="flex items-center justify-around px-3 sm:px-5 py-3 rounded-3xl bg-white/14 backdrop-blur-2xl border border-white/30 shadow-[0_16px_42px_rgba(0,0,0,0.45)]">
             <button
               type="button"
               onClick={() => controller.toggleMute()}

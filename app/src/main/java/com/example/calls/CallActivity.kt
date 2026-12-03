@@ -9,10 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Outline
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
+import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,6 +28,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -72,6 +76,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -325,7 +330,7 @@ class CallActivity : ComponentActivity() {
     private fun finishAndRemoveTaskSafely() {
         if (isFinishing) return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            if (isTaskRoot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 finishAndRemoveTask()
             } else {
                 finish()
@@ -342,10 +347,12 @@ private fun WebRtcVideoSurface(
     eglContext: EglBase.Context?,
     mirror: Boolean,
     isOverlay: Boolean,
+    cornerRadiusDp: Dp = 0.dp,
     onFirstFrameRendered: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val rendererState = remember(eglContext) { mutableStateOf<SurfaceViewRenderer?>(null) }
+    val cornerRadiusPx = with(LocalDensity.current) { cornerRadiusDp.toPx() }
 
     DisposableEffect(eglContext, videoTrack, rendererState.value) {
         val renderer = rendererState.value
@@ -397,11 +404,32 @@ private fun WebRtcVideoSurface(
                     setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
                     setMirror(mirror)
                     setZOrderMediaOverlay(isOverlay)
+                    if (cornerRadiusPx > 0f) {
+                        outlineProvider = object : ViewOutlineProvider() {
+                            override fun getOutline(view: View, outline: Outline) {
+                                if (view.width > 0 && view.height > 0) {
+                                    outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
+                                }
+                            }
+                        }
+                        clipToOutline = true
+                    }
                     rendererState.value = this
                 }
             },
             update = { view ->
                 view.setMirror(mirror)
+                if (cornerRadiusPx > 0f) {
+                    view.outlineProvider = object : ViewOutlineProvider() {
+                        override fun getOutline(v: View, outline: Outline) {
+                            if (v.width > 0 && v.height > 0) {
+                                outline.setRoundRect(0, 0, v.width, v.height, cornerRadiusPx)
+                            }
+                        }
+                    }
+                    view.clipToOutline = true
+                    view.invalidateOutline()
+                }
             },
             modifier = modifier
         )
@@ -599,12 +627,13 @@ private fun FullScreenCallView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.35f),
-                    shape = RoundedCornerShape(20.dp)
+                    color = Color.White.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
                         if (state.isVideo) {
                             Icon(
@@ -626,7 +655,7 @@ private fun FullScreenCallView(
                                 "Connectro HD Voice"
                             },
                             style = MaterialTheme.typography.labelMedium,
-                            color = CyanPulse,
+                            color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -637,7 +666,8 @@ private fun FullScreenCallView(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(1.dp, Color.White.copy(alpha = 0.30f), CircleShape)
                         .testTag("call_pip_button")
                 ) {
                     Icon(
@@ -648,40 +678,66 @@ private fun FullScreenCallView(
                 }
             }
 
+            // Liquid Glass Squircle Self-View PiP (native ViewOutlineProvider clipping prevents SurfaceView corner/line artifacts)
             if (state.isVideo && eglContext != null && (!state.isIncoming || state.status == CallStatus.ACCEPTED)) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 64.dp)
-                        .width(112.dp)
-                        .height(156.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF0E1729))
-                        .border(1.5.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(18.dp)),
+                        .padding(top = 66.dp)
+                        .size(116.dp)
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.24f),
+                                    Color.White.copy(alpha = 0.08f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.25.dp,
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.55f),
+                                    Color.White.copy(alpha = 0.18f)
+                                )
+                            ),
+                            shape = RoundedCornerShape(28.dp)
+                        )
+                        .padding(4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (localVideoTrack != null && state.isCameraOn) {
-                        WebRtcVideoSurface(
-                            videoTrack = localVideoTrack,
-                            eglContext = eglContext,
-                            mirror = state.isFrontCamera,
-                            isOverlay = true,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(
-                                Icons.Filled.VideocamOff,
-                                contentDescription = "Camera off",
-                                tint = Color.White.copy(alpha = 0.65f),
-                                modifier = Modifier.size(24.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xFF0C1527).copy(alpha = 0.72f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (localVideoTrack != null && state.isCameraOn) {
+                            WebRtcVideoSurface(
+                                videoTrack = localVideoTrack,
+                                eglContext = eglContext,
+                                mirror = state.isFrontCamera,
+                                isOverlay = true,
+                                cornerRadiusDp = 24.dp,
+                                modifier = Modifier.fillMaxSize()
                             )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "Camera Off",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.7f)
-                            )
+                        } else {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    Icons.Filled.VideocamOff,
+                                    contentDescription = "Camera off",
+                                    tint = Color.White.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Cam Off",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.75f)
+                                )
+                            }
                         }
                     }
                 }
@@ -827,11 +883,17 @@ private fun FullScreenCallView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp))
+                            .clip(RoundedCornerShape(30.dp))
                             .background(
-                                if (hasRemoteVideo) Color.Black.copy(alpha = 0.45f) else Color.Transparent
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.16f),
+                                        Color.White.copy(alpha = 0.06f)
+                                    )
+                                )
                             )
-                            .padding(vertical = if (hasRemoteVideo) 10.dp else 0.dp),
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(30.dp))
+                            .padding(vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -885,6 +947,7 @@ private fun FullScreenCallView(
                             .size(68.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFEF4444))
+                            .border(1.5.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                             .testTag("call_end_button")
                     ) {
                         Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(30.dp))
@@ -910,7 +973,8 @@ private fun CallCircleControl(
             modifier = Modifier
                 .size(buttonSize)
                 .clip(CircleShape)
-                .background(if (active) Color.White else Color.White.copy(alpha = 0.16f))
+                .background(if (active) Color.White else Color.White.copy(alpha = 0.14f))
+                .border(1.dp, Color.White.copy(alpha = if (active) 0.9f else 0.28f), CircleShape)
                 .testTag(tag)
         ) {
             Icon(

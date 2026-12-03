@@ -306,16 +306,18 @@ class ChatRepository(
         }
     }
 
-    fun observeLatestMessages(chatId: String, uid: String, pageSize: Int = 30): Flow<List<Message>> =
+    fun observeLatestMessages(chatId: String, uid: String, pageSize: Int = 35): Flow<List<Message>> =
         db.collection("chats").document(chatId).collection("messages")
             .whereArrayContains("memberUids", uid)
             .limit(pageSize.toLong())
             .snapshots(MetadataChanges.INCLUDE)
             .map { snap ->
-                snap.documents.mapNotNull { doc ->
+                val list = snap.documents.mapNotNull { doc ->
                     doc.toObject(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         ?.copy(isPendingSync = doc.metadata.hasPendingWrites())
                 }
+                MessageMemoryCache.put(chatId, list)
+                list
             }
             .catch { error ->
                 val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
@@ -325,6 +327,43 @@ class ChatRepository(
                 }
                 throw error
             }
+
+    /**
+     * Silently warms Firestore local cache + MessageMemoryCache for top recent conversations
+     * so tapping a chat opens messages instantaneously.
+     */
+    suspend fun prefetchLatestMessages(chatId: String, uid: String, pageSize: Int = 30): List<Message> {
+        return try {
+            val cachedSnap = try {
+                db.collection("chats").document(chatId).collection("messages")
+                    .whereArrayContains("memberUids", uid)
+                    .limit(pageSize.toLong())
+                    .get(Source.CACHE)
+                    .await()
+            } catch (_: Exception) {
+                null
+            }
+            val cachedMsgs = cachedSnap?.toObjects(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+            if (cachedMsgs.isNotEmpty()) {
+                MessageMemoryCache.put(chatId, cachedMsgs)
+                return cachedMsgs
+            }
+            val netSnap = withTimeoutOrNull(2500L) {
+                db.collection("chats").document(chatId).collection("messages")
+                    .whereArrayContains("memberUids", uid)
+                    .limit(pageSize.toLong())
+                    .get(Source.DEFAULT)
+                    .await()
+            }
+            val netMsgs = netSnap?.toObjects(Message::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE).orEmpty()
+            if (netMsgs.isNotEmpty()) {
+                MessageMemoryCache.put(chatId, netMsgs)
+            }
+            netMsgs
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     suspend fun loadOlderMessages(
         chatId: String,
@@ -358,7 +397,8 @@ class ChatRepository(
         mediaSizeBytes: Long = 0L,
         audioDurationMs: Long = 0L,
         waveform: List<Long> = emptyList(),
-        replyTo: Message? = null
+        replyTo: Message? = null,
+        customReplyPreview: String = ""
     ): Result<Unit> {
         val uid = try {
             requireUserId()
@@ -405,6 +445,8 @@ class ChatRepository(
                     MessageType.FILE -> replyTo.fileName.ifBlank { "File" }
                 }
                 payload["replyToPreview"] = "${replyTo.senderName}: $preview".take(280)
+            } else if (customReplyPreview.isNotBlank()) {
+                payload["replyToPreview"] = customReplyPreview.trim().take(280)
             }
 
             // Queue message write, chat summary update, and unread increment cleanly.
@@ -441,7 +483,7 @@ class ChatRepository(
                     )
                 }
 
-            val syncedFast = withTimeoutOrNull(1600L) {
+            val syncedFast = withTimeoutOrNull(1400L) {
                 msgTask.await()
                 chatUpdateTask.await()
                 memberUpdateTasks.forEach { task ->
@@ -455,7 +497,7 @@ class ChatRepository(
             // Increment privacy-preserving totalMessages counter only when server responded fast (zero extra bytes offline)
             if (syncedFast) {
                 try {
-                    withTimeoutOrNull(800L) {
+                    withTimeoutOrNull(700L) {
                         val summaryRef = db.collection("analytics").document("summary")
                         if (summaryRef.get().await().exists()) {
                             summaryRef.update(
@@ -498,15 +540,10 @@ class ChatRepository(
                     )
                 )
             }
-            withTimeoutOrNull(1400L) {
-                try {
-                    memberTask.await()
-                } catch (_: Exception) {}
-                msgTasks.forEach {
-                    try {
-                        it.await()
-                    } catch (_: Exception) {}
-                }
+            withTimeoutOrNull(1200L) {
+                com.google.android.gms.tasks.Tasks
+                    .whenAllComplete(listOf(memberTask) + msgTasks)
+                    .await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -582,5 +619,46 @@ class ChatRepository(
             handleFirestoreError(e, OperationType.CREATE, "userReports/$reportId")
             Result.failure(e)
         }
+    }
+
+    suspend fun sendStoryReply(
+        story: com.example.model.Story,
+        sender: UserProfile,
+        replyText: String
+    ): Result<String> {
+        val clean = replyText.trim().take(4000)
+        if (clean.isBlank()) return Result.failure(IllegalArgumentException("Reply cannot be empty."))
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val chatIdRes = getOrCreateDirectChat(story.userId)
+        val chatId = chatIdRes.getOrElse { return Result.failure(it) }
+        val chatSnap = try {
+            db.collection("chats").document(chatId).get().await()
+        } catch (_: Exception) {
+            null
+        }
+        val chat = chatSnap?.toObject(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            ?: Chat(
+                id = chatId,
+                type = ChatType.DIRECT.name,
+                memberUids = listOf(uid, story.userId).distinct().sorted(),
+                adminUids = listOf(uid, story.userId).distinct().sorted(),
+                createdBy = uid
+            )
+        val storyLabel = if (story.caption.isNotBlank()) {
+            "Story reply (${story.authorName}): ${story.caption.take(90)}"
+        } else {
+            "Replied to ${story.authorName}'s story"
+        }
+        return sendMessage(
+            chat = chat,
+            sender = sender,
+            type = MessageType.TEXT,
+            text = clean,
+            customReplyPreview = storyLabel
+        ).map { chatId }
     }
 }

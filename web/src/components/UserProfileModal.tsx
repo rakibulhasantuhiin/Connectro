@@ -164,12 +164,12 @@ export const UserProfileModal: React.FC<{
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl shadow-2xl p-6 relative">
+    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade">
+      <div className="w-full max-w-md max-h-[90vh] overflow-y-auto liquid-glass-strong rounded-3xl shadow-2xl p-6 relative animate-liquid-pop">
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 w-9 h-9 rounded-full hover:bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer"
+          className="absolute top-4 right-4 w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
           aria-label="Close profile"
         >
           <X size={18} />

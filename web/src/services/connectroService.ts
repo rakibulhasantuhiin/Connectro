@@ -5,6 +5,7 @@ import {
   documentId,
   getDoc,
   getDocs,
+  getDocsFromCache,
   increment,
   limit,
   onSnapshot,
@@ -23,6 +24,7 @@ import {
 } from 'firebase/firestore';
 import { deleteUser, type User as FirebaseUser } from 'firebase/auth';
 import { ADMIN_EMAIL, auth, db, hashEmailSha256 } from './firebase';
+import { loadCachedMessages, saveCachedMessages } from './localCache';
 import { normalizeUsername, validateBirthDate, validateUsername } from './usernameUtils';
 import {
   type AccountPrivacy,
@@ -795,7 +797,7 @@ export function observeLatestMessages(
   chatId: string,
   uid: string,
   cb: (msgs: Message[]) => void,
-  pageSize = 30
+  pageSize = 35
 ): Unsubscribe {
   const q = query(
     collection(db, 'chats', chatId, 'messages'),
@@ -809,6 +811,26 @@ export function observeLatestMessages(
     }));
     cb(msgs);
   });
+}
+
+export async function prefetchChatMessages(chatId: string, uid: string, pageSize = 30): Promise<void> {
+  try {
+    const q = query(
+      collection(db, 'chats', chatId, 'messages'),
+      where('memberUids', 'array-contains', uid),
+      limit(pageSize)
+    );
+    let snap = await getDocsFromCache(q).catch(() => null);
+    if (!snap || snap.empty) {
+      snap = await getDocs(q);
+    }
+    if (snap && !snap.empty) {
+      const msgs = snap.docs.map((d) => docToModel<Message>(d));
+      saveCachedMessages(uid, chatId, msgs);
+    } else if (loadCachedMessages(uid, chatId).length === 0) {
+      // Nothing cached yet — leave empty without overwriting
+    }
+  } catch {}
 }
 
 export async function loadOlderMessages(chatId: string, uid: string, lastMsgId: string, pageSize = 30): Promise<Message[]> {

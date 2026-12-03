@@ -155,6 +155,18 @@ service cloud.firestore {
              data.viewedAt is timestamp && data.viewedAt <= request.time;
     }
 
+    function isValidStoryReaction(data) {
+      return data.storyId is string && data.storyId.size() >= 1 && data.storyId.size() <= 128 &&
+             data.storyOwnerId is string && data.storyOwnerId.size() >= 1 && data.storyOwnerId.size() <= 128 &&
+             data.reactorUid is string && data.reactorUid.size() >= 1 && data.reactorUid.size() <= 128 &&
+             data.reactorName is string && data.reactorName.size() >= 1 && data.reactorName.size() <= 80 &&
+             data.reactorUsername is string && data.reactorUsername.size() <= 30 &&
+             (!('reactorAvatar' in data) || (data.reactorAvatar is string && data.reactorAvatar.size() <= 160000)) &&
+             data.reactionType in ['LOVE', 'LIKE', 'WOW', 'HAHA', 'ANGRY'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidFollow(data) {
       return data.followerId is string && data.followerId.size() >= 1 && data.followerId.size() <= 128 &&
              data.followingId is string && data.followingId.size() >= 1 && data.followingId.size() <= 128 &&
@@ -220,7 +232,7 @@ service cloud.firestore {
              data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
              (!('actorAvatar' in data) || (data.actorAvatar is string && data.actorAvatar.size() <= 160000)) &&
-             data.type in ['FOLLOW', 'FOLLOW_REQUEST', 'FOLLOW_ACCEPTED', 'MESSAGE', 'VERIFICATION', 'SYSTEM'] &&
+             data.type in ['FOLLOW', 'FOLLOW_REQUEST', 'FOLLOW_ACCEPTED', 'MESSAGE', 'VERIFICATION', 'STORY_REACTION', 'SYSTEM'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 300 &&
              (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
@@ -502,6 +514,26 @@ service cloud.firestore {
                        incoming().storyOwnerId == existing().storyOwnerId &&
                        isValidStoryView(incoming());
       allow delete: if isSignedIn() && isValidId(viewId) && (existing().storyOwnerId == request.auth.uid || existing().viewerId == request.auth.uid);
+    }
+
+    match /storyReactions/{reactionId} {
+      allow get: if isSignedIn() && isValidId(reactionId) && (resource == null || existing().storyOwnerId == request.auth.uid || existing().reactorUid == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.storyOwnerId == request.auth.uid || resource.data.reactorUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(reactionId) &&
+                       reactionId == (incoming().storyId + '_' + request.auth.uid) &&
+                       incoming().reactorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['storyId', 'storyOwnerId', 'reactorUid', 'reactorName', 'reactorUsername', 'reactionType', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['storyId', 'storyOwnerId', 'reactorUid', 'reactorName', 'reactorUsername', 'reactorAvatar', 'reactionType', 'createdAt', 'updatedAt']) &&
+                       isValidStoryReaction(incoming()) &&
+                       exists(/databases/$(database)/documents/stories/$(incoming().storyId));
+      allow update: if isSignedIn() && isValidId(reactionId) &&
+                       existing().reactorUid == request.auth.uid &&
+                       incoming().reactorUid == existing().reactorUid &&
+                       incoming().storyId == existing().storyId &&
+                       incoming().storyOwnerId == existing().storyOwnerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidStoryReaction(incoming());
+      allow delete: if isSignedIn() && isValidId(reactionId) && (existing().storyOwnerId == request.auth.uid || existing().reactorUid == request.auth.uid || isAdmin());
     }
 
     match /follows/{followId} {

@@ -12,11 +12,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -138,8 +139,11 @@ import com.example.notifications.ConnectroNotificationManager
 import com.example.notifications.ConnectroSyncService
 import com.example.ui.components.AvatarView
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
+import com.example.ui.components.liquidBackdrop
+import com.example.ui.components.liquidGlass
 import com.example.ui.theme.CobaltDark
 import com.example.ui.theme.CyanPulse
 import com.example.ui.screens.AdminDashboardScreen
@@ -607,12 +611,21 @@ private fun ConnectroMainNavHost(
     val showTopLevelNav = currentRoute in topLevelRoutes
     val totalAlertsBadge = unreadNotificationsCount + incomingFollowRequestsCount
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val liquidEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .liquidBackdrop()
+    ) {
         val useRail = maxWidth >= 700.dp
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (showTopLevelNav && useRail) {
-                NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                NavigationRail(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                    modifier = Modifier.fillMaxHeight()
+                ) {
                     NavRailItemsHelper(
                         totalAlertsBadge = totalAlertsBadge,
                         currentRoute = currentRoute,
@@ -622,6 +635,7 @@ private fun ConnectroMainNavHost(
             }
 
             Scaffold(
+                containerColor = Color.Transparent,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelNav && !useRail) {
@@ -701,27 +715,32 @@ private fun ConnectroMainNavHost(
                         navController = navController,
                         startDestination = ConnectroRoutes.CHATS,
                         enterTransition = {
-                            fadeIn(animationSpec = tween(160)) +
-                                slideInHorizontally(animationSpec = tween(170, easing = FastOutSlowInEasing)) { it / 10 }
+                            fadeIn(animationSpec = tween(260, easing = liquidEase)) +
+                                slideInHorizontally(animationSpec = tween(280, easing = liquidEase)) { it / 5 } +
+                                scaleIn(initialScale = 0.96f, animationSpec = tween(280, easing = liquidEase))
                         },
                         exitTransition = {
-                            fadeOut(animationSpec = tween(120))
+                            fadeOut(animationSpec = tween(200, easing = liquidEase)) +
+                                slideOutHorizontally(animationSpec = tween(240, easing = liquidEase)) { -it / 12 } +
+                                scaleOut(targetScale = 0.97f, animationSpec = tween(240, easing = liquidEase))
                         },
                         popEnterTransition = {
-                            fadeIn(animationSpec = tween(150)) +
-                                slideInHorizontally(animationSpec = tween(170, easing = FastOutSlowInEasing)) { -it / 12 }
+                            fadeIn(animationSpec = tween(240, easing = liquidEase)) +
+                                slideInHorizontally(animationSpec = tween(260, easing = liquidEase)) { -it / 10 } +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(260, easing = liquidEase))
                         },
                         popExitTransition = {
-                            fadeOut(animationSpec = tween(120)) +
-                                slideOutHorizontally(animationSpec = tween(160, easing = FastOutSlowInEasing)) { it / 8 }
+                            fadeOut(animationSpec = tween(220, easing = liquidEase)) +
+                                slideOutHorizontally(animationSpec = tween(260, easing = liquidEase)) { it / 4 } +
+                                scaleOut(targetScale = 0.95f, animationSpec = tween(240, easing = liquidEase))
                         }
                     ) {
                         composable(
                             route = ConnectroRoutes.CHATS,
-                            enterTransition = { fadeIn(tween(130)) },
-                            exitTransition = { fadeOut(tween(100)) },
-                            popEnterTransition = { fadeIn(tween(130)) },
-                            popExitTransition = { fadeOut(tween(100)) }
+                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
                         ) {
                             HomeChatListScreen(
                                 currentUser = currentUser,
@@ -763,10 +782,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.CONTACTS,
-                            enterTransition = { fadeIn(tween(130)) },
-                            exitTransition = { fadeOut(tween(100)) },
-                            popEnterTransition = { fadeIn(tween(130)) },
-                            popExitTransition = { fadeOut(tween(100)) }
+                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
                         ) {
                             ContactsSearchScreen(
                                 socialViewModel = socialViewModel,
@@ -782,10 +801,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.NOTIFICATIONS,
-                            enterTransition = { fadeIn(tween(130)) },
-                            exitTransition = { fadeOut(tween(100)) },
-                            popEnterTransition = { fadeIn(tween(130)) },
-                            popExitTransition = { fadeOut(tween(100)) }
+                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
                         ) {
                             NotificationsScreen(
                                 sessionViewModel = sessionViewModel,
@@ -805,10 +824,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.MY_PROFILE,
-                            enterTransition = { fadeIn(tween(130)) },
-                            exitTransition = { fadeOut(tween(100)) },
-                            popEnterTransition = { fadeIn(tween(130)) },
-                            popExitTransition = { fadeOut(tween(100)) }
+                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
                         ) {
                             UserProfileScreen(
                                 targetUid = currentUser.uid,
@@ -929,10 +948,16 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.CREATE_STORY,
-                            enterTransition = { fadeIn(tween(150)) + scaleIn(initialScale = 0.96f, animationSpec = tween(160)) },
-                            exitTransition = { fadeOut(tween(120)) },
-                            popEnterTransition = { fadeIn(tween(140)) },
-                            popExitTransition = { fadeOut(tween(120)) }
+                            enterTransition = {
+                                fadeIn(tween(220, easing = liquidEase)) +
+                                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = liquidEase))
+                            },
+                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(200, easing = liquidEase)) },
+                            popExitTransition = {
+                                fadeOut(tween(200, easing = liquidEase)) +
+                                    scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = liquidEase))
+                            }
                         ) {
                             CreateStoryScreen(
                                 currentUser = currentUser,
@@ -944,10 +969,16 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.STORY_VIEWER,
-                            enterTransition = { fadeIn(tween(150)) + scaleIn(initialScale = 0.96f, animationSpec = tween(160)) },
-                            exitTransition = { fadeOut(tween(120)) },
-                            popEnterTransition = { fadeIn(tween(140)) },
-                            popExitTransition = { fadeOut(tween(120)) }
+                            enterTransition = {
+                                fadeIn(tween(220, easing = liquidEase)) +
+                                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = liquidEase))
+                            },
+                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(200, easing = liquidEase)) },
+                            popExitTransition = {
+                                fadeOut(tween(200, easing = liquidEase)) +
+                                    scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = liquidEase))
+                            }
                         ) {
                             StoriesViewerScreen(
                                 stories = activeStories,
@@ -957,6 +988,10 @@ private fun ConnectroMainNavHost(
                                 onClose = { navController.popBackStack() },
                                 onOpenUserProfile = { targetUid ->
                                     navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                },
+                                onOpenChat = { chatId ->
+                                    navController.popBackStack()
+                                    navController.navigate(ConnectroRoutes.chatDetail(chatId))
                                 }
                             )
                         }
@@ -1196,40 +1231,34 @@ private fun CompactFloatingCallBanner(
                 )
             }
             if (call.isIncoming && call.status == CallStatus.RINGING) {
-                IconButton(
+                LiquidGlassIconButton(
                     onClick = onDeclineOrEnd,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFEF4444))
-                        .testTag("banner_decline_call")
+                    size = 44.dp,
+                    accentTint = Color(0xFFEF4444),
+                    modifier = Modifier.testTag("banner_decline_call")
                 ) {
-                    Icon(Icons.Filled.CallEnd, contentDescription = "Decline call", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.CallEnd, contentDescription = "Decline call", tint = Color(0xFFFCA5A5), modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                IconButton(
+                LiquidGlassIconButton(
                     onClick = onAccept,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(OnlineGreen)
-                        .testTag("banner_accept_call")
+                    size = 44.dp,
+                    accentTint = OnlineGreen,
+                    modifier = Modifier.testTag("banner_accept_call")
                 ) {
                     Icon(
                         if (call.isVideo) Icons.Filled.Videocam else Icons.Filled.Call,
                         contentDescription = if (call.isVideo) "Accept video call" else "Accept call",
-                        tint = Color.White,
+                        tint = OnlineGreen,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             } else {
-                IconButton(
+                LiquidGlassIconButton(
                     onClick = onToggleMute,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.16f))
-                        .testTag("banner_mute_call")
+                    size = 42.dp,
+                    accentTint = Color.White,
+                    modifier = Modifier.testTag("banner_mute_call")
                 ) {
                     Icon(
                         imageVector = if (call.isMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
@@ -1239,15 +1268,13 @@ private fun CompactFloatingCallBanner(
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                IconButton(
+                LiquidGlassIconButton(
                     onClick = onDeclineOrEnd,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFEF4444))
-                        .testTag("banner_end_call")
+                    size = 42.dp,
+                    accentTint = Color(0xFFEF4444),
+                    modifier = Modifier.testTag("banner_end_call")
                 ) {
-                    Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.CallEnd, contentDescription = "End call", tint = Color(0xFFFCA5A5), modifier = Modifier.size(20.dp))
                 }
             }
         }

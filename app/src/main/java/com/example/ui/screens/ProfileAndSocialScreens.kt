@@ -9,15 +9,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,18 +38,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,7 +54,6 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,6 +63,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -79,9 +78,12 @@ import com.example.model.UserProfile
 import com.example.ui.components.AvatarView
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.liquidBackdrop
+import com.example.ui.components.liquidGlass
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.VerifiedBlue
 import com.example.viewmodel.ChatListViewModel
@@ -136,24 +138,57 @@ fun UserProfileScreen(
     val displayedUser: UserProfile? = if (isSelf) currentUser else (selectedState as? UiState.Success)?.data
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text(if (isSelf) "My Profile" else "Profile") },
-                navigationIcon = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
-                },
-                actions = {
+                    Text(
+                        text = if (isSelf) "My Profile" else "Profile",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = if (onBack == null) 6.dp else 0.dp)
+                    )
                     if (isSelf) {
-                        IconButton(onClick = onEditProfile, modifier = Modifier.testTag("edit_profile_button")) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Edit profile")
+                        LiquidGlassIconButton(
+                            onClick = onEditProfile,
+                            size = 40.dp,
+                            accentTint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("edit_profile_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Edit,
+                                contentDescription = "Edit profile",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
-            )
+            }
         }
     ) { innerPadding ->
         if (!isSelf && selectedState is UiState.Loading) {
@@ -203,12 +238,11 @@ fun UserProfileScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant
+                Box(
+                    modifier = Modifier.liquidGlass(RoundedCornerShape(12.dp), elevationAlpha = 0.80f)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -236,11 +270,18 @@ fun UserProfileScreen(
             if (canViewFullProfile) {
                 if (profile.bio.isNotBlank()) {
                     Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = profile.bio,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.78f)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = profile.bio,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(14.dp))
@@ -248,9 +289,8 @@ fun UserProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                    Box(
+                        modifier = Modifier.liquidGlass(RoundedCornerShape(14.dp), elevationAlpha = 0.80f)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -270,13 +310,13 @@ fun UserProfileScreen(
                             )
                         }
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.clickable {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Connectro UID", profile.uid))
-                        }
+                    Box(
+                        modifier = Modifier
+                            .liquidGlass(RoundedCornerShape(14.dp), elevationAlpha = 0.80f)
+                            .clickable {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("Connectro UID", profile.uid))
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -294,10 +334,10 @@ fun UserProfileScreen(
                 }
             } else {
                 Spacer(Modifier.height(14.dp))
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.82f)
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -329,16 +369,18 @@ fun UserProfileScreen(
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 ProfileStatBox(
                     value = profile.followersCount.toString(),
                     label = "Followers",
+                    modifier = Modifier.weight(1f),
                     onClick = { if (canViewFullProfile) onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
                 )
                 ProfileStatBox(
                     value = profile.followingCount.toString(),
                     label = "Following",
+                    modifier = Modifier.weight(1f),
                     onClick = { if (canViewFullProfile) onOpenFollowers(profile.uid, !profile.isPrivateAccount()) }
                 )
             }
@@ -399,7 +441,7 @@ fun UserProfileScreen(
                         Text(if (canViewFullProfile) "Message" else "Msg Request", maxLines = 1)
                     }
                     if (canViewFullProfile) {
-                        OutlinedButton(
+                        LiquidGlassIconButton(
                             onClick = {
                                 messageError = null
                                 val hasMic = ContextCompat.checkSelfPermission(
@@ -412,15 +454,18 @@ fun UserProfileScreen(
                                     callPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("profile_call_button")
+                            size = 46.dp,
+                            accentTint = OnlineGreen,
+                            modifier = Modifier.testTag("profile_call_button")
                         ) {
-                            Icon(Icons.Filled.Call, contentDescription = "Voice Call", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Filled.Call,
+                                contentDescription = "Voice Call",
+                                tint = OnlineGreen,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                        OutlinedButton(
+                        LiquidGlassIconButton(
                             onClick = {
                                 messageError = null
                                 val hasMic = ContextCompat.checkSelfPermission(
@@ -438,13 +483,16 @@ fun UserProfileScreen(
                                     )
                                 }
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("profile_video_call_button")
+                            size = 46.dp,
+                            accentTint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("profile_video_call_button")
                         ) {
-                            Icon(Icons.Filled.Videocam, contentDescription = "Video Call", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Filled.Videocam,
+                                contentDescription = "Video Call",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -531,12 +579,18 @@ fun UserProfileScreen(
 }
 
 @Composable
-private fun ProfileStatBox(value: String, label: String, onClick: () -> Unit) {
+private fun ProfileStatBox(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
+        modifier = modifier
+            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.80f)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -564,31 +618,57 @@ fun FollowersFollowingScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Connections") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                     }
+                    Text("Connections", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-            )
+            }
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
         ) {
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Followers") })
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Following") })
-                if (isSelf) {
-                    Tab(
-                        selected = tab == 2,
-                        onClick = { tab = 2 },
-                        text = { Text("Requests (${incomingRequests.size})") }
-                    )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.80f)
+            ) {
+                TabRow(
+                    selectedTabIndex = tab,
+                    containerColor = Color.Transparent,
+                    divider = {}
+                ) {
+                    Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Followers") })
+                    Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Following") })
+                    if (isSelf) {
+                        Tab(
+                            selected = tab == 2,
+                            onClick = { tab = 2 },
+                            text = { Text("Requests (${incomingRequests.size})") }
+                        )
+                    }
                 }
             }
 
@@ -604,7 +684,11 @@ fun FollowersFollowingScreen(
                     } else {
                         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(incomingRequests, key = { it.id }) { req ->
-                                Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
+                                ) {
                                     Row(
                                         modifier = Modifier.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically
@@ -654,11 +738,10 @@ private fun ConnectionsListBody(
             } else {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(state.data, key = { it.uid }) { user ->
-                        Surface(
-                            tonalElevation = 1.dp,
-                            shape = RoundedCornerShape(14.dp),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
                                 .clickable { onOpenUserProfile(user.uid) }
                         ) {
                             Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -692,28 +775,43 @@ fun VerificationRequestScreen(
     var refLink by remember { mutableStateOf("") }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Blue Tick Verification") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                     }
+                    Text("Blue Tick Verification", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-            )
+            }
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(20.dp), elevationAlpha = 0.86f)
             ) {
                 Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Verified, contentDescription = null, tint = VerifiedBlue, modifier = Modifier.size(32.dp))
@@ -787,8 +885,20 @@ fun NotificationsScreen(
     val state by sessionViewModel.notificationsState.collectAsStateWithLifecycle()
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(title = { Text("Notifications") })
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Text("Notifications", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
         }
     ) { innerPadding ->
         when (val s = state) {
@@ -806,7 +916,7 @@ fun NotificationsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(s.data, key = { it.id }) { notif ->
@@ -833,12 +943,10 @@ fun NotificationsScreen(
 
 @Composable
 private fun NotificationCard(notif: AppNotification, onClick: () -> Unit) {
-    Surface(
-        tonalElevation = if (notif.read) 0.dp else 3.dp,
-        color = if (notif.read) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-        shape = RoundedCornerShape(16.dp),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = if (notif.read) 0.78f else 0.94f)
             .clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

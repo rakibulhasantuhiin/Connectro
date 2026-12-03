@@ -4,8 +4,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,8 +32,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import android.util.Patterns
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -39,8 +41,6 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,7 +81,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -93,6 +96,9 @@ import com.example.model.AccountPrivacy
 import com.example.model.UserProfile
 import com.example.ui.components.AvatarView
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LiquidGlassIconButton
+import com.example.ui.components.liquidBackdrop
+import com.example.ui.components.liquidGlass
 import com.example.ui.theme.CobaltDark
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CyanPulse
@@ -109,128 +115,191 @@ fun WelcomeScreen(onGetStarted: () -> Unit) {
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFF071124), CobaltDark, MaterialTheme.colorScheme.background)
+                    listOf(Color(0xFF040914), Color(0xFF0A1D42), Color(0xFF050C1B))
                 )
             )
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
+        // Ambient luminous orbs behind Liquid Glass layers
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(CobaltPrimary.copy(alpha = 0.42f), Color.Transparent),
+                    center = Offset(size.width * 0.2f, size.height * 0.28f),
+                    radius = size.minDimension * 0.65f
+                ),
+                radius = size.minDimension * 0.65f,
+                center = Offset(size.width * 0.2f, size.height * 0.28f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(CyanPulse.copy(alpha = 0.28f), Color.Transparent),
+                    center = Offset(size.width * 0.84f, size.height * 0.62f),
+                    radius = size.minDimension * 0.58f
+                ),
+                radius = size.minDimension * 0.58f,
+                center = Offset(size.width * 0.84f, size.height * 0.62f)
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 600.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .widthIn(max = 520.dp)
                 .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_connectro_icon_fg),
-                        contentDescription = "Connectro logo",
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+            Spacer(Modifier.height(12.dp))
+
+            // Centered Liquid Glass showcase card
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(34.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.14f),
+                                Color.White.copy(alpha = 0.06f)
+                            )
+                        )
                     )
-                    Spacer(Modifier.width(12.dp))
+                    .border(
+                        width = 1.dp,
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.36f),
+                                CyanPulse.copy(alpha = 0.22f),
+                                Color.White.copy(alpha = 0.10f)
+                            )
+                        ),
+                        shape = RoundedCornerShape(34.dp)
+                    )
+                    .padding(horizontal = 28.dp, vertical = 42.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(104.dp)
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.18f),
+                                        CyanPulse.copy(alpha = 0.10f)
+                                    )
+                                )
+                            )
+                            .border(
+                                width = 1.2.dp,
+                                color = Color.White.copy(alpha = 0.34f),
+                                shape = RoundedCornerShape(28.dp)
+                            )
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.img_connectro_icon_fg),
+                            contentDescription = "Connectro logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(22.dp))
+                        )
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
                     Text(
                         text = "Connectro",
-                        style = MaterialTheme.typography.headlineSmall,
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.5).sp,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        textAlign = TextAlign.Center
                     )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Text(
+                        text = "Simple, fast & private messaging.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color.White.copy(alpha = 0.82f),
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(Modifier.height(20.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color.White.copy(alpha = 0.09f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Chats  •  HD Calls  •  Stories",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CyanPulse,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
-
-                Spacer(Modifier.height(24.dp))
-
-                Image(
-                    painter = painterResource(id = R.drawable.img_welcome_hero),
-                    contentDescription = "Connectro social messaging hero",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(210.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                )
-
-                Spacer(Modifier.height(28.dp))
-
-                Text(
-                    text = "Messaging built for fast, expressive connections.",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = Color.White
-                )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = "Real-time 1:1 & group chats, crystal-clear voice notes, 24-hour stories, and verified identities.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = Color.White.copy(alpha = 0.82f)
-                )
-
-                Spacer(Modifier.height(24.dp))
-
-                WelcomeFeaturePill(
-                    icon = Icons.Filled.Speed,
-                    title = "Instant Real-Time Delivery",
-                    desc = "Live typing, delivered/seen receipts, voice waveforms & media"
-                )
-                Spacer(Modifier.height(12.dp))
-                WelcomeFeaturePill(
-                    icon = Icons.Filled.AutoAwesome,
-                    title = "24-Hour Ephemeral Stories",
-                    desc = "Share moments publicly or exclusively with approved followers"
-                )
-                Spacer(Modifier.height(12.dp))
-                WelcomeFeaturePill(
-                    icon = Icons.Filled.Security,
-                    title = "Privacy-First Controls",
-                    desc = "Public or private accounts, unique @handles & verified badges"
-                )
             }
 
-            Spacer(Modifier.height(28.dp))
-
-            Button(
-                onClick = onGetStarted,
+            // Translucent Liquid Glass CTA button
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                CobaltPrimary.copy(alpha = 0.78f),
+                                Color(0xFF0EA5E9).copy(alpha = 0.68f)
+                            )
+                        )
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.38f),
+                        shape = RoundedCornerShape(20.dp)
+                    )
+                    .clickable(onClick = onGetStarted)
                     .testTag("welcome_get_started_button"),
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Text("Get Started", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-            }
-        }
-    }
-}
-
-@Composable
-private fun WelcomeFeaturePill(icon: ImageVector, title: String, desc: String) {
-    Surface(
-        color = Color.White.copy(alpha = 0.09f),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(CyanPulse.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = CyanPulse)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White)
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Get Started",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = Color.White
+                    )
+                }
             }
         }
     }
@@ -273,7 +342,7 @@ fun GoogleSignInScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .liquidBackdrop()
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(24.dp)
@@ -287,11 +356,12 @@ fun GoogleSignInScreen(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                OutlinedButton(
-                    onClick = onBackToWelcome,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Text("Back")
+                LiquidGlassIconButton(onClick = onBackToWelcome, size = 44.dp) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
 
                 Spacer(Modifier.height(24.dp))
@@ -370,12 +440,10 @@ fun GoogleSignInScreen(
                 }
                 Spacer(Modifier.height(16.dp))
 
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(RoundedCornerShape(22.dp), elevationAlpha = 0.88f)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
@@ -498,10 +566,10 @@ fun GoogleSignInScreen(
 
             Spacer(Modifier.height(20.dp))
 
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.80f)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -607,10 +675,10 @@ fun ProfileSetupScreen(
         }
     }
 
-    Surface(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .liquidBackdrop()
     ) {
         Column(
             modifier = Modifier

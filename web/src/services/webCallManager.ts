@@ -100,12 +100,39 @@ export class WebCallController {
     } catch {}
   }
 
+  private unloadHandler = () => {
+    if (this.state && (this.state.status === 'RINGING' || this.state.status === 'ACCEPTED')) {
+      this.endCall();
+    }
+  };
+
   observeIncomingCalls(myUid: string): void {
     this.incomingUnsub?.();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', this.unloadHandler);
+      window.addEventListener('beforeunload', this.unloadHandler);
+    }
     const q = query(collection(db, 'calls'), where('memberUids', 'array-contains', myUid));
     this.incomingUnsub = onSnapshot(q, (snap) => {
       for (const d of snap.docs) {
         const call = { id: d.id, ...(d.data() || {}) } as VoiceCall;
+        if (this.state && this.state.callId === call.callId) {
+          if (call.status === 'DECLINED' || call.status === 'ENDED' || call.status === 'MISSED') {
+            this.cancelledCalls.add(call.callId);
+            this.cleanup();
+            return;
+          }
+          if (
+            this.state.isIncoming &&
+            this.state.status === 'RINGING' &&
+            call.status === 'ACCEPTED' &&
+            !this.pc &&
+            call.calleeUid === myUid
+          ) {
+            this.cleanup();
+            return;
+          }
+        }
         if (call.calleeUid !== myUid || call.status !== 'RINGING') continue;
         const createdMs = tsToMillis(call.createdAt) || Date.now();
         if (Date.now() - createdMs > 55_000) continue;
@@ -147,9 +174,17 @@ export class WebCallController {
   }
 
   stopObservingIncoming(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this.unloadHandler);
+      window.removeEventListener('beforeunload', this.unloadHandler);
+    }
     this.incomingUnsub?.();
     this.incomingUnsub = null;
-    this.cleanup();
+    if (this.state && (this.state.status === 'RINGING' || this.state.status === 'ACCEPTED')) {
+      this.endCall();
+    } else {
+      this.cleanup();
+    }
   }
 
   async startOutgoingCall(
@@ -298,32 +333,30 @@ export class WebCallController {
 
   declineIncomingCall(): void {
     const s = this.state;
-    if (s) {
-      this.cancelledCalls.add(s.callId);
-    }
+    if (!s) return;
+    this.cancelledCalls.add(s.callId);
     this.cleanup();
-    if (s) {
-      updateDoc(doc(db, 'calls', s.callId), {
-        status: 'DECLINED',
-        updatedAt: serverTimestamp()
-      }).catch(() => {});
-    }
+    this.pushTerminalStatus(s.callId, 'DECLINED');
   }
 
   endCall(): void {
     const s = this.state;
-    const nextStatus = s && s.status === 'RINGING' && s.isIncoming ? 'DECLINED' : 'ENDED';
-    if (s) {
-      this.cancelledCalls.add(s.callId);
-    }
+    if (!s) return;
+    const nextStatus = s.status === 'RINGING' && s.isIncoming ? 'DECLINED' : 'ENDED';
+    this.cancelledCalls.add(s.callId);
     // Synchronously close UI, PeerConnection, camera & mic immediately so hanging up never hangs
     this.cleanup();
-    if (s) {
-      updateDoc(doc(db, 'calls', s.callId), {
-        status: nextStatus,
-        updatedAt: serverTimestamp()
-      }).catch(() => {});
-    }
+    this.pushTerminalStatus(s.callId, nextStatus);
+  }
+
+  private pushTerminalStatus(callId: string, nextStatus: 'DECLINED' | 'ENDED'): void {
+    const ref = doc(db, 'calls', callId);
+    const payload = { status: nextStatus, updatedAt: serverTimestamp() };
+    updateDoc(ref, payload).catch(() => {
+      window.setTimeout(() => {
+        updateDoc(ref, { status: nextStatus, updatedAt: serverTimestamp() }).catch(() => {});
+      }, 450);
+    });
   }
 
   toggleMute(): void {
@@ -589,7 +622,7 @@ export class WebCallController {
     };
 
     pc.oniceconnectionstatechange = () => {
-      if (!this.state || this.state.callId !== callId) return;
+      if (!this.state || this.state.callId !== callId || this.cancelledCalls.has(callId)) return;
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         this.markConnected();
       } else if (pc.iceConnectionState === 'disconnected') {
@@ -606,14 +639,35 @@ export class WebCallController {
         this.endCall();
       }
     };
+
+    pc.onconnectionstatechange = () => {
+      if (!this.state || this.state.callId !== callId || this.cancelledCalls.has(callId)) return;
+      if (pc.connectionState === 'connected') {
+        this.markConnected();
+      } else if (pc.connectionState === 'closed') {
+        this.endCall();
+      }
+    };
   }
 
   private attachSignaling(callId: string, myUid: string, isIncoming: boolean): void {
     this.callDocUnsub?.();
+    let sawDoc = false;
     this.callDocUnsub = onSnapshot(doc(db, 'calls', callId), async (snap) => {
-      if (!snap.exists()) return;
+      if (!snap.exists()) {
+        if (sawDoc) {
+          this.cancelledCalls.add(callId);
+          this.cleanup();
+        }
+        return;
+      }
+      sawDoc = true;
       const call = snap.data() as VoiceCall;
       if (call.status === 'ACCEPTED') {
+        if (isIncoming && this.state?.status === 'RINGING' && !this.pc) {
+          this.cleanup();
+          return;
+        }
         if (!isIncoming && call.answerSdp && this.pc && !this.remoteDescriptionReady) {
           this.stopRingtone();
           this.stopOutgoingTone();
@@ -628,6 +682,7 @@ export class WebCallController {
           } catch {}
         }
       } else if (call.status === 'DECLINED' || call.status === 'ENDED' || call.status === 'MISSED') {
+        this.cancelledCalls.add(callId);
         this.cleanup();
       }
     });

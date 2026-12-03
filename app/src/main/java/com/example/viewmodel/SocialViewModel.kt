@@ -10,6 +10,8 @@ import com.example.data.unwrapFirestoreMessage
 import com.example.model.Block
 import com.example.model.FollowRequest
 import com.example.model.Story
+import com.example.model.StoryReaction
+import com.example.model.StoryReactionType
 import com.example.model.StoryView
 import com.example.model.UiState
 import com.example.model.UserProfile
@@ -56,6 +58,12 @@ class SocialViewModel(
 
     private val _storyViewers = MutableStateFlow<List<StoryView>>(emptyList())
     val storyViewers: StateFlow<List<StoryView>> = _storyViewers.asStateFlow()
+
+    private val _storyReactions = MutableStateFlow<List<StoryReaction>>(emptyList())
+    val storyReactions: StateFlow<List<StoryReaction>> = _storyReactions.asStateFlow()
+
+    private val _myStoryReaction = MutableStateFlow<StoryReactionType?>(null)
+    val myStoryReaction: StateFlow<StoryReactionType?> = _myStoryReaction.asStateFlow()
 
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
@@ -180,6 +188,49 @@ class SocialViewModel(
         viewModelScope.launch {
             storyRepo.getStoryViewers(storyId)
                 .onSuccess { _storyViewers.value = it }
+            storyRepo.getStoryReactions(storyId)
+                .onSuccess { _storyReactions.value = it }
+        }
+    }
+
+    fun loadMyStoryReaction(storyId: String) {
+        viewModelScope.launch {
+            _myStoryReaction.value = storyRepo.getMyStoryReaction(storyId)
+        }
+    }
+
+    fun reactToStory(
+        story: Story,
+        reactor: UserProfile,
+        reactionType: StoryReactionType,
+        onComplete: (StoryReactionType?) -> Unit = {}
+    ) {
+        val previous = _myStoryReaction.value
+        _myStoryReaction.value = if (previous == reactionType) null else reactionType
+        viewModelScope.launch {
+            storyRepo.reactToStory(story, reactor, reactionType)
+                .onSuccess { resultType ->
+                    _myStoryReaction.value = resultType
+                    onComplete(resultType)
+                }
+                .onFailure {
+                    _myStoryReaction.value = previous
+                    _feedbackMessage.value = it.message
+                }
+        }
+    }
+
+    fun replyToStory(
+        story: Story,
+        sender: UserProfile,
+        replyText: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            chatRepo.sendStoryReply(story, sender, replyText)
+                .onSuccess { chatId -> onSuccess(chatId) }
+                .onFailure { onError(it.message ?: "Failed to send reply") }
         }
     }
 

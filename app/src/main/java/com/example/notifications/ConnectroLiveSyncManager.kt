@@ -157,6 +157,7 @@ object ConnectroLiveSyncManager {
                 if (err != null || snap == null) return@addSnapshotListener
                 val calls = snap.toObjects(VoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 for (call in calls) {
+                    ConnectroCallManager.onCallSnapshotUpdated(appContext, call, uid)
                     if (call.calleeUid == uid && CallStatus.safeValueOf(call.status) == CallStatus.RINGING) {
                         ConnectroCallManager.onIncomingCallReceived(appContext, call, uid)
                     }

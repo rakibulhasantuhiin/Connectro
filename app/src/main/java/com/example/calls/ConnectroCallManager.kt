@@ -286,6 +286,26 @@ object ConnectroCallManager {
         }
     }
 
+    fun onCallSnapshotUpdated(context: Context, call: VoiceCall, currentUserId: String) {
+        val current = _activeCall.value ?: return
+        if (current.callId != call.callId) return
+        val status = CallStatus.safeValueOf(call.status)
+        val appContext = context.applicationContext
+        when (status) {
+            CallStatus.DECLINED, CallStatus.ENDED, CallStatus.MISSED -> {
+                cancelledCallIds.add(call.callId)
+                cleanupInternal(appContext)
+            }
+            CallStatus.ACCEPTED -> {
+                // If another signed-in device of the callee answered while this device is still ringing without WebRTC, dismiss locally
+                if (current.isIncoming && current.status == CallStatus.RINGING && webRtcClient == null && call.calleeUid == currentUserId) {
+                    cleanupInternal(appContext)
+                }
+            }
+            CallStatus.RINGING -> {}
+        }
+    }
+
     fun acceptIncomingCall(context: Context) {
         val state = _activeCall.value ?: return
         if (!state.isIncoming || state.status != CallStatus.RINGING) return
@@ -375,46 +395,38 @@ object ConnectroCallManager {
         }
         cleanupInternal(appContext)
         if (state != null) {
-            scope.launch {
-                try {
-                    FirestoreProvider.getInstance(appContext)
-                        .collection("calls").document(state.callId)
-                        .update(
-                            mapOf(
-                                "status" to CallStatus.DECLINED.name,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                } catch (_: Exception) {}
-            }
+            pushTerminalCallStatus(appContext, state.callId, CallStatus.DECLINED.name)
         }
     }
 
     fun endCall(context: Context) {
-        val state = _activeCall.value
+        val state = _activeCall.value ?: return
         val appContext = context.applicationContext
-        if (state != null) {
-            cancelledCallIds.add(state.callId)
-        }
-        val finalStatus = if (state != null && state.status == CallStatus.RINGING && state.isIncoming) {
+        cancelledCallIds.add(state.callId)
+        val finalStatus = if (state.status == CallStatus.RINGING && state.isIncoming) {
             CallStatus.DECLINED.name
         } else {
             CallStatus.ENDED.name
         }
         // Immediately close UI, ringtone, service & clear active call so hanging up NEVER lags or freezes!
         cleanupInternal(appContext)
+        pushTerminalCallStatus(appContext, state.callId, finalStatus)
+    }
 
-        if (state != null) {
-            scope.launch {
+    private fun pushTerminalCallStatus(appContext: Context, callId: String, finalStatus: String) {
+        scope.launch {
+            val ref = FirestoreProvider.getInstance(appContext).collection("calls").document(callId)
+            val updateMap = mapOf(
+                "status" to finalStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            try {
+                ref.update(updateMap).await()
+            } catch (_: Exception) {
+                // Retry once shortly in case set() from startOutgoingCall was still in-flight
+                delay(450L)
                 try {
-                    FirestoreProvider.getInstance(appContext)
-                        .collection("calls").document(state.callId)
-                        .update(
-                            mapOf(
-                                "status" to finalStatus,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
+                    ref.update(updateMap).await()
                 } catch (_: Exception) {}
             }
         }
@@ -494,17 +506,31 @@ object ConnectroCallManager {
     ) {
         val db = FirestoreProvider.getInstance(appContext)
         callDocListener?.remove()
+        var sawRemoteDoc = false
         callDocListener = db.collection("calls").document(callId)
             .addSnapshotListener { snap, err ->
-                if (err != null || snap == null || !snap.exists()) return@addSnapshotListener
+                if (err != null || snap == null) return@addSnapshotListener
+                if (!snap.exists()) {
+                    if (sawRemoteDoc) {
+                        cancelledCallIds.add(callId)
+                        cleanupInternal(appContext)
+                    }
+                    return@addSnapshotListener
+                }
+                sawRemoteDoc = true
                 val call = snap.toObject(VoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: return@addSnapshotListener
                 val status = CallStatus.safeValueOf(call.status)
                 when (status) {
                     CallStatus.ACCEPTED -> {
+                        val cur = _activeCall.value
+                        if (isIncoming && cur != null && cur.callId == callId && cur.status == CallStatus.RINGING && webRtcClient == null) {
+                            // Answered on another device
+                            cleanupInternal(appContext)
+                            return@addSnapshotListener
+                        }
                         if (!isIncoming && call.answerSdp.isNotBlank()) {
                             stopRingtoneAndVibration(appContext)
                             ringTimeoutJob?.cancel()
-                            val cur = _activeCall.value
                             if (cur != null && cur.status == CallStatus.RINGING) {
                                 _activeCall.value = cur.copy(status = CallStatus.ACCEPTED, errorMessage = null)
                             }
@@ -514,6 +540,7 @@ object ConnectroCallManager {
                         }
                     }
                     CallStatus.DECLINED, CallStatus.ENDED, CallStatus.MISSED -> {
+                        cancelledCallIds.add(callId)
                         cleanupInternal(appContext)
                     }
                     CallStatus.RINGING -> {}

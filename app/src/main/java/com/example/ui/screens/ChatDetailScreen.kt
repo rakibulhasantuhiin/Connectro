@@ -147,10 +147,12 @@ import com.example.notifications.ConnectroNotificationManager
 import com.example.ui.components.AudioWaveformBubble
 import com.example.ui.components.AvatarView
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatDuration
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CyanPulse
@@ -343,104 +345,18 @@ fun ChatDetailScreen(
     }
     val typingOthers = chat?.typingUids?.filter { it != currentUser.uid }.orEmpty()
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .liquidBackdrop()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
     ) {
-        // Full-bleed messages feed so messages pass smoothly behind translucent Liquid Glass header & composer
+        // 1. Top Liquid Glass Header & Banners (Messages scroll strictly below this!)
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-        ) {
-            when (val state = messagesState) {
-                is UiState.Loading -> LoadingView("Loading messages...")
-                is UiState.Error -> ErrorBanner(state.message, modifier = Modifier.padding(top = 120.dp, start = 16.dp, end = 16.dp))
-                is UiState.Success -> {
-                    val filtered = state.data.filter { msg ->
-                        if (searchQuery.isBlank()) true
-                        else msg.text.contains(searchQuery.trim(), ignoreCase = true) ||
-                            msg.fileName.contains(searchQuery.trim(), ignoreCase = true)
-                    }
-                    val lastSeenOutgoingMsgId = remember(filtered, currentUser.uid) {
-                        filtered.firstOrNull { msg ->
-                            msg.senderId == currentUser.uid &&
-                                !msg.deleted &&
-                                !msg.isPendingSync &&
-                                msg.seenBy.any { it != currentUser.uid }
-                        }?.id
-                    }
-                    val topContentPad = 114.dp +
-                        (if (isIncomingRequest) 112.dp else if (isOutgoingRequest) 44.dp else 0.dp) +
-                        (if (!networkStatus.isConnected || lowDataMode || networkStatus.isLowBandwidth) 36.dp else 0.dp) +
-                        (if (showSearchBar) 62.dp else 0.dp)
-                    val bottomContentPad = (if (replyTo != null) 128.dp else 74.dp) +
-                        (if (isTapRecording && isRecording) 90.dp else 0.dp)
-
-                    LazyColumn(
-                        reverseLayout = true,
-                        contentPadding = PaddingValues(
-                            top = topContentPad,
-                            bottom = bottomContentPad,
-                            start = 12.dp,
-                            end = 12.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(filtered, key = { it.id }) { msg ->
-                            val isMine = msg.senderId == currentUser.uid
-                            val senderProfile = memberProfiles[msg.senderId]
-                            val seenByPeerUid = msg.seenBy.firstOrNull { it != currentUser.uid }
-                            val seenPeerProfile = seenByPeerUid?.let { memberProfiles[it] } ?: peerUser
-                            MessageBubble(
-                                message = msg,
-                                isMine = isMine,
-                                showSenderName = isGroup && !isMine,
-                                senderVerified = senderProfile?.verified ?: false,
-                                showSeenAvatar = isMine && msg.id == lastSeenOutgoingMsgId,
-                                seenPeerProfile = seenPeerProfile,
-                                isPlayingVoice = playingId == msg.id && isPlaying,
-                                voiceProgress = if (playingId == msg.id) playProgress else 0f,
-                                onTogglePlayVoice = {
-                                    voicePlayer.togglePlay(msg.id, msg.mediaData, scope)
-                                },
-                                onSaveFile = {
-                                    pendingSaveFile = msg
-                                    saveFileLauncher.launch(msg.fileName.ifBlank { "attachment" })
-                                },
-                                onOpenActions = { selectedMessageActions = msg },
-                                onSwipeToReply = { viewModel.setReplyTarget(msg) },
-                                onOpenSenderProfile = { onOpenUserProfile(msg.senderId) }
-                            )
-                        }
-                        if (hasMoreOlder && state.data.size >= 30) {
-                            item {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { viewModel.loadMoreOlderMessages(state.data) },
-                                        enabled = !loadingOlder
-                                    ) {
-                                        Text(if (loadingOlder) "Loading..." else "Load older messages")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Floating Translucent Liquid Glass Header & Banners
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .statusBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -454,16 +370,21 @@ fun ChatDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 56.dp)
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 ) {
-                    IconButton(
+                    LiquidGlassIconButton(
                         onClick = onBack,
-                        modifier = Modifier
-                            .size(42.dp)
-                            .testTag("chat_back_button")
+                        size = 38.dp,
+                        modifier = Modifier.testTag("chat_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
+
+                    Spacer(Modifier.width(4.dp))
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -581,115 +502,134 @@ fun ChatDetailScreen(
                         }
                     }
 
-                    if (!isGroup && peerUser != null && !isPendingRequest) {
-                        IconButton(
-                            onClick = {
-                                mediaError = null
-                                val hasMic = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic) {
-                                    ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId, isVideo = false)
-                                } else {
-                                    pendingCallTarget = peerUser to false
-                                    callPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                                }
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("chat_voice_call_button")
-                        ) {
-                            Icon(Icons.Filled.Call, contentDescription = "Voice call", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                mediaError = null
-                                val hasMic = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                val hasCam = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.CAMERA
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasMic && hasCam) {
-                                    ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId, isVideo = true)
-                                } else {
-                                    pendingCallTarget = peerUser to true
-                                    callPermissionsLauncher.launch(
-                                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-                                    )
-                                }
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("chat_video_call_button")
-                        ) {
-                            Icon(Icons.Filled.Videocam, contentDescription = "Video call", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
-                        }
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { showMenu = true },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "Chat options", modifier = Modifier.size(20.dp))
-                        }
-                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(if (showSearchBar) "Hide Search" else "Search Messages") },
-                                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isGroup && peerUser != null && !isPendingRequest) {
+                            LiquidGlassIconButton(
                                 onClick = {
-                                    showMenu = false
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) viewModel.setSearchQuery("")
-                                }
-                            )
-                            if (isGroup) {
-                                DropdownMenuItem(
-                                    text = { Text("Group Members") },
-                                    leadingIcon = { Icon(Icons.Filled.Group, null) },
-                                    onClick = {
-                                        showMenu = false
-                                        showGroupMembers = true
+                                    mediaError = null
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic) {
+                                        ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId, isVideo = false)
+                                    } else {
+                                        pendingCallTarget = peerUser to false
+                                        callPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                                     }
+                                },
+                                size = 36.dp,
+                                accentTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("chat_voice_call_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Call,
+                                    contentDescription = "Voice call",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            } else if (peerUid != null) {
-                                DropdownMenuItem(
-                                    text = { Text("View Profile") },
-                                    leadingIcon = { Icon(Icons.Filled.Person, null) },
-                                    onClick = {
-                                        showMenu = false
-                                        onOpenUserProfile(peerUid)
-                                    }
-                                )
-                                if (hasActiveStory && onOpenStoryViewer != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("View Story") },
-                                        leadingIcon = { Icon(Icons.Filled.AutoStories, null, tint = CobaltPrimary) },
-                                        onClick = {
-                                            showMenu = false
-                                            onOpenStoryViewer(peerStories, 0)
-                                        }
-                                    )
-                                }
-                                if (peerUser != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Block User") },
-                                        leadingIcon = { Icon(Icons.Filled.Block, null) },
-                                        onClick = {
-                                            showMenu = false
-                                            showBlockConfirm = true
-                                        }
-                                    )
-                                }
                             }
-                            DropdownMenuItem(
-                                text = { Text("Report") },
-                                leadingIcon = { Icon(Icons.Filled.Flag, null) },
+                            LiquidGlassIconButton(
                                 onClick = {
-                                    showMenu = false
-                                    showReportDialog = Message()
+                                    mediaError = null
+                                    val hasMic = ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    val hasCam = ContextCompat.checkSelfPermission(
+                                        context, Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMic && hasCam) {
+                                        ConnectroCallManager.startOutgoingCall(context, currentUser, peerUser, viewModel.chatId, isVideo = true)
+                                    } else {
+                                        pendingCallTarget = peerUser to true
+                                        callPermissionsLauncher.launch(
+                                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                        )
+                                    }
+                                },
+                                size = 36.dp,
+                                accentTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("chat_video_call_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Videocam,
+                                    contentDescription = "Video call",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Box {
+                            LiquidGlassIconButton(
+                                onClick = { showMenu = true },
+                                size = 36.dp
+                            ) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "Chat options",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(if (showSearchBar) "Hide Search" else "Search Messages") },
+                                    leadingIcon = { Icon(Icons.Filled.Search, null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showSearchBar = !showSearchBar
+                                        if (!showSearchBar) viewModel.setSearchQuery("")
+                                    }
+                                )
+                                if (isGroup) {
+                                    DropdownMenuItem(
+                                        text = { Text("Group Members") },
+                                        leadingIcon = { Icon(Icons.Filled.Group, null) },
+                                        onClick = {
+                                            showMenu = false
+                                            showGroupMembers = true
+                                        }
+                                    )
+                                } else if (peerUid != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("View Profile") },
+                                        leadingIcon = { Icon(Icons.Filled.Person, null) },
+                                        onClick = {
+                                            showMenu = false
+                                            onOpenUserProfile(peerUid)
+                                        }
+                                    )
+                                    if (hasActiveStory && onOpenStoryViewer != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("View Story") },
+                                            leadingIcon = { Icon(Icons.Filled.AutoStories, null, tint = CobaltPrimary) },
+                                            onClick = {
+                                                showMenu = false
+                                                onOpenStoryViewer(peerStories, 0)
+                                            }
+                                        )
+                                    }
+                                    if (peerUser != null) {
+                                        DropdownMenuItem(
+                                            text = { Text("Block User") },
+                                            leadingIcon = { Icon(Icons.Filled.Block, null) },
+                                            onClick = {
+                                                showMenu = false
+                                                showBlockConfirm = true
+                                            }
+                                        )
+                                    }
                                 }
-                            )
+                                DropdownMenuItem(
+                                    text = { Text("Report") },
+                                    leadingIcon = { Icon(Icons.Filled.Flag, null) },
+                                    onClick = {
+                                        showMenu = false
+                                        showReportDialog = Message()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -839,14 +779,14 @@ fun ChatDetailScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
+                        LiquidGlassIconButton(
                             onClick = {
                                 showSearchBar = false
                                 viewModel.setSearchQuery("")
                             },
-                            modifier = Modifier.size(28.dp)
+                            size = 30.dp
                         ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Close search", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, contentDescription = "Close search", modifier = Modifier.size(15.dp))
                         }
                     }
                 }
@@ -858,14 +798,87 @@ fun ChatDetailScreen(
             }
         }
 
-        // Compact Floating Translucent Liquid Glass Composer (NO opaque background!)
+        // 2. Bounded Scrollable Messages Feed (strictly between header bottom & composer top)
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            when (val state = messagesState) {
+                is UiState.Loading -> LoadingView("Loading messages...")
+                is UiState.Error -> ErrorBanner(state.message, modifier = Modifier.padding(16.dp))
+                is UiState.Success -> {
+                    val filtered = state.data.filter { msg ->
+                        if (searchQuery.isBlank()) true
+                        else msg.text.contains(searchQuery.trim(), ignoreCase = true) ||
+                            msg.fileName.contains(searchQuery.trim(), ignoreCase = true)
+                    }
+                    val lastSeenOutgoingMsgId = remember(filtered, currentUser.uid) {
+                        filtered.firstOrNull { msg ->
+                            msg.senderId == currentUser.uid &&
+                                !msg.deleted &&
+                                !msg.isPendingSync &&
+                                msg.seenBy.any { it != currentUser.uid }
+                        }?.id
+                    }
+
+                    LazyColumn(
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filtered, key = { it.id }) { msg ->
+                            val isMine = msg.senderId == currentUser.uid
+                            val senderProfile = memberProfiles[msg.senderId]
+                            val seenByPeerUid = msg.seenBy.firstOrNull { it != currentUser.uid }
+                            val seenPeerProfile = seenByPeerUid?.let { memberProfiles[it] } ?: peerUser
+                            MessageBubble(
+                                message = msg,
+                                isMine = isMine,
+                                showSenderName = isGroup && !isMine,
+                                senderVerified = senderProfile?.verified ?: false,
+                                showSeenAvatar = isMine && msg.id == lastSeenOutgoingMsgId,
+                                seenPeerProfile = seenPeerProfile,
+                                isPlayingVoice = playingId == msg.id && isPlaying,
+                                voiceProgress = if (playingId == msg.id) playProgress else 0f,
+                                onTogglePlayVoice = {
+                                    voicePlayer.togglePlay(msg.id, msg.mediaData, scope)
+                                },
+                                onSaveFile = {
+                                    pendingSaveFile = msg
+                                    saveFileLauncher.launch(msg.fileName.ifBlank { "attachment" })
+                                },
+                                onOpenActions = { selectedMessageActions = msg },
+                                onSwipeToReply = { viewModel.setReplyTarget(msg) },
+                                onOpenSenderProfile = { onOpenUserProfile(msg.senderId) }
+                            )
+                        }
+                        if (hasMoreOlder && state.data.size >= 30) {
+                            item {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.loadMoreOlderMessages(state.data) },
+                                        enabled = !loadingOlder
+                                    ) {
+                                        Text(if (loadingOlder) "Loading..." else "Load older messages")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Bottom Compact Liquid Glass Composer
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (replyTo != null) {
@@ -898,11 +911,11 @@ fun ChatDetailScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        IconButton(
+                        LiquidGlassIconButton(
                             onClick = { viewModel.setReplyTarget(null) },
-                            modifier = Modifier.size(28.dp)
+                            size = 30.dp
                         ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Cancel reply", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel reply", modifier = Modifier.size(15.dp))
                         }
                     }
                 }
@@ -935,13 +948,13 @@ fun ChatDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlass(RoundedCornerShape(26.dp), elevationAlpha = 0.88f)
+                        .liquidGlass(RoundedCornerShape(28.dp), elevationAlpha = 0.90f)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 46.dp)
-                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                            .heightIn(min = 48.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isHoldRecording && isRecording) {
@@ -952,41 +965,41 @@ fun ChatDetailScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
-                            IconButton(
+                            LiquidGlassIconButton(
                                 onClick = {
                                     imagePicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("chat_pick_image_button")
+                                size = 38.dp,
+                                accentTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("chat_pick_image_button")
                             ) {
                                 Icon(
                                     Icons.Filled.Image,
                                     contentDescription = "Send image",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
-                            IconButton(
+                            Spacer(Modifier.width(5.dp))
+                            LiquidGlassIconButton(
                                 onClick = { filePicker.launch(arrayOf("*/*")) },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("chat_pick_file_button")
+                                size = 38.dp,
+                                modifier = Modifier.testTag("chat_pick_file_button")
                             ) {
                                 Icon(
                                     Icons.Filled.AttachFile,
                                     contentDescription = "Attach file",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             Box(
                                 contentAlignment = Alignment.CenterStart,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 4.dp, vertical = 6.dp)
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
                                 BasicTextField(
                                     value = inputText,
@@ -1146,13 +1159,10 @@ fun ChatDetailScreen(
         val clipboardManager = LocalClipboardManager.current
 
         Dialog(onDismissRequest = { selectedMessageActions = null }) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                shadowElevation = 12.dp,
+            Box(
                 modifier = Modifier
                     .widthIn(min = 250.dp, max = 295.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.96f)
                     .testTag("message_options_dialog")
             ) {
                 Column(
@@ -1421,11 +1431,10 @@ fun ChatDetailScreen(
     if (forwardMessageTarget != null) {
         val fwdMsg = forwardMessageTarget!!
         Dialog(onDismissRequest = { forwardMessageTarget = null }) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp,
-                modifier = Modifier.widthIn(min = 270.dp, max = 330.dp)
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 270.dp, max = 330.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.96f)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(

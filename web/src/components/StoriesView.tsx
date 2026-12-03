@@ -80,7 +80,7 @@ export const StoriesTray: React.FC<{
   const myStories = stories.filter((s) => s.userId === currentUser.uid);
 
   return (
-    <div className="flex items-center gap-3 overflow-x-auto px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+    <div className="flex items-center gap-3 overflow-x-auto px-4 py-3 border-b border-[var(--border-subtle)] bg-transparent">
       <div className="flex flex-col items-center gap-1 shrink-0">
         <div className="relative">
           <AvatarView
@@ -239,7 +239,7 @@ export const CreateStoryStudioModal: React.FC<{
         <button
           type="button"
           onClick={onClose}
-          className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+          className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-md border border-white/25 hover:bg-white/25 flex items-center justify-center cursor-pointer transition"
         >
           <X size={20} />
         </button>
@@ -248,7 +248,7 @@ export const CreateStoryStudioModal: React.FC<{
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-2 rounded-full bg-white/15 hover:bg-white/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-full bg-white/15 backdrop-blur-md border border-white/25 hover:bg-white/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
           >
             <ImagePlus size={16} />
             <span>Media</span>
@@ -258,7 +258,7 @@ export const CreateStoryStudioModal: React.FC<{
               <button
                 type="button"
                 onClick={() => setCropFill(!cropFill)}
-                className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-md border border-white/25 hover:bg-white/25 flex items-center justify-center cursor-pointer transition"
                 title="Fit / Fill"
               >
                 <Maximize2 size={17} />
@@ -269,7 +269,7 @@ export const CreateStoryStudioModal: React.FC<{
                   setDraftText('');
                   setShowTextModal(true);
                 }}
-                className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-md border border-white/25 hover:bg-white/25 flex items-center justify-center cursor-pointer transition"
                 title="Add Text"
               >
                 <Type size={18} />
@@ -277,7 +277,7 @@ export const CreateStoryStudioModal: React.FC<{
               <button
                 type="button"
                 onClick={() => setShowStickerPicker(true)}
-                className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-md border border-white/25 hover:bg-white/25 flex items-center justify-center cursor-pointer transition"
                 title="Add Stickers"
               >
                 <Smile size={18} />
@@ -645,7 +645,7 @@ export const StoryViewerModal: React.FC<{
                     const list = await getStoryViewers(story.id);
                     setViewers(list);
                   }}
-                  className="px-3 py-1.5 rounded-full bg-white/15 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="px-3 py-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
                 >
                   <Eye size={14} />
                   <span>Viewers</span>
@@ -656,7 +656,7 @@ export const StoryViewerModal: React.FC<{
                     await deleteStory(story.id);
                     onClose();
                   }}
-                  className="w-9 h-9 rounded-full bg-red-500/25 text-red-300 flex items-center justify-center cursor-pointer"
+                  className="w-9 h-9 rounded-full bg-red-500/25 backdrop-blur-md border border-red-400/35 text-red-300 flex items-center justify-center cursor-pointer transition"
                 >
                   <Trash2 size={16} />
                 </button>
@@ -665,7 +665,7 @@ export const StoryViewerModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-white/15 flex items-center justify-center cursor-pointer"
+              className="w-9 h-9 rounded-full bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center cursor-pointer transition"
             >
               <X size={18} />
             </button>

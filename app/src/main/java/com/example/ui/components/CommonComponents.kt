@@ -451,25 +451,48 @@ fun formatStoryTimestamp(ts: Timestamp?): String {
 }
 
 @Composable
-fun Modifier.liquidGlass(
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
-    elevationAlpha: Float = 0.78f
-): Modifier {
+fun Modifier.liquidBackdrop(): Modifier {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-    val topAlpha = (if (isDark) 0.70f else 0.78f) * elevationAlpha
-    val bottomAlpha = (if (isDark) 0.56f else 0.62f) * elevationAlpha
-    val glassBrush = if (isDark) {
+    val bgBrush = if (isDark) {
         Brush.verticalGradient(
             listOf(
-                GlassSurfaceDark.copy(alpha = topAlpha.coerceIn(0.42f, 0.88f)),
-                GlassSurfaceDark.copy(alpha = bottomAlpha.coerceIn(0.36f, 0.82f))
+                Color(0xFF070C17),
+                Color(0xFF0B1427),
+                Color(0xFF09101E)
             )
         )
     } else {
         Brush.verticalGradient(
             listOf(
-                GlassSurfaceLight.copy(alpha = topAlpha.coerceIn(0.50f, 0.90f)),
-                GlassSurfaceLight.copy(alpha = bottomAlpha.coerceIn(0.42f, 0.84f))
+                Color(0xFFEAF2FF),
+                Color(0xFFF3F7FE),
+                Color(0xFFECF4FC)
+            )
+        )
+    }
+    return this.background(bgBrush)
+}
+
+@Composable
+fun Modifier.liquidGlass(
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(22.dp),
+    elevationAlpha: Float = 0.78f
+): Modifier {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+    val topAlpha = (if (isDark) 0.58f else 0.68f) * elevationAlpha
+    val bottomAlpha = (if (isDark) 0.44f else 0.52f) * elevationAlpha
+    val glassBrush = if (isDark) {
+        Brush.verticalGradient(
+            listOf(
+                GlassSurfaceDark.copy(alpha = topAlpha.coerceIn(0.36f, 0.84f)),
+                GlassSurfaceDark.copy(alpha = bottomAlpha.coerceIn(0.28f, 0.76f))
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                GlassSurfaceLight.copy(alpha = topAlpha.coerceIn(0.42f, 0.86f)),
+                GlassSurfaceLight.copy(alpha = bottomAlpha.coerceIn(0.34f, 0.78f))
             )
         )
     }
@@ -478,4 +501,53 @@ fun Modifier.liquidGlass(
         .clip(shape)
         .background(glassBrush)
         .border(width = 1.dp, color = border, shape = shape)
+}
+
+@Composable
+fun LiquidGlassIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    accentTint: Color? = null,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+    val fillBrush = when {
+        accentTint != null -> Brush.linearGradient(
+            listOf(
+                accentTint.copy(alpha = if (isDark) 0.24f else 0.16f),
+                accentTint.copy(alpha = if (isDark) 0.14f else 0.08f)
+            )
+        )
+        isDark -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.06f)
+            )
+        )
+        else -> Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.76f),
+                Color.White.copy(alpha = 0.48f)
+            )
+        )
+    }
+    val borderColor = when {
+        accentTint != null -> accentTint.copy(alpha = if (isDark) 0.36f else 0.28f)
+        isDark -> Color.White.copy(alpha = 0.18f)
+        else -> Color.White.copy(alpha = 0.85f)
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .size(size)
+            .clip(CircleShape)
+            .background(fillBrush)
+            .border(width = 1.dp, color = borderColor, shape = CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        content()
+    }
 }

@@ -47,7 +47,7 @@ export const CallOverlay: React.FC<{
 
   if (call.isMinimized) {
     return (
-      <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md rounded-2xl bg-[#0F172A]/95 text-white border border-white/15 shadow-2xl px-3.5 py-2.5 flex items-center gap-3 backdrop-blur-md">
+      <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[94%] max-w-md rounded-3xl bg-slate-900/75 text-white border border-white/25 shadow-[0_18px_40px_rgba(0,0,0,0.45)] px-3.5 py-2.5 flex items-center gap-3 backdrop-blur-2xl">
         <AvatarView avatarData={call.peerAvatar} displayName={call.peerName} size="sm" isOnline />
         <button
           type="button"
@@ -120,7 +120,7 @@ export const CallOverlay: React.FC<{
         <button
           type="button"
           onClick={() => controller.setMinimized(true)}
-          className="px-3.5 py-2 rounded-full bg-white/12 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          className="px-3.5 py-2 rounded-full bg-white/14 hover:bg-white/22 backdrop-blur-2xl border border-white/30 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
         >
           <Minimize2 size={15} />
           <span>Mini PiP</span>
@@ -133,7 +133,7 @@ export const CallOverlay: React.FC<{
               controller.setMinimized(true);
               onOpenChat(call.chatId);
             }}
-            className="px-3.5 py-2 rounded-full bg-white/12 hover:bg-white/20 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-full bg-white/14 hover:bg-white/22 backdrop-blur-2xl border border-white/30 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
           >
             <MessageCircle size={15} />
             <span>Open Chat</span>

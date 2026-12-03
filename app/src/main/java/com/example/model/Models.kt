@@ -45,6 +45,19 @@ enum class StoryMediaType {
     }
 }
 
+enum class StoryReactionType(val emoji: String, val label: String) {
+    LOVE("❤️", "Love"),
+    LIKE("👍", "Like"),
+    WOW("😮", "Wow"),
+    HAHA("😂", "Haha"),
+    ANGRY("😡", "Angry");
+
+    companion object {
+        fun safeValueOf(raw: String?): StoryReactionType? =
+            entries.firstOrNull { it.name == raw }
+    }
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
@@ -246,6 +259,21 @@ data class StoryView(
     val viewerUsername: String = "",
     val viewerAvatar: String = "",
     @ServerTimestamp val viewedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoryReaction(
+    @DocumentId val id: String = "",
+    val storyId: String = "",
+    val storyOwnerId: String = "",
+    val reactorUid: String = "",
+    val reactorName: String = "",
+    val reactorUsername: String = "",
+    val reactorAvatar: String = "",
+    val reactionType: String = StoryReactionType.LOVE.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep

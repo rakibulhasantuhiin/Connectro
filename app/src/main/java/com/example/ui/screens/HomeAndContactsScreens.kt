@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -47,12 +50,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,9 +82,11 @@ import com.example.model.UserProfile
 import com.example.ui.components.AvatarView
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
 import com.example.viewmodel.ChatListViewModel
 import com.example.viewmodel.SocialViewModel
@@ -113,53 +118,81 @@ fun HomeChatListScreen(
     var showSearch by remember { mutableStateOf(false) }
     var chatFilterTab by remember { mutableStateOf("ALL") }
 
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-                ),
-                title = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (showSearch) {
                         OutlinedTextField(
                             value = searchQuery,
                             onValueChange = { chatListViewModel.updateSearch(it) },
                             placeholder = { Text("Search conversations...") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                unfocusedBorderColor = Color.Transparent,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.weight(1f)
                         )
                     } else {
                         Text(
                             text = "Connectro",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 4.dp)
                         )
                     }
-                },
-                actions = {
-                    IconButton(onClick = {
-                        showSearch = !showSearch
-                        if (!showSearch) chatListViewModel.updateSearch("")
-                    }) {
+
+                    LiquidGlassIconButton(
+                        onClick = {
+                            showSearch = !showSearch
+                            if (!showSearch) chatListViewModel.updateSearch("")
+                        },
+                        size = 40.dp
+                    ) {
                         Icon(
                             imageVector = if (showSearch) Icons.Filled.Close else Icons.Filled.Search,
-                            contentDescription = "Search chats"
+                            contentDescription = "Search chats",
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     if (isAdmin) {
-                        IconButton(
+                        LiquidGlassIconButton(
                             onClick = onOpenAdminPanel,
+                            size = 40.dp,
+                            accentTint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("home_admin_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.AdminPanelSettings,
                                 contentDescription = "Admin Panel",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                    IconButton(
+                    LiquidGlassIconButton(
                         onClick = onOpenNotifications,
+                        size = 40.dp,
                         modifier = Modifier.testTag("home_notifications_button")
                     ) {
                         BadgedBox(
@@ -169,22 +202,40 @@ fun HomeChatListScreen(
                                 }
                             }
                         ) {
-                            Icon(Icons.Filled.Notifications, contentDescription = "Notifications")
+                            Icon(
+                                Icons.Filled.Notifications,
+                                contentDescription = "Notifications",
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
-                    IconButton(
+                    LiquidGlassIconButton(
                         onClick = onOpenSettings,
+                        size = 40.dp,
                         modifier = Modifier.testTag("home_settings_button")
                     ) {
-                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                        Icon(
+                            Icons.Filled.Settings,
+                            contentDescription = "Settings",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
-            )
+            }
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onOpenContacts,
-                modifier = Modifier.testTag("new_chat_fab")
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                contentColor = Color.White,
+                modifier = Modifier
+                    .border(
+                        width = 1.dp,
+                        color = if (isDark) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.75f),
+                        shape = CircleShape
+                    )
+                    .testTag("new_chat_fab")
             ) {
                 Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = "New message")
             }
@@ -194,7 +245,7 @@ fun HomeChatListScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 88.dp)
+            contentPadding = PaddingValues(top = 4.dp, bottom = 92.dp)
         ) {
             if (!networkStatus.isConnected || lowDataMode) {
                 item {
@@ -244,13 +295,19 @@ fun HomeChatListScreen(
             }
 
             item {
-                StoriesStrip(
-                    currentUser = currentUser,
-                    storiesState = storiesState,
-                    onAddStory = onOpenCreateStory,
-                    onViewStories = onOpenStoryViewer
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .liquidGlass(RoundedCornerShape(22.dp), elevationAlpha = 0.74f)
+                ) {
+                    StoriesStrip(
+                        currentUser = currentUser,
+                        storiesState = storiesState,
+                        onAddStory = onOpenCreateStory,
+                        onViewStories = onOpenStoryViewer
+                    )
+                }
             }
 
             when (val state = chatsState) {
@@ -598,40 +655,75 @@ fun ContactsSearchScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Contacts & People") },
-                actions = {
-                    IconButton(
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Contacts & People",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    LiquidGlassIconButton(
                         onClick = { showGroupDialog = true },
+                        size = 42.dp,
+                        accentTint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.testTag("create_group_button")
                     ) {
-                        Icon(Icons.Filled.GroupAdd, contentDescription = "Create group chat")
+                        Icon(
+                            Icons.Filled.GroupAdd,
+                            contentDescription = "Create group chat",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
-            )
+            }
         }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = 14.dp, vertical = 4.dp)
         ) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = {
-                    query = it
-                    socialViewModel.searchUsers(it)
-                },
-                placeholder = { Text("Search name, @username, or UID") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("contacts_search_input")
-            )
+                    .liquidGlass(RoundedCornerShape(20.dp), elevationAlpha = 0.85f)
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = {
+                        query = it
+                        socialViewModel.searchUsers(it)
+                    },
+                    placeholder = { Text("Search name, @username, or UID") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("contacts_search_input")
+                )
+            }
 
             if (actionError != null) {
                 Spacer(Modifier.height(10.dp))
@@ -696,16 +788,16 @@ fun ContactsSearchScreen(
                                             }
                                         }
                                         Spacer(Modifier.width(8.dp))
-                                        androidx.compose.material3.FilledTonalIconButton(
+                                        LiquidGlassIconButton(
                                             onClick = {
                                                 chatListViewModel.startDirectChat(person.uid) { res ->
                                                     res.onSuccess(onOpenChat)
                                                         .onFailure { actionError = it.message }
                                                 }
                                             },
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("contact_message_${person.uid}")
+                                            size = 44.dp,
+                                            accentTint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.testTag("contact_message_${person.uid}")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.Chat,
@@ -714,7 +806,8 @@ fun ContactsSearchScreen(
                                                 } else {
                                                     "Message ${person.displayName}"
                                                 },
-                                                tint = MaterialTheme.colorScheme.primary
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }

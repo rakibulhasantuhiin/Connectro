@@ -25,6 +25,7 @@ import {
   observeOwnStories,
   observePublicStories,
   observeUser,
+  prefetchChatMessages,
   searchDiscoverableUsers,
   updatePresence
 } from './services/connectroService';
@@ -118,6 +119,7 @@ export function App() {
   // Toast alert for incoming message in another chat
   const [toastMsg, setToastMsg] = useState<{ title: string; body: string; chatId: string } | null>(null);
   const lastChatSummaryRef = useRef<Record<string, string>>({});
+  const prefetchedChatsRef = useRef<Set<string>>(new Set());
 
   // WebRTC Voice Call controller
   const [activeCall, setActiveCall] = useState<WebCallState | null>(null);
@@ -236,6 +238,7 @@ export function App() {
         setIsAdmin(false);
         setShowAdmin(false);
         setSelectedChatId(null);
+        prefetchedChatsRef.current.clear();
       }
     });
     return () => {
@@ -338,6 +341,12 @@ export function App() {
     const unsubChats = observeChats(uid, async (chatList) => {
       setChats(chatList);
       saveCachedChats(uid, chatList);
+      chatList.slice(0, 6).forEach((c) => {
+        if (!prefetchedChatsRef.current.has(c.id)) {
+          prefetchedChatsRef.current.add(c.id);
+          prefetchChatMessages(c.id, uid);
+        }
+      });
       const memberIds = chatList.flatMap((c) => c.memberUids);
       const missing = memberIds.filter((id) => id && !usersCache[id]);
       if (missing.length > 0) {
@@ -542,24 +551,24 @@ export function App() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col md:flex-row bg-[var(--bg-app)]">
+    <div className="h-screen w-screen overflow-hidden flex flex-col md:flex-row liquid-backdrop">
       {/* Desktop Navigation Rail */}
       <aside className="hidden md:flex flex-col items-center w-20 py-5 liquid-glass-strong border-r border-[var(--border-subtle)] justify-between shrink-0 z-10">
         <div className="flex flex-col items-center gap-6">
           <img
             src="/assets/img_connectro_icon_fg.jpg"
             alt="Connectro"
-            className="w-11 h-11 rounded-2xl object-cover shadow-md"
+            className="w-11 h-11 rounded-2xl object-cover shadow-md ring-1 ring-white/25"
           />
 
           <nav className="flex flex-col gap-3">
             <button
               type="button"
               onClick={() => setMainTab('CHATS')}
-              className={`relative w-12 h-12 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+              className={`relative w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer ${
                 mainTab === 'CHATS'
                   ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]'
+                  : 'liquid-glass-icon text-[var(--text-secondary)]'
               }`}
               title="Chats"
             >
@@ -574,10 +583,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setMainTab('PEOPLE')}
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer ${
                 mainTab === 'PEOPLE'
                   ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]'
+                  : 'liquid-glass-icon text-[var(--text-secondary)]'
               }`}
               title="People & Activity"
             >
@@ -587,10 +596,10 @@ export function App() {
             <button
               type="button"
               onClick={() => setMainTab('SETTINGS')}
-              className={`w-12 h-12 rounded-2xl flex items-center justify-center transition cursor-pointer ${
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer ${
                 mainTab === 'SETTINGS'
                   ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]'
+                  : 'liquid-glass-icon text-[var(--text-secondary)]'
               }`}
               title="Profile & Settings"
             >
@@ -616,14 +625,14 @@ export function App() {
             <section
               className={`${
                 selectedChatId ? 'hidden md:flex' : 'flex'
-              } flex-col w-full md:w-[360px] lg:w-[390px] border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] shrink-0 h-full`}
+              } flex-col w-full md:w-[360px] lg:w-[390px] border-r border-[var(--border-subtle)] liquid-glass shrink-0 h-full animate-liquid-fade`}
             >
               <div className="px-4 pt-4 pb-3 flex items-center justify-between border-b border-[var(--border-subtle)] liquid-glass-strong z-10">
                 <div className="flex items-center gap-2.5">
                   <img
                     src="/assets/img_connectro_icon_fg.jpg"
                     alt="Connectro"
-                    className="w-8 h-8 rounded-xl md:hidden object-cover"
+                    className="w-8 h-8 rounded-xl md:hidden object-cover ring-1 ring-white/25"
                   />
                   <h1 className="text-xl font-extrabold tracking-tight">Chats</h1>
                   {!isOnlineNet && (
@@ -638,7 +647,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setShowNewGroup(true)}
-                    className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer"
+                    className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
                     title="New Group Chat"
                   >
                     <Plus size={19} />
@@ -856,7 +865,7 @@ export function App() {
             </section>
           </>
         ) : mainTab === 'PEOPLE' ? (
-          <div className="flex-1 h-full">
+          <div key="tab-people" className="flex-1 h-full animate-liquid-fade">
             <PeoplePane
               currentUser={userProfile}
               onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
@@ -867,7 +876,7 @@ export function App() {
             />
           </div>
         ) : (
-          <div className="flex-1 h-full">
+          <div key="tab-settings" className="flex-1 h-full animate-liquid-fade">
             <SettingsAndProfilePane
               currentUser={userProfile}
               isAdmin={isAdmin}
@@ -1029,7 +1038,7 @@ const NewGroupModal: React.FC<{
   }, [currentUser.uid]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade">
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -1042,11 +1051,16 @@ const NewGroupModal: React.FC<{
             setCreating(false);
           }
         }}
-        className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-5 space-y-4"
+        className="w-full max-w-md liquid-glass-strong rounded-3xl p-5 space-y-4 animate-liquid-pop"
       >
         <div className="flex justify-between items-center">
           <h3 className="font-bold text-lg">New Group Chat</h3>
-          <button type="button" onClick={onClose} className="cursor-pointer">
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+            aria-label="Close"
+          >
             <X size={18} />
           </button>
         </div>

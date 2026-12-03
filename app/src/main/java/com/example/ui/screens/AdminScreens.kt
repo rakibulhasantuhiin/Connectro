@@ -2,14 +2,19 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -32,20 +37,15 @@ import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,9 +65,12 @@ import com.example.model.UiState
 import com.example.ui.components.AvatarView
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorBanner
+import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatTimestamp
+import com.example.ui.components.liquidBackdrop
+import com.example.ui.components.liquidGlass
 import com.example.ui.theme.OnlineGreen
 import com.example.viewmodel.AdminViewModel
 
@@ -89,20 +92,46 @@ fun AdminDashboardScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Admin Dashboard") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                     }
-                },
-                actions = {
-                    IconButton(onClick = { adminViewModel.loadDashboard() }) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh metrics")
+                    Text(
+                        "Admin Dashboard",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    LiquidGlassIconButton(
+                        onClick = { adminViewModel.loadDashboard() },
+                        size = 40.dp,
+                        accentTint = MaterialTheme.colorScheme.primary
+                    ) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = "Refresh metrics",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
-            )
+            }
         }
     ) { innerPadding ->
         when (val state = dashboardState) {
@@ -139,10 +168,10 @@ fun AdminDashboardScreen(
                         MetricCard("Banned Accounts", m.bannedAccounts.toString(), Modifier.weight(1f), MaterialTheme.colorScheme.error)
                     }
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.82f)
                     ) {
                         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Filled.Analytics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
@@ -285,10 +314,8 @@ private fun MetricCard(
     modifier: Modifier = Modifier,
     accent: Color = MaterialTheme.colorScheme.primary
 ) {
-    Surface(
-        tonalElevation = 2.dp,
-        shape = RoundedCornerShape(18.dp),
-        modifier = modifier
+    Box(
+        modifier = modifier.liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(value, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, color = accent)
@@ -306,11 +333,10 @@ private fun AdminNavCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        tonalElevation = 1.dp,
-        shape = RoundedCornerShape(16.dp),
+    Box(
         modifier = modifier
             .fillMaxWidth()
+            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
             .clickable(onClick = onClick)
     ) {
         Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -340,15 +366,29 @@ fun AdminUsersScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Admin User Management") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                     }
+                    Text("Admin User Management", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-            )
+            }
         }
     ) { innerPadding ->
         Column(
@@ -384,10 +424,10 @@ fun AdminUsersScreen(
                     ) {
                         items(state.data, key = { it.profile.uid }) { row ->
                             val u = row.profile
-                            Surface(
-                                tonalElevation = 1.dp,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier.fillMaxWidth()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Row(
@@ -451,18 +491,32 @@ fun AdminVerificationsScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Verification Requests") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                     }
+                    Text("Verification Requests", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-            )
+            }
         }
     ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding().padding(16.dp)) {
             if (msg != null) {
                 Text(msg!!, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(8.dp))
@@ -476,7 +530,7 @@ fun AdminVerificationsScreen(
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(s.data, key = { it.id }) { req ->
-                                Surface(tonalElevation = 1.dp, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                                Box(modifier = Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)) {
                                     Column(modifier = Modifier.padding(14.dp)) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             AvatarView(req.avatarData, req.displayName, size = 40.dp)
@@ -537,19 +591,33 @@ fun AdminReportsScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
         topBar = {
-            TopAppBar(
-                title = { Text("Reports & Audit Logs") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(onClick = onBack, size = 40.dp) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                     }
+                    Text("Reports & Audit Logs", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 }
-            )
+            }
         }
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
+            modifier = Modifier.fillMaxSize().padding(innerPadding).navigationBarsPadding(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -562,7 +630,7 @@ fun AdminReportsScreen(
                         item { EmptyStateView("No reports", "User abuse reports appear here.") }
                     } else {
                         items(r.data, key = { it.id }) { rep ->
-                            Surface(tonalElevation = 1.dp, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(modifier = Modifier.fillMaxWidth().liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Text("Reported: @${rep.reportedUsername} (${rep.status})", style = MaterialTheme.typography.titleSmall)
                                     Text("Reason: ${rep.reason}", style = MaterialTheme.typography.bodySmall)
@@ -601,10 +669,10 @@ fun AdminReportsScreen(
             when (val l = logsState) {
                 is UiState.Success -> {
                     items(l.data.take(25), key = { it.id }) { log ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(RoundedCornerShape(14.dp), elevationAlpha = 0.78f)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text("${log.action} • ${formatTimestamp(log.createdAt)}", style = MaterialTheme.typography.labelMedium)

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
 import com.example.data.LocalCacheStore
+import com.example.data.MessageMemoryCache
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
 import com.example.model.Chat
@@ -12,6 +13,7 @@ import com.example.model.Message
 import com.example.model.MessageType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,14 +38,19 @@ class ChatDetailViewModel(
     private val initialCachedChats = localCache?.loadChats().orEmpty()
     private val initialCachedChat = initialCachedChats.firstOrNull { it.id == chatId }
     private val initialCachedProfiles = localCache?.loadProfiles().orEmpty()
-    private val initialCachedMessages = localCache?.loadMessages(chatId).orEmpty()
+    private val initialCachedMessages = MessageMemoryCache.get(chatId)
+        ?: localCache?.loadMessages(chatId).orEmpty().also {
+            if (it.isNotEmpty()) MessageMemoryCache.put(chatId, it)
+        }
 
     val chatState: StateFlow<Chat?> = chatRepo.observeChat(chatId)
         .catch { emit(initialCachedChat) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedChat)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, initialCachedChat)
 
     val userChats: StateFlow<List<Chat>> = chatRepo.observeChats(currentUserId)
-        .onEach { chats -> localCache?.saveChats(chats) }
+        .onEach { chats ->
+            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChats(chats) }
+        }
         .catch { emit(initialCachedChats) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedChats)
 
@@ -75,12 +82,13 @@ class ChatDetailViewModel(
     private var typingResetJob: Job? = null
 
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
-        chatRepo.observeLatestMessages(chatId, currentUserId, pageSize = 30),
+        chatRepo.observeLatestMessages(chatId, currentUserId, pageSize = 35),
         _olderMessages,
         _deletedForMeIds
     ) { latest, older, deletedForMe ->
         if (latest.isNotEmpty()) {
-            localCache?.saveMessages(chatId, latest)
+            MessageMemoryCache.put(chatId, latest)
+            viewModelScope.launch(Dispatchers.IO) { localCache?.saveMessages(chatId, latest) }
         }
         val merged = (latest + older)
             .distinctBy { it.id }
@@ -95,7 +103,7 @@ class ChatDetailViewModel(
         }
     }.stateIn(
         viewModelScope,
-        SharingStarted.WhileSubscribed(5000L),
+        SharingStarted.Eagerly,
         if (initialCachedMessages.isNotEmpty()) {
             UiState.Success(initialCachedMessages.filter { !_deletedForMeIds.value.contains(it.id) })
         } else {
@@ -104,6 +112,14 @@ class ChatDetailViewModel(
     )
 
     init {
+        if (initialCachedMessages.isEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val prefetched = chatRepo.prefetchLatestMessages(chatId, currentUserId)
+                if (prefetched.isNotEmpty()) {
+                    localCache?.saveMessages(chatId, prefetched)
+                }
+            }
+        }
         viewModelScope.launch {
             chatState.collect { chat ->
                 if (chat != null) {
@@ -114,7 +130,7 @@ class ChatDetailViewModel(
                         if (loaded.isNotEmpty()) {
                             val merged = _memberProfiles.value + loaded
                             _memberProfiles.value = merged
-                            localCache?.saveProfiles(merged)
+                            launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                         }
                     }
                 }
@@ -129,12 +145,12 @@ class ChatDetailViewModel(
                     if (loaded.isNotEmpty()) {
                         val merged = _memberProfiles.value + loaded
                         _memberProfiles.value = merged
-                        localCache?.saveProfiles(merged)
+                        launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                     }
                 }
             }
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             messagesState.collect { state ->
                 if (state is UiState.Success && state.data.isNotEmpty()) {
                     chatRepo.markChatSeen(chatId, state.data)

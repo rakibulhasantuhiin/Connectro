@@ -267,7 +267,7 @@
         "actorUid": { "type": "string" },
         "actorName": { "type": "string" },
         "actorAvatar": { "type": "string" },
-        "type": { "type": "string", "enum": ["FOLLOW", "FOLLOW_REQUEST", "FOLLOW_ACCEPTED", "MESSAGE", "VERIFICATION", "SYSTEM"] },
+        "type": { "type": "string", "enum": ["FOLLOW", "FOLLOW_REQUEST", "FOLLOW_ACCEPTED", "MESSAGE", "VERIFICATION", "STORY_REACTION", "SYSTEM"] },
         "title": { "type": "string" },
         "body": { "type": "string" },
         "targetId": { "type": "string" },
@@ -367,6 +367,23 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderUid", "sdpMid", "sdpMLineIndex", "candidate", "createdAt"]
+    },
+    "StoryReaction": {
+      "title": "StoryReaction",
+      "description": "Viewer reaction to a 24-hour Connectro story (LOVE, LIKE, WOW, HAHA, ANGRY)",
+      "type": "object",
+      "properties": {
+        "storyId": { "type": "string" },
+        "storyOwnerId": { "type": "string" },
+        "reactorUid": { "type": "string" },
+        "reactorName": { "type": "string" },
+        "reactorUsername": { "type": "string" },
+        "reactorAvatar": { "type": "string" },
+        "reactionType": { "type": "string", "enum": ["LOVE", "LIKE", "WOW", "HAHA", "ANGRY"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storyId", "storyOwnerId", "reactorUid", "reactorName", "reactorUsername", "reactionType", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -409,6 +426,10 @@
     "/storyViews/{viewId}": {
       "schema": { "$ref": "#/entities/StoryView" },
       "description": "Story viewer logs"
+    },
+    "/storyReactions/{reactionId}": {
+      "schema": { "$ref": "#/entities/StoryReaction" },
+      "description": "Viewer reactions on 24-hour stories"
     },
     "/follows/{followId}": {
       "schema": { "$ref": "#/entities/Follow" },

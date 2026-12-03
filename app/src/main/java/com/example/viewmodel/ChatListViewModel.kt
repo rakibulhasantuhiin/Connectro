@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
 import com.example.data.LocalCacheStore
+import com.example.data.MessageMemoryCache
 import com.example.data.StoryRepository
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
@@ -14,6 +15,7 @@ import com.example.model.Story
 import com.example.model.StoryMediaType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +41,9 @@ class ChatListViewModel(
     private val initialCachedProfiles = localCache?.loadProfiles().orEmpty()
 
     val chatsState: StateFlow<UiState<List<Chat>>> = chatRepo.observeChats(currentUserId)
-        .onEach { chats -> localCache?.saveChats(chats) }
+        .onEach { chats ->
+            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChats(chats) }
+        }
         .map<List<Chat>, UiState<List<Chat>>> { UiState.Success(it) }
         .catch { error ->
             if (initialCachedChats.isNotEmpty()) {
@@ -55,7 +59,9 @@ class ChatListViewModel(
         )
 
     val chatMembersMap: StateFlow<Map<String, ChatMember>> = chatRepo.observeChatMembers(currentUserId)
-        .onEach { members -> localCache?.saveChatMembers(members) }
+        .onEach { members ->
+            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(members) }
+        }
         .catch { emit(initialCachedMembers) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedMembers)
 
@@ -80,9 +86,11 @@ class ChatListViewModel(
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
+    private var prefetchedChatIds = HashSet<String>()
+
     init {
         refreshPrivateStories()
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             storyRepo.cleanupExpiredOwnStories(currentUserId)
         }
         viewModelScope.launch {
@@ -96,7 +104,23 @@ class ChatListViewModel(
                         if (loaded.isNotEmpty()) {
                             val merged = _peerProfiles.value + loaded
                             _peerProfiles.value = merged
-                            localCache?.saveProfiles(merged)
+                            launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
+                        }
+                    }
+                    // Pre-warm top 6 recent chats in background so opening any inbox is 0ms instant
+                    val toPrefetch = state.data.take(6).map { it.id }.filter { prefetchedChatIds.add(it) }
+                    if (toPrefetch.isNotEmpty()) {
+                        launch(Dispatchers.IO) {
+                            toPrefetch.forEach { cid ->
+                                if (MessageMemoryCache.get(cid) == null) {
+                                    val disk = localCache?.loadMessages(cid).orEmpty()
+                                    if (disk.isNotEmpty()) MessageMemoryCache.put(cid, disk)
+                                }
+                                val fresh = chatRepo.prefetchLatestMessages(cid, currentUserId)
+                                if (fresh.isNotEmpty()) {
+                                    localCache?.saveMessages(cid, fresh)
+                                }
+                            }
                         }
                     }
                 }

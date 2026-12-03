@@ -106,8 +106,8 @@ export const PeoplePane: React.FC<{
   const unreadNotifs = notifications.filter((n) => !n.read).length;
 
   return (
-    <div className="flex flex-col h-full bg-[var(--bg-app)]">
-      <div className="px-4 sm:px-6 pt-5 pb-3 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] space-y-3">
+    <div className="flex flex-col h-full liquid-backdrop">
+      <div className="px-4 sm:px-6 pt-5 pb-3 liquid-glass-strong border-b border-[var(--border-subtle)] space-y-3">
         <h1 className="text-2xl font-bold">People &amp; Activity</h1>
         <div className="flex gap-2">
           <button
@@ -209,7 +209,7 @@ export const PeoplePane: React.FC<{
                         setError(e instanceof Error ? e.message : 'Cannot start chat');
                       }
                     }}
-                    className="p-2.5 rounded-xl bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 cursor-pointer"
+                    className="w-10 h-10 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
                     title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
                   >
                     <MessageCircle size={18} />
@@ -271,10 +271,8 @@ export const PeoplePane: React.FC<{
                   if (!n.read) markNotificationRead(n.id);
                   if (n.actorUid) onOpenUserProfile(n.actorUid);
                 }}
-                className={`w-full p-3.5 rounded-2xl border text-left flex items-center gap-3 cursor-pointer ${
-                  n.read
-                    ? 'bg-[var(--bg-surface)] border-[var(--border-subtle)]'
-                    : 'bg-[#1E6FFF]/8 border-[#1E6FFF]/30'
+                className={`w-full p-3.5 rounded-2xl text-left flex items-center gap-3 cursor-pointer liquid-glass transition ${
+                  n.read ? '' : 'ring-1 ring-[#1E6FFF]/45'
                 }`}
               >
                 <AvatarView avatarData={n.actorAvatar} displayName={n.actorName} size="sm" />
@@ -339,10 +337,10 @@ export const SettingsAndProfilePane: React.FC<{
   };
 
   return (
-    <div className="h-full overflow-y-auto bg-[var(--bg-app)] p-4 sm:p-6">
-      <div className="max-w-2xl mx-auto space-y-5 pb-8">
+    <div className="h-full overflow-y-auto liquid-backdrop p-4 sm:p-6">
+      <div className="max-w-2xl mx-auto space-y-5 pb-20 md:pb-8">
         {/* Profile Card */}
-        <div className="p-6 rounded-3xl liquid-glass flex flex-col sm:flex-row items-center gap-5">
+        <div className="p-6 rounded-3xl liquid-glass-strong flex flex-col sm:flex-row items-center gap-5">
           <AvatarView
             avatarData={currentUser.avatarData}
             displayName={currentUser.displayName}
@@ -398,7 +396,7 @@ export const SettingsAndProfilePane: React.FC<{
         )}
 
         {/* Preferences */}
-        <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
+        <div className="p-5 rounded-3xl liquid-glass space-y-4">
           <h3 className="font-bold text-sm uppercase tracking-wider text-[var(--text-secondary)]">
             App &amp; Browser Preferences
           </h3>
@@ -411,10 +409,10 @@ export const SettingsAndProfilePane: React.FC<{
                   key={m}
                   type="button"
                   onClick={() => onChangeTheme(m)}
-                  className={`py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border cursor-pointer ${
+                  className={`py-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 border cursor-pointer transition ${
                     themeMode === m
-                      ? 'border-[#1E6FFF] bg-[#1E6FFF]/12 text-[#1E6FFF]'
-                      : 'border-[var(--border-subtle)]'
+                      ? 'border-[#1E6FFF] bg-[#1E6FFF]/14 text-[#1E6FFF]'
+                      : 'border-[var(--border-subtle)] bg-white/30 dark:bg-white/5'
                   }`}
                 >
                   {m === 'DARK' ? <Moon size={14} /> : <Sun size={14} />}
@@ -426,7 +424,9 @@ export const SettingsAndProfilePane: React.FC<{
 
           <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
             <div className="flex items-center gap-2.5">
-              <Zap size={18} className="text-[#00C2A8]" />
+              <div className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#00C2A8]">
+                <Zap size={17} />
+              </div>
               <div>
                 <div className="text-sm font-semibold">Ultra-Lite Data Saver</div>
                 <div className="text-xs text-[var(--text-secondary)]">
@@ -444,7 +444,9 @@ export const SettingsAndProfilePane: React.FC<{
 
           <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
             <div className="flex items-center gap-2.5">
-              <Bell size={18} className="text-[#1E6FFF]" />
+              <div className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF]">
+                <Bell size={17} />
+              </div>
               <div>
                 <div className="text-sm font-semibold">Browser Message &amp; Call Alerts</div>
                 <div className="text-xs text-[var(--text-secondary)]">
@@ -465,7 +467,7 @@ export const SettingsAndProfilePane: React.FC<{
         </div>
 
         {/* Verification Badge */}
-        <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
+        <div className="p-5 rounded-3xl liquid-glass space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <BadgeCheck size={18} className="text-[#1D9BF0]" />
@@ -544,7 +546,7 @@ export const SettingsAndProfilePane: React.FC<{
         </div>
 
         {/* Blocked Users */}
-        <div className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
+        <div className="p-5 rounded-3xl liquid-glass space-y-3">
           <div className="flex items-center gap-2 font-bold text-sm">
             <Lock size={16} />
             <span>Blocked Users ({blockedUsers.length})</span>
@@ -562,7 +564,7 @@ export const SettingsAndProfilePane: React.FC<{
                   <button
                     type="button"
                     onClick={() => unblockUser(b.blockedUid)}
-                    className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs font-semibold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl liquid-glass-icon text-xs font-semibold cursor-pointer"
                   >
                     Unblock
                   </button>
@@ -579,7 +581,7 @@ export const SettingsAndProfilePane: React.FC<{
           <button
             type="button"
             onClick={() => signOut(auth)}
-            className="flex-1 py-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+            className="flex-1 py-3 rounded-2xl liquid-glass font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer"
           >
             <LogOut size={16} />
             <span>Sign Out</span>
@@ -596,12 +598,17 @@ export const SettingsAndProfilePane: React.FC<{
       </div>
 
       {editingProfile && (
-        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-[var(--bg-surface)] rounded-3xl p-6 border border-[var(--border-subtle)]">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto liquid-glass-strong rounded-3xl p-6 animate-liquid-pop">
             <div className="flex items-center justify-between mb-4">
               <h3 className="text-lg font-bold">Edit Profile</h3>
-              <button type="button" onClick={() => setEditingProfile(false)} className="cursor-pointer">
-                <X size={20} />
+              <button
+                type="button"
+                onClick={() => setEditingProfile(false)}
+                className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
               </button>
             </div>
             <ProfileSetupForm
@@ -615,8 +622,8 @@ export const SettingsAndProfilePane: React.FC<{
       )}
 
       {confirmDelete && (
-        <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[var(--bg-surface)] rounded-3xl p-6 border border-red-500/30 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade">
+          <div className="w-full max-w-sm liquid-glass-strong rounded-3xl p-6 border border-red-500/30 space-y-4 animate-liquid-pop">
             <h3 className="font-bold text-lg">Delete Connectro Account?</h3>
             <p className="text-xs text-[var(--text-secondary)]">
               This permanently removes your profile, username reservation, and Google Auth record.
@@ -693,8 +700,8 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   }, []);
 
   return (
-    <div className="h-full flex flex-col bg-[var(--bg-app)]">
-      <div className="px-4 sm:px-6 py-4 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] space-y-3">
+    <div className="h-full flex flex-col liquid-backdrop animate-liquid-fade">
+      <div className="px-4 sm:px-6 py-4 liquid-glass-strong border-b border-[var(--border-subtle)] space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <Shield className="text-[#1E6FFF]" size={22} />
@@ -743,7 +750,7 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   ['Open Reports', metrics.openReports],
                   ['Banned Users', metrics.bannedAccounts]
                 ].map(([label, val]) => (
-                  <div key={String(label)} className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+                  <div key={String(label)} className="p-4 rounded-2xl liquid-glass">
                     <div className="text-2xl font-extrabold text-[#1E6FFF]">{val}</div>
                     <div className="text-xs text-[var(--text-secondary)] mt-1">{label}</div>
                   </div>
@@ -759,7 +766,7 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Filter users..."
-                    className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm"
+                    className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] text-sm"
                   />
                   <button
                     type="button"
@@ -770,7 +777,7 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   </button>
                 </div>
                 {users.map(({ profile, email }) => (
-                  <div key={profile.uid} className="p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex flex-wrap items-center gap-3">
+                  <div key={profile.uid} className="p-3.5 rounded-2xl liquid-glass flex flex-wrap items-center gap-3">
                     <AvatarView avatarData={profile.avatarData} displayName={profile.displayName} size="sm" isOnline={isActuallyOnline(profile)} />
                     <div className="flex-1 min-w-[160px]">
                       <NameWithBadge

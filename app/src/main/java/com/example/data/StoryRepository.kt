@@ -6,6 +6,8 @@ import com.example.model.Follow
 import com.example.model.Story
 import com.example.model.StoryFeedItem
 import com.example.model.StoryMediaType
+import com.example.model.StoryReaction
+import com.example.model.StoryReactionType
 import com.example.model.StoryView
 import com.example.model.UserProfile
 import com.google.firebase.Firebase
@@ -215,6 +217,119 @@ class StoryRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.LIST, "storyViews")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getMyStoryReaction(storyId: String): StoryReactionType? {
+        val uid = auth.currentUser?.uid ?: return null
+        return try {
+            val snap = db.collection("storyReactions").document("${storyId}_$uid").get().await()
+            if (!snap.exists()) null else StoryReactionType.safeValueOf(snap.getString("reactionType"))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun reactToStory(
+        story: Story,
+        reactor: UserProfile,
+        reactionType: StoryReactionType
+    ): Result<StoryReactionType?> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        if (story.id.isBlank() || story.userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid story."))
+        }
+        val docId = "${story.id}_$uid"
+        val ref = db.collection("storyReactions").document(docId)
+        return try {
+            val existing = ref.get().await()
+            if (existing.exists()) {
+                val currentType = StoryReactionType.safeValueOf(existing.getString("reactionType"))
+                if (currentType == reactionType) {
+                    ref.delete().await()
+                    return Result.success(null)
+                }
+                val updates = mutableMapOf<String, Any>(
+                    "reactorName" to reactor.displayName.ifBlank { "Connectro User" }.take(80),
+                    "reactorUsername" to reactor.username.take(30),
+                    "reactionType" to reactionType.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (reactor.avatarData.isNotBlank()) {
+                    updates["reactorAvatar"] = reactor.avatarData.take(160_000)
+                }
+                ref.update(updates).await()
+            } else {
+                val payload = mutableMapOf<String, Any>(
+                    "storyId" to story.id,
+                    "storyOwnerId" to story.userId,
+                    "reactorUid" to uid,
+                    "reactorName" to reactor.displayName.ifBlank { "Connectro User" }.take(80),
+                    "reactorUsername" to reactor.username.take(30),
+                    "reactionType" to reactionType.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (reactor.avatarData.isNotBlank()) {
+                    payload["reactorAvatar"] = reactor.avatarData.take(160_000)
+                }
+                ref.set(payload).await()
+            }
+
+            if (story.userId != uid) {
+                try {
+                    val notifId = "ntf_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
+                    val notifPayload = mutableMapOf<String, Any>(
+                        "userId" to story.userId,
+                        "actorUid" to uid,
+                        "actorName" to reactor.displayName.ifBlank { "Connectro User" }.take(80),
+                        "type" to "STORY_REACTION",
+                        "title" to "${reactor.displayName.ifBlank { "Someone" }} reacted ${reactionType.emoji}",
+                        "body" to "Reacted ${reactionType.label} to your story",
+                        "targetId" to uid,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                    if (reactor.avatarData.isNotBlank()) {
+                        notifPayload["actorAvatar"] = reactor.avatarData.take(160_000)
+                    }
+                    db.collection("notifications").document(notifId).set(notifPayload).await()
+                } catch (_: Exception) {}
+            }
+            Result.success(reactionType)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "storyReactions/$docId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getStoryReactions(storyId: String): Result<List<StoryReaction>> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        return try {
+            val snap = db.collection("storyReactions")
+                .whereEqualTo("storyOwnerId", uid)
+                .limit(200)
+                .get()
+                .await()
+            val list = snap.toObjects(StoryReaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.storyId == storyId }
+                .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "storyReactions")
             Result.failure(e)
         }
     }

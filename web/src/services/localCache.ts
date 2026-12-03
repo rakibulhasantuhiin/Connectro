@@ -155,22 +155,41 @@ export function saveCachedChatMembers(uid: string, members: Record<string, ChatM
   safeWrite(`${PREFIX}_members_${uid}`, members);
 }
 
+const memoryMessageCache = new Map<string, Message[]>();
+const MAX_MEMORY_CHATS = 32;
+
+function setMemoryMessages(key: string, messages: Message[]): void {
+  if (memoryMessageCache.has(key)) memoryMessageCache.delete(key);
+  memoryMessageCache.set(key, messages.slice(0, 40));
+  if (memoryMessageCache.size > MAX_MEMORY_CHATS) {
+    const oldest = memoryMessageCache.keys().next().value;
+    if (oldest) memoryMessageCache.delete(oldest);
+  }
+}
+
 export function loadCachedMessages(uid: string, chatId: string): Message[] {
+  const key = `${PREFIX}_msgs_${uid}_${chatId}`;
+  const inMem = memoryMessageCache.get(key);
+  if (inMem) return inMem;
   try {
-    const raw = localStorage.getItem(`${PREFIX}_msgs_${uid}_${chatId}`);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const arr = JSON.parse(raw) as Array<Message & { _createdMs?: number; _updatedMs?: number }>;
-    return arr.map((m) => ({
+    const revived = arr.map((m) => ({
       ...m,
       createdAt: reviveTimestamp(m._createdMs || m.createdAt),
       updatedAt: reviveTimestamp(m._updatedMs || m.updatedAt)
     }));
+    if (revived.length > 0) setMemoryMessages(key, revived);
+    return revived;
   } catch {
     return [];
   }
 }
 
 export function saveCachedMessages(uid: string, chatId: string, messages: Message[]): void {
+  const key = `${PREFIX}_msgs_${uid}_${chatId}`;
+  setMemoryMessages(key, messages);
   const payload = messages.slice(0, 35).map((m) => ({
     ...m,
     mediaData:
@@ -180,5 +199,5 @@ export function saveCachedMessages(uid: string, chatId: string, messages: Messag
     _createdMs: serializeTimestamp(m.createdAt),
     _updatedMs: serializeTimestamp(m.updatedAt)
   }));
-  safeWrite(`${PREFIX}_msgs_${uid}_${chatId}`, payload);
+  safeWrite(key, payload);
 }
