@@ -2,6 +2,12 @@ package com.example.notifications
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.os.PowerManager
 import com.example.BuildConfig
 import com.example.calls.ConnectroCallManager
 import com.example.data.FirestoreProvider
@@ -23,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 object ActiveChatTracker {
     private val _activeChatId = MutableStateFlow<String?>(null)
@@ -45,7 +52,10 @@ object ConnectroLiveSyncManager {
     private var notificationsListener: ListenerRegistration? = null
     private var releaseListener: ListenerRegistration? = null
     private var callsListener: ListenerRegistration? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val profileCache = ConcurrentHashMap<String, UserProfile>()
+    private val recentMessageSignatures = ConcurrentHashMap<String, Pair<String, Long>>()
 
     private val _availableUpdate = MutableStateFlow<AppReleaseInfo?>(null)
     val availableUpdate: StateFlow<AppReleaseInfo?> = _availableUpdate.asStateFlow()
@@ -65,6 +75,10 @@ object ConnectroLiveSyncManager {
         }
 
         val db = FirestoreProvider.getInstance(appContext)
+        try {
+            db.enableNetwork()
+        } catch (_: Exception) {}
+        registerNetworkReconnect(appContext)
         val userRepo = UserRepository(db)
 
         chatsListener = db.collection("chats")
@@ -75,14 +89,24 @@ object ConnectroLiveSyncManager {
                 val watermark = prefs.getLong(KEY_WATERMARK_MS, 0L)
                 for (chat in chats) {
                     val senderId = chat.lastMessageSenderId
-                    val msgTime = chat.lastMessageAt?.toDate()?.time ?: 0L
+                    val msgTime = chat.lastMessageAt?.toDate()?.time
+                        ?: chat.updatedAt?.toDate()?.time
+                        ?: 0L
                     if (senderId.isBlank() || senderId == uid) continue
                     if (chat.lastMessageText.isBlank()) continue
                     if (msgTime < watermark) continue
                     if (ActiveChatTracker.activeChatId.value == chat.id) continue
 
+                    val sig = "${senderId}_${chat.lastMessageText.hashCode()}"
+                    val prevSig = recentMessageSignatures[chat.id]
+                    if (prevSig != null && prevSig.first == sig && abs(msgTime - prevSig.second) <= 5_000L) {
+                        continue
+                    }
+
                     val eventKey = "msg_${chat.id}_${msgTime}_${senderId}_${chat.lastMessageText.hashCode()}"
                     if (!markKeyIfNew(prefs, eventKey)) continue
+                    recentMessageSignatures[chat.id] = sig to msgTime
+                    acquireSyncWakeLock(appContext)
 
                     scope.launch {
                         val sender = profileCache[senderId] ?: userRepo.getUser(senderId).getOrNull()?.also {
@@ -159,6 +183,7 @@ object ConnectroLiveSyncManager {
                 for (call in calls) {
                     ConnectroCallManager.onCallSnapshotUpdated(appContext, call, uid)
                     if (call.calleeUid == uid && CallStatus.safeValueOf(call.status) == CallStatus.RINGING) {
+                        acquireSyncWakeLock(appContext)
                         ConnectroCallManager.onIncomingCallReceived(appContext, call, uid)
                     }
                 }
@@ -167,6 +192,7 @@ object ConnectroLiveSyncManager {
 
     @Synchronized
     fun stop() {
+        unregisterNetworkReconnect()
         chatsListener?.remove()
         chatsListener = null
         notificationsListener?.remove()
@@ -178,6 +204,58 @@ object ConnectroLiveSyncManager {
         currentUid = null
         _availableUpdate.value = null
         profileCache.clear()
+        recentMessageSignatures.clear()
+    }
+
+    private fun registerNetworkReconnect(appContext: Context) {
+        unregisterNetworkReconnect()
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                try {
+                    FirestoreProvider.getInstance(appContext).enableNetwork()
+                } catch (_: Exception) {}
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                if (hasInternet) {
+                    try {
+                        FirestoreProvider.getInstance(appContext).enableNetwork()
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(cb)
+            } else {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, cb)
+            }
+            connectivityManager = cm
+            networkCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterNetworkReconnect() {
+        val cb = networkCallback ?: return
+        try {
+            connectivityManager?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+        networkCallback = null
+        connectivityManager = null
+    }
+
+    private fun acquireSyncWakeLock(appContext: Context) {
+        try {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "connectro:live_sync_wake")
+            wl.setReferenceCounted(false)
+            wl.acquire(4_000L)
+        } catch (_: Exception) {}
     }
 
     private fun markKeyIfNew(prefs: SharedPreferences, key: String): Boolean {

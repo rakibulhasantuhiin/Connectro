@@ -67,6 +67,7 @@ export class WebCallController {
   private seenCandidates = new Set<string>();
   private handledCalls = new Set<string>();
   private cancelledCalls = new Set<string>();
+  private notifiedCallIds = new Set<string>();
   private ringIntervalId: number | null = null;
   private ringTimeoutId: number | null = null;
   private ringCtx: AudioContext | null = null;
@@ -297,6 +298,7 @@ export class WebCallController {
     const myUid = auth.currentUser?.uid;
     if (!s || !myUid || !s.isIncoming || s.status !== 'RINGING') return;
     this.stopRingtone();
+    this.closeCallNotification(s.callId);
     if (this.ringTimeoutId) clearTimeout(this.ringTimeoutId);
 
     this.unlockRemoteAudioElement();
@@ -846,21 +848,47 @@ export class WebCallController {
   }
 
   private showBrowserCallNotification(call: VoiceCall, isVideo: boolean): void {
+    if (this.notifiedCallIds.has(call.callId)) return;
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-      try {
-        new Notification(
-          isVideo ? 'Incoming Connectro Video Call' : 'Incoming Connectro Voice Call',
-          {
-            body: `${call.callerName} is ${isVideo ? 'video ' : ''}calling you...`,
-            icon: '/assets/img_connectro_icon_fg.jpg',
-            tag: `call_${call.callId}`
-          }
-        );
-      } catch {}
+      this.notifiedCallIds.add(call.callId);
+      const title = isVideo ? 'Incoming Connectro Video Call' : 'Incoming Connectro Voice Call';
+      const opts: NotificationOptions & { renotify?: boolean } = {
+        body: `${call.callerName} is ${isVideo ? 'video ' : ''}calling you...`,
+        icon: '/assets/img_connectro_icon_fg.jpg',
+        tag: `call_${call.callId}`,
+        renotify: false,
+        requireInteraction: true,
+        data: { callId: call.callId, chatId: call.chatId || '', isCall: true }
+      };
+      if (navigator.serviceWorker?.ready) {
+        navigator.serviceWorker.ready
+          .then((reg) => reg.showNotification(title, opts))
+          .catch(() => {
+            try {
+              new Notification(title, opts);
+            } catch {}
+          });
+      } else {
+        try {
+          new Notification(title, opts);
+        } catch {}
+      }
     }
   }
 
+  private closeCallNotification(callId: string): void {
+    if (!callId || typeof navigator === 'undefined') return;
+    navigator.serviceWorker?.ready
+      ?.then((reg) => reg.getNotifications({ tag: `call_${callId}` }))
+      .then((list) => list.forEach((n) => n.close()))
+      .catch(() => {});
+  }
+
   private cleanup(): void {
+    const closingCallId = this.state?.callId;
+    if (closingCallId) {
+      this.closeCallNotification(closingCallId);
+    }
     this.stopRingtone();
     this.stopOutgoingTone();
     if (this.ringTimeoutId) {

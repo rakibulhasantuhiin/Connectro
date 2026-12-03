@@ -119,6 +119,9 @@ export function App() {
   // Toast alert for incoming message in another chat
   const [toastMsg, setToastMsg] = useState<{ title: string; body: string; chatId: string } | null>(null);
   const lastChatSummaryRef = useRef<Record<string, string>>({});
+  const recentNotifiedMsgRef = useRef<Record<string, { sig: string; msgTime: number }>>({});
+  const chatsSeededRef = useRef(false);
+  const sessionStartedAtRef = useRef(Date.now());
   const prefetchedChatsRef = useRef<Set<string>>(new Set());
 
   // WebRTC Voice Call controller
@@ -239,6 +242,10 @@ export function App() {
         setShowAdmin(false);
         setSelectedChatId(null);
         prefetchedChatsRef.current.clear();
+        lastChatSummaryRef.current = {};
+        recentNotifiedMsgRef.current = {};
+        chatsSeededRef.current = false;
+        sessionStartedAtRef.current = Date.now();
       }
     });
     return () => {
@@ -380,36 +387,70 @@ export function App() {
     };
   }, [userProfile?.uid, userProfile?.profileCompleted, userProfile?.banned]);
 
-  // Real-time Browser + In-App Toast notifications for new messages
+  // Real-time Browser OR In-App Toast notification (strictly 1 notification per new message)
   useEffect(() => {
-    if (!userProfile) return;
+    if (!userProfile || chats.length === 0) return;
+
+    if (!chatsSeededRef.current) {
+      for (const chat of chats) {
+        const msgTime = tsToMillis(chat.lastMessageAt) || tsToMillis(chat.updatedAt);
+        lastChatSummaryRef.current[chat.id] = `${msgTime}_${chat.lastMessageSenderId}_${chat.lastMessageText}`;
+      }
+      chatsSeededRef.current = true;
+      return;
+    }
+
     for (const chat of chats) {
-      const key = `${tsToMillis(chat.lastMessageAt)}_${chat.lastMessageText}`;
+      const msgTime = tsToMillis(chat.lastMessageAt) || tsToMillis(chat.updatedAt);
+      const senderId = chat.lastMessageSenderId || '';
+      const text = chat.lastMessageText || '';
+      const key = `${msgTime}_${senderId}_${text}`;
       const prev = lastChatSummaryRef.current[chat.id];
       lastChatSummaryRef.current[chat.id] = key;
-      if (!prev) continue; // skip initial load
 
-      if (
-        prev !== key &&
-        chat.lastMessageSenderId &&
-        chat.lastMessageSenderId !== userProfile.uid &&
-        chat.id !== selectedChatId
-      ) {
-        const senderName = usersCache[chat.lastMessageSenderId]?.displayName || 'New message';
-        const title = chat.type === 'GROUP' ? `${chat.title}: ${senderName}` : senderName;
-        const body = chat.lastMessageText || 'Sent a message';
+      const isBrandNewChatAfterSession = !prev && msgTime >= sessionStartedAtRef.current - 5_000;
+      if (!prev && !isBrandNewChatAfterSession) continue;
+      if (prev === key) continue;
+      if (!senderId || senderId === userProfile.uid || !text) continue;
+      if (chat.id === selectedChatId && !document.hidden) continue;
+
+      const sig = `${senderId}::${text}`;
+      const recent = recentNotifiedMsgRef.current[chat.id];
+      if (recent && recent.sig === sig && Math.abs(msgTime - recent.msgTime) <= 8_000) {
+        continue;
+      }
+      recentNotifiedMsgRef.current[chat.id] = { sig, msgTime };
+
+      const senderName = usersCache[senderId]?.displayName || 'New message';
+      const title = chat.type === 'GROUP' ? `${chat.title}: ${senderName}` : senderName;
+      const body = text;
+
+      if (document.hidden) {
+        if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          const opts: NotificationOptions & { renotify?: boolean } = {
+            body,
+            icon: '/assets/img_connectro_icon_fg.jpg',
+            tag: `chat_${chat.id}`,
+            renotify: false,
+            data: { chatId: chat.id }
+          };
+          if (navigator.serviceWorker?.ready) {
+            navigator.serviceWorker.ready
+              .then((reg) => reg.showNotification(title, opts))
+              .catch(() => {
+                try {
+                  new Notification(title, opts);
+                } catch {}
+              });
+          } else {
+            try {
+              new Notification(title, opts);
+            } catch {}
+          }
+        }
+      } else {
         setToastMsg({ title, body, chatId: chat.id });
         setTimeout(() => setToastMsg((cur) => (cur?.chatId === chat.id ? null : cur)), 4500);
-
-        if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
-          try {
-            new Notification(title, {
-              body,
-              icon: '/assets/img_connectro_icon_fg.jpg',
-              tag: `chat_${chat.id}`
-            });
-          } catch {}
-        }
       }
     }
   }, [chats, selectedChatId, userProfile, usersCache]);

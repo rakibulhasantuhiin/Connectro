@@ -38,6 +38,7 @@ import kotlinx.coroutines.tasks.await
 import org.webrtc.EglBase
 import org.webrtc.VideoTrack
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class ActiveCallUiState(
     val callId: String,
@@ -94,11 +95,33 @@ object ConnectroCallManager {
     private val seenCandidateIds = HashSet<String>()
     private val bufferedCandidates = mutableListOf<Triple<String, Int, String>>()
     private val candidateLock = Any()
-    private val handledCallIds = HashSet<String>()
-    private val cancelledCallIds = HashSet<String>()
+    private val handledCallIds = ConcurrentHashMap.newKeySet<String>()
+    private val cancelledCallIds = ConcurrentHashMap.newKeySet<String>()
+    @Volatile
+    private var appContextRef: Context? = null
 
-    fun onAppForegroundChanged(inForeground: Boolean) {
+    fun onAppForegroundChanged(inForeground: Boolean, context: Context? = null) {
+        if (context != null) {
+            appContextRef = context.applicationContext
+        }
         _isAppInForeground.value = inForeground
+        val ctx = appContextRef ?: return
+        val cur = _activeCall.value ?: return
+        if (cur.isIncoming && cur.status == CallStatus.RINGING) {
+            if (!inForeground) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    stopRingtoneAndVibration(ctx)
+                }
+                CallForegroundService.startIncoming(ctx)
+            } else if (cur.isMinimizedInApp && !isDeviceLockedOrScreenOff(ctx)) {
+                CallForegroundService.stop(ctx)
+                if (ringtonePlayer == null) {
+                    startRingtoneAndVibration(ctx)
+                }
+            }
+        } else if (!inForeground && cur.status == CallStatus.ACCEPTED) {
+            CallForegroundService.startOngoing(ctx)
+        }
     }
 
     fun isDeviceLockedOrScreenOff(context: Context): Boolean {
@@ -242,14 +265,15 @@ object ConnectroCallManager {
         val createdMs = call.createdAt?.toDate()?.time ?: System.currentTimeMillis()
         if (System.currentTimeMillis() - createdMs > 55_000L) return
 
-        if (handledCallIds.contains(call.callId) || cancelledCallIds.contains(call.callId)) return
+        if (cancelledCallIds.contains(call.callId)) return
         val current = _activeCall.value
         if (current != null && current.status in listOf(CallStatus.RINGING, CallStatus.ACCEPTED)) {
             return
         }
+        if (!handledCallIds.add(call.callId)) return
 
-        handledCallIds.add(call.callId)
         val appContext = context.applicationContext
+        appContextRef = appContext
         val showBannerOnlyInApp = _isAppInForeground.value && !isDeviceLockedOrScreenOff(appContext)
         val isVideo = call.offerSdp.contains("m=video", ignoreCase = true)
 
@@ -276,14 +300,33 @@ object ConnectroCallManager {
             isMinimizedInApp = showBannerOnlyInApp
         )
 
-        startRingtoneAndVibration(appContext)
         attachSignalingListeners(appContext, call.callId, currentUserId, isIncoming = true)
         startRingingTimeout(appContext, call.callId, isCaller = false)
 
-        CallForegroundService.startIncoming(appContext)
-        if (!showBannerOnlyInApp) {
+        if (showBannerOnlyInApp) {
+            // In-app floating banner only (no duplicate OS heads-up call notification)
+            startRingtoneAndVibration(appContext)
+        } else {
+            acquireBriefWakeLock(appContext)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                startRingtoneAndVibration(appContext)
+            }
+            CallForegroundService.startIncoming(appContext)
             openCallActivity(appContext)
         }
+    }
+
+    private fun acquireBriefWakeLock(context: Context) {
+        try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "connectro:incoming_call_wake"
+            )
+            wl.setReferenceCounted(false)
+            wl.acquire(5_000L)
+        } catch (_: Exception) {}
     }
 
     fun onCallSnapshotUpdated(context: Context, call: VoiceCall, currentUserId: String) {
@@ -475,7 +518,9 @@ object ConnectroCallManager {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(CallActivity.EXTRA_AUTO_ACCEPT, autoAccept)
         }
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {}
     }
 
     fun openChatForActiveCall(context: Context) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'connectro-web-v3';
+const CACHE_NAME = 'connectro-web-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -53,14 +53,17 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const isCall = Boolean(event.notification.data?.isCall);
   const chatId = event.notification.data?.chatId || '';
-  const targetUrl = chatId ? `/?chat=${encodeURIComponent(chatId)}` : '/';
+  const targetUrl = !isCall && chatId ? `/?chat=${encodeURIComponent(chatId)}` : '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         if ('focus' in client) {
           client.focus();
-          client.postMessage({ type: 'OPEN_CHAT', chatId });
+          if (!isCall && chatId) {
+            client.postMessage({ type: 'OPEN_CHAT', chatId });
+          }
           return;
         }
       }

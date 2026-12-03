@@ -52,10 +52,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -95,8 +102,17 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onDeleteAccount: (onError: (String) -> Unit) -> Unit
 ) {
+    val context = LocalContext.current
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
+    val needsFullScreenCallPermission = remember(context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.canUseFullScreenIntent() == false
+        } else {
+            false
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -180,9 +196,9 @@ fun SettingsScreen(
                     GlassLeadingIcon(Icons.Filled.NotificationsActive, OnlineGreen)
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Instant Heads-Up & Shade Reply", style = MaterialTheme.typography.titleSmall)
+                        Text("Instant Background Calls & Messages", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Receive heads-up message & call alerts with direct reply in the shade",
+                            "Keep real-time calls and message alerts active on mobile data even after exiting the app",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -193,6 +209,27 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("settings_bg_notif_switch")
                     )
                 }
+            }
+
+            if (needsFullScreenCallPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                SettingsTile(
+                    icon = Icons.Filled.NotificationsActive,
+                    title = "Enable Full-Screen Call Popups",
+                    subtitle = "Allow incoming audio & video calls to appear on screen when locked",
+                    iconTint = OnlineGreen,
+                    onClick = {
+                        try {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                                Uri.parse("package:${context.packageName}")
+                            ).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier.testTag("settings_fullscreen_call_tile")
+                )
             }
 
             Box(

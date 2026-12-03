@@ -324,15 +324,14 @@ private fun AuthenticatedAppTree(
 
     LaunchedEffect(uid, profileReady, backgroundNotificationsEnabled) {
         if (profileReady) {
-            // Keep instant real-time notifications active without a permanent status bar FGS banner
-            ConnectroSyncService.stop(context)
-            try {
-                NotificationManagerCompat.from(context).cancel(ConnectroNotificationManager.SYNC_NOTIFICATION_ID)
-            } catch (_: Exception) {}
             if (backgroundNotificationsEnabled) {
-                ConnectroLiveSyncManager.start(context, uid)
+                ConnectroSyncService.start(context, uid)
             } else {
+                ConnectroSyncService.stop(context)
                 ConnectroLiveSyncManager.stop()
+                try {
+                    NotificationManagerCompat.from(context).cancel(ConnectroNotificationManager.SYNC_NOTIFICATION_ID)
+                } catch (_: Exception) {}
             }
         }
     }
@@ -342,20 +341,23 @@ private fun AuthenticatedAppTree(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    ConnectroCallManager.onAppForegroundChanged(true)
+                    ConnectroCallManager.onAppForegroundChanged(true, context)
                     sessionViewModel.startPresenceHeartbeat()
                     if (profileReady) {
-                        ConnectroSyncService.stop(context)
                         if (backgroundNotificationsEnabled) {
-                            ConnectroLiveSyncManager.start(context, uid)
+                            ConnectroSyncService.start(context, uid)
+                        } else {
+                            ConnectroSyncService.stop(context)
+                            ConnectroLiveSyncManager.stop()
                         }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    ConnectroCallManager.onAppForegroundChanged(false)
+                    ConnectroCallManager.onAppForegroundChanged(false, context)
                     sessionViewModel.stopPresenceHeartbeat()
                     if (!backgroundNotificationsEnabled) {
                         ConnectroLiveSyncManager.stop()
+                        ConnectroSyncService.stop(context)
                     }
                 }
                 else -> {}
@@ -1100,10 +1102,7 @@ private fun ConnectroMainNavHost(
             }
         }
 
-        val showFloatingBanner = activeCall != null && (
-            activeCall!!.isMinimizedInApp ||
-                (activeCall!!.isIncoming && activeCall!!.status == CallStatus.RINGING)
-            )
+        val showFloatingBanner = activeCall != null && activeCall!!.isMinimizedInApp
         AnimatedVisibility(
             visible = showFloatingBanner,
             enter = slideInVertically { -it } + fadeIn(),

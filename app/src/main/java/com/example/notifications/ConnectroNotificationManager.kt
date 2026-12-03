@@ -14,6 +14,8 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.util.Base64
 import androidx.core.app.ActivityCompat
@@ -32,7 +34,8 @@ object ConnectroNotificationManager {
     const val CHANNEL_SOCIAL = "connectro_social"
     const val CHANNEL_UPDATES = "connectro_updates"
     const val CHANNEL_SYNC = "connectro_sync"
-    const val CHANNEL_CALLS = "connectro_calls"
+    const val CHANNEL_CALLS = "connectro_calls_v2"
+    private const val LEGACY_CHANNEL_CALLS = "connectro_calls"
 
     const val SYNC_NOTIFICATION_ID = 1001
     const val UPDATE_NOTIFICATION_ID = 1002
@@ -105,15 +108,29 @@ object ConnectroNotificationManager {
             enableVibration(false)
         }
 
+        try {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_CALLS)
+        } catch (_: Exception) {}
+
+        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val ringtoneAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         val callsChannel = NotificationChannel(
             CHANNEL_CALLS,
-            "Voice Calls",
+            "Voice & Video Calls",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Incoming and ongoing Connectro voice calls"
-            enableVibration(false)
-            setSound(null, null)
+            description = "Incoming and ongoing Connectro voice & video calls"
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 650L, 650L)
+            enableLights(true)
+            setSound(ringtoneUri, ringtoneAttrs)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+            setBypassDnd(true)
         }
 
         manager.createNotificationChannels(
@@ -172,6 +189,14 @@ object ConnectroNotificationManager {
 
         val buffer = chatMessageBuffers.getOrPut(chatId) { mutableListOf() }
         synchronized(buffer) {
+            val last = buffer.lastOrNull()
+            if (last != null &&
+                last.senderUid == senderUid &&
+                last.text == messageText &&
+                kotlin.math.abs(timestampMs - last.timestampMs) <= 20_000L
+            ) {
+                return
+            }
             buffer.add(
                 BufferedChatMessage(
                     senderUid = senderUid,
@@ -328,7 +353,6 @@ object ConnectroNotificationManager {
             .setContentIntent(contentPending)
             .addAction(replyAction)
             .addAction(markReadAction)
-            .setGroup("connectro_messages_group")
 
         if (latestAvatar != null) {
             builder.setLargeIcon(latestAvatar)

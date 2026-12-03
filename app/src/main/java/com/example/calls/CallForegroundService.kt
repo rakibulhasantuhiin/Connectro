@@ -1,6 +1,7 @@
 package com.example.calls
 
 import android.Manifest
+import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -9,8 +10,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -91,6 +92,7 @@ class CallForegroundService : Service() {
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(fullScreenPending)
@@ -120,9 +122,10 @@ class CallForegroundService : Service() {
             builder.setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePending, answerPending)
             )
-            builder.setFullScreenIntent(fullScreenPending, true)
-            builder.setContentTitle(state.peerName)
-            builder.setContentText(
+            .setFullScreenIntent(fullScreenPending, true)
+            .setOnlyAlertOnce(false)
+            .setContentTitle(state.peerName)
+            .setContentText(
                 if (state.isVideo) "Incoming Connectro video call" else "Incoming Connectro voice call"
             )
         } else {
@@ -162,9 +165,13 @@ class CallForegroundService : Service() {
                 }
             )
             builder.setSilent(true)
+            builder.setOnlyAlertOnce(true)
         }
 
         val notification = builder.build()
+        if (mode == MODE_INCOMING && state.isIncoming) {
+            notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        }
         val hasMicPermission = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
@@ -191,10 +198,17 @@ class CallForegroundService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         try {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } catch (_: Exception) {}
+        try {
+            NotificationManagerCompat.from(applicationContext).cancel(CALL_NOTIFICATION_ID)
+        } catch (_: SecurityException) {}
     }
 }
