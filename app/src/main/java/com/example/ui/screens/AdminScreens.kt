@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Search
@@ -85,10 +86,13 @@ fun AdminDashboardScreen(
 ) {
     val dashboardState by adminViewModel.dashboardState.collectAsStateWithLifecycle()
     val actionMessage by adminViewModel.actionMessage.collectAsStateWithLifecycle()
+    val rtcConfig by adminViewModel.rtcConfigState.collectAsStateWithLifecycle()
     var showPublishUpdateDialog by remember { mutableStateOf(false) }
+    var showRtcRelayDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         adminViewModel.loadDashboard()
+        adminViewModel.loadRtcRelayConfig()
     }
 
     Scaffold(
@@ -207,6 +211,13 @@ fun AdminDashboardScreen(
                         modifier = Modifier.testTag("admin_reports_nav")
                     )
                     AdminNavCard(
+                        icon = Icons.Filled.Public,
+                        title = "Cross-Network Call Relay (TURN)",
+                        subtitle = "Configure free Metered (20 GB/mo) or custom TURN relay for Wi-Fi & mobile data calls",
+                        onClick = { showRtcRelayDialog = true },
+                        modifier = Modifier.testTag("admin_rtc_relay_nav")
+                    )
+                    AdminNavCard(
                         icon = Icons.Filled.SystemUpdate,
                         title = "Push App Update Alert",
                         subtitle = "Notify all installed Connectro devices when a new build is released",
@@ -302,6 +313,107 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showPublishUpdateDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showRtcRelayDialog) {
+        var meteredDomain by remember(rtcConfig, showRtcRelayDialog) {
+            mutableStateOf(rtcConfig?.meteredDomain.orEmpty())
+        }
+        var meteredApiKey by remember(rtcConfig, showRtcRelayDialog) {
+            mutableStateOf(rtcConfig?.meteredApiKey.orEmpty())
+        }
+        var turnUrls by remember(rtcConfig, showRtcRelayDialog) {
+            mutableStateOf(rtcConfig?.turnUrls.orEmpty())
+        }
+        var turnUsername by remember(rtcConfig, showRtcRelayDialog) {
+            mutableStateOf(rtcConfig?.turnUsername.orEmpty())
+        }
+        var turnCredential by remember(rtcConfig, showRtcRelayDialog) {
+            mutableStateOf(rtcConfig?.turnCredential.orEmpty())
+        }
+        var forceRelay by remember(rtcConfig, showRtcRelayDialog) {
+            mutableStateOf(rtcConfig?.forceRelay == true)
+        }
+
+        AlertDialog(
+            onDismissRequest = { showRtcRelayDialog = false },
+            title = { Text("Cross-Network Call Relay (TURN)") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Enables voice & video calls across mobile data (CGNAT) and different Wi-Fi networks. Get a free 20 GB/mo key at metered.ca/tools/openrelay or paste any TURN server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = meteredDomain,
+                        onValueChange = { meteredDomain = it.take(160) },
+                        label = { Text("Metered Domain (e.g. yourapp.metered.live)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = meteredApiKey,
+                        onValueChange = { meteredApiKey = it.take(256) },
+                        label = { Text("Metered API Key") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = turnUrls,
+                        onValueChange = { turnUrls = it.take(1000) },
+                        label = { Text("Custom TURN URLs (comma/newline separated)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = turnUsername,
+                        onValueChange = { turnUsername = it.take(200) },
+                        label = { Text("Custom TURN Username") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = turnCredential,
+                        onValueChange = { turnCredential = it.take(200) },
+                        label = { Text("Custom TURN Credential") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "Force TURN relay only",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(checked = forceRelay, onCheckedChange = { forceRelay = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        adminViewModel.saveRtcRelayConfig(
+                            meteredDomain = meteredDomain,
+                            meteredApiKey = meteredApiKey,
+                            turnUrls = turnUrls,
+                            turnUsername = turnUsername,
+                            turnCredential = turnCredential,
+                            forceRelay = forceRelay
+                        ) {
+                            showRtcRelayDialog = false
+                        }
+                    }
+                ) { Text("Save Relay") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRtcRelayDialog = false }) { Text("Cancel") }
             }
         )
     }

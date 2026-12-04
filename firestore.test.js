@@ -642,6 +642,7 @@ test("Voice call signaling and ICE candidate participant isolation", async () =>
       calleeUsername: "bob",
       calleeVerified: false,
       memberUids: [ALICE_UID, BOB_UID],
+      isVideo: true,
       status: "RINGING",
       offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
       createdAt: now,
@@ -657,6 +658,19 @@ test("Voice call signaling and ICE candidate participant isolation", async () =>
       updatedAt: pastDate(500),
     })
   );
+  // ICE restart SDP renegotiation during ACCEPTED call
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).update({
+      offerSdp: "v=0\r\no=- 123 3 IN IP4 127.0.0.1\r\na=ice-ufrag:restart1\r\n",
+      updatedAt: pastDate(300),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      answerSdp: "v=0\r\no=- 456 3 IN IP4 127.0.0.1\r\na=ice-ufrag:restart2\r\n",
+      updatedAt: pastDate(200),
+    })
+  );
   await assertSucceeds(
     aliceDb.collection("calls").doc(callId).collection("candidates").doc("cand_1").set({
       senderUid: ALICE_UID,
@@ -666,6 +680,55 @@ test("Voice call signaling and ICE candidate participant isolation", async () =>
       createdAt: pastDate(400),
     })
   );
+  // Invalid negative duration fails; valid ENDED duration succeeds; participants can list call history
+  await assertFails(
+    aliceDb.collection("calls").doc(callId).update({
+      status: "ENDED",
+      durationSec: -5,
+      updatedAt: pastDate(150),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).update({
+      status: "ENDED",
+      durationSec: 125,
+      updatedAt: pastDate(100),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").where("memberUids", "array-contains", ALICE_UID).get()
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).get()
+  );
+
+  // Admin can configure appConfig/rtcConfig TURN relay; regular users can read it but not write it
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true }).firestore();
+  await assertFails(
+    aliceDb.collection("appConfig").doc("rtcConfig").set({
+      meteredDomain: "app.metered.live",
+      meteredApiKey: "secret",
+      turnUrls: "",
+      turnUsername: "",
+      turnCredential: "",
+      forceRelay: false,
+      publishedBy: ALICE_UID,
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("rtcConfig").set({
+      meteredDomain: "app.metered.live",
+      meteredApiKey: "pub_key_123",
+      turnUrls: "turn:relay.metered.ca:80,turns:relay.metered.ca:443?transport=tcp",
+      turnUsername: "u1",
+      turnCredential: "p1",
+      forceRelay: false,
+      publishedBy: ADMIN_UID,
+      updatedAt: pastDate(200),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("appConfig").doc("rtcConfig").get());
 
   await assertFails(charlieDb.collection("calls").doc(callId).get());
   await assertFails(
@@ -746,6 +809,131 @@ test("Story reactions owner/reactor isolation and validation", async () => {
     })
   );
 });
+
+test("Inbox CALL log messages and chat lastMessageType CALL validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const chatId = "dm_alice_bob_calls";
+  const now = pastDate(2000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      createdBy: ALICE_UID,
+      lastMessageText: "",
+      lastMessageType: "NONE",
+      lastMessageSenderId: "",
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Valid ended video call log in inbox succeeds
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_call_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "CALL",
+      text: "Video call • 1m 24s",
+      callId: "call_1700000000_ab12",
+      callStatus: "ENDED",
+      isVideo: true,
+      callDurationSec: 84,
+      ringDurationSec: 5,
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).update({
+      lastMessageText: "Video call • 1m 24s",
+      lastMessageType: "CALL",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Participant can read/list CALL message
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").where("memberUids", "array-contains", BOB_UID).get()
+  );
+
+  // Invalid callDurationSec (< 0) or invalid callStatus fails
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_call_bad_dur").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "CALL",
+      text: "Voice call",
+      callId: "call_bad_1",
+      callStatus: "ENDED",
+      isVideo: false,
+      callDurationSec: -1,
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_call_bad_status").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "CALL",
+      text: "Voice call",
+      callId: "call_bad_2",
+      callStatus: "UNKNOWN_STATUS",
+      isVideo: false,
+      callDurationSec: 0,
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Non-member cannot post CALL message into chat
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc("msg_call_intruder").set({
+      chatId,
+      senderId: CHARLIE_UID,
+      senderName: "Charlie",
+      memberUids: [ALICE_UID, BOB_UID, CHARLIE_UID],
+      type: "CALL",
+      text: "Missed voice call",
+      callId: "call_bad_3",
+      callStatus: "MISSED",
+      isVideo: false,
+      callDurationSec: 0,
+      deliveredTo: [CHARLIE_UID],
+      seenBy: [CHARLIE_UID],
+      deleted: false,
+      createdAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
 
 
 

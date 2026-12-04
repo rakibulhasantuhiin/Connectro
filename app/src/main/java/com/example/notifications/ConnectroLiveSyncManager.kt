@@ -79,6 +79,9 @@ object ConnectroLiveSyncManager {
             db.enableNetwork()
         } catch (_: Exception) {}
         registerNetworkReconnect(appContext)
+        scope.launch {
+            com.example.calls.RtcIceServerProvider.warmup(appContext)
+        }
         val userRepo = UserRepository(db)
 
         chatsListener = db.collection("chats")
@@ -93,6 +96,7 @@ object ConnectroLiveSyncManager {
                         ?: chat.updatedAt?.toDate()?.time
                         ?: 0L
                     if (senderId.isBlank() || senderId == uid) continue
+                    if (chat.lastMessageType == "CALL") continue
                     if (chat.lastMessageText.isBlank()) continue
                     if (msgTime < watermark) continue
                     if (ActiveChatTracker.activeChatId.value == chat.id) continue

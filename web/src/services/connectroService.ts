@@ -23,7 +23,8 @@ import {
   type Unsubscribe
 } from 'firebase/firestore';
 import { deleteUser, type User as FirebaseUser } from 'firebase/auth';
-import { ADMIN_EMAIL, auth, db, hashEmailSha256 } from './firebase';
+import { ADMIN_EMAIL, auth, db, hashEmailSha256, hashPhoneNumberSha256 } from './firebase';
+import { invalidateIceCache } from './rtcIceServers';
 import { loadCachedMessages, saveCachedMessages } from './localCache';
 import { normalizeUsername, validateBirthDate, validateUsername } from './usernameUtils';
 import {
@@ -39,12 +40,14 @@ import {
   type FollowRequest,
   type Message,
   type MessageType,
+  type RtcRelayConfig,
   type Story,
   type StoryMediaType,
   type StoryView,
   type UserProfile,
   type UserReport,
   type VerificationRequest,
+  type VoiceCall,
   isActuallyOnline,
   tsToMillis
 } from '../types/models';
@@ -248,6 +251,7 @@ export async function saveProfileAndReserveUsername(params: {
   avatarData: string;
   privacy: AccountPrivacy;
   isBanned?: boolean;
+  phoneNumber?: string;
 }): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('Please sign in first.');
@@ -255,6 +259,8 @@ export async function saveProfileAndReserveUsername(params: {
   const cleanName = params.displayName.trim().slice(0, 80);
   const cleanUsername = normalizeUsername(params.newUsername);
   const cleanBio = params.bio.trim().slice(0, 300);
+  const cleanPhone = (params.phoneNumber || '').trim().slice(0, 30);
+  const phoneHashVal = cleanPhone ? await hashPhoneNumberSha256(cleanPhone) : '';
 
   if (!cleanName) throw new Error('Display name is required.');
   const uErr = validateUsername(cleanUsername);
@@ -314,6 +320,8 @@ export async function saveProfileAndReserveUsername(params: {
       accountPrivacy: params.privacy,
       profileCompleted: true,
       discoverable: !params.isBanned,
+      phoneNumber: cleanPhone,
+      phoneHash: phoneHashVal,
       updatedAt: serverTimestamp()
     };
     if (isFirstUsername || isUsernameChanging) {
@@ -351,14 +359,15 @@ export async function updatePresence(online: boolean, sessionId: string): Promis
 
 export async function searchDiscoverableUsers(searchText: string, currentUid: string): Promise<UserProfile[]> {
   const trimmed = searchText.trim().toLowerCase().replace(/^@/, '');
-  const q = query(collection(db, 'users'), where('discoverable', '==', true), limit(120));
+  const q = query(collection(db, 'users'), where('discoverable', '==', true), limit(500));
   const snap = await getDocs(q);
   const all = snap.docs
     .map((d) => docToModel<UserProfile>(d))
-    .filter((u) => u.uid !== currentUid && !u.banned);
+    .filter((u) => u.uid !== currentUid && !u.banned)
+    .sort((a, b) => a.displayNameLower.localeCompare(b.displayNameLower));
 
   if (!trimmed) {
-    return all.sort((a, b) => a.displayNameLower.localeCompare(b.displayNameLower));
+    return all;
   }
   return all.filter(
     (u) =>
@@ -560,20 +569,32 @@ export function observeBlockedUsers(uid: string, cb: (blocks: BlockRecord[]) => 
   });
 }
 
+const blockedPairCache = new Map<string, { blocked: boolean; ts: number }>();
+
 export async function isBlockedBetween(uidA: string, uidB: string): Promise<boolean> {
+  const pairKey = uidA <= uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
+  const cached = blockedPairCache.get(pairKey);
+  if (cached && Date.now() - cached.ts < 15_000) {
+    return cached.blocked;
+  }
   try {
-    const b1 = await getDoc(doc(db, 'blocks', `${uidA}_${uidB}`));
-    if (b1.exists()) return true;
-    const b2 = await getDoc(doc(db, 'blocks', `${uidB}_${uidA}`));
-    return b2.exists();
+    const [b1, b2] = await Promise.all([
+      getDoc(doc(db, 'blocks', `${uidA}_${uidB}`)),
+      getDoc(doc(db, 'blocks', `${uidB}_${uidA}`))
+    ]);
+    const blocked = b1.exists() || b2.exists();
+    blockedPairCache.set(pairKey, { blocked, ts: Date.now() });
+    return blocked;
   } catch {
-    return false;
+    return cached?.blocked ?? false;
   }
 }
 
 export async function blockUser(target: UserProfile): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
+  const pairKey = uid <= target.uid ? `${uid}_${target.uid}` : `${target.uid}_${uid}`;
+  blockedPairCache.set(pairKey, { blocked: true, ts: Date.now() });
   await setDoc(doc(db, 'blocks', `${uid}_${target.uid}`), {
     blockerUid: uid,
     blockedUid: target.uid,
@@ -586,6 +607,8 @@ export async function blockUser(target: UserProfile): Promise<void> {
 export async function unblockUser(blockedUid: string): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
+  const pairKey = uid <= blockedUid ? `${uid}_${blockedUid}` : `${blockedUid}_${uid}`;
+  blockedPairCache.delete(pairKey);
   await deleteDoc(doc(db, 'blocks', `${uid}_${blockedUid}`));
 }
 
@@ -899,6 +922,8 @@ export async function sendMessage(params: {
         ? 'Voice message'
         : params.replyTo.type === 'IMAGE'
         ? 'Photo'
+        : params.replyTo.type === 'CALL'
+        ? params.replyTo.text || (params.replyTo.isVideo ? 'Video call' : 'Voice call')
         : params.replyTo.fileName || 'File';
     payload.replyToPreview = `${params.replyTo.senderName}: ${prev}`.slice(0, 280);
   }
@@ -910,6 +935,8 @@ export async function sendMessage(params: {
       ? `Voice message (${Math.floor((params.audioDurationMs || 0) / 1000)}s)`
       : params.type === 'IMAGE'
       ? 'Sent a photo'
+      : params.type === 'CALL'
+      ? cleanText.slice(0, 120) || 'Call'
       : `File: ${params.fileName || 'attachment'}`.slice(0, 120);
 
   // Fire writes without hanging if offline — persistentLocalCache syncs automatically!
@@ -1354,6 +1381,181 @@ export async function publishAppRelease(params: {
     updatedAt: serverTimestamp()
   });
   await logAdminAction('PUBLISH_APP_UPDATE', 'latestRelease', `Published v${params.versionName} (${params.versionCode})`);
+}
+
+export async function loadRtcRelayConfig(): Promise<RtcRelayConfig | null> {
+  const snap = await getDoc(doc(db, 'appConfig', 'rtcConfig'));
+  return snap.exists() ? docToModel<RtcRelayConfig>(snap) : null;
+}
+
+export async function saveRtcRelayConfig(params: {
+  meteredDomain: string;
+  meteredApiKey: string;
+  turnUrls: string;
+  turnUsername: string;
+  turnCredential: string;
+  forceRelay: boolean;
+}): Promise<void> {
+  const adminUid = auth.currentUser?.uid;
+  if (!adminUid) throw new Error('Not signed in');
+  const cleanDomain = params.meteredDomain
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '')
+    .slice(0, 160);
+  const cleanKey = params.meteredApiKey.trim().slice(0, 256);
+  const cleanUrls = params.turnUrls.trim().slice(0, 1000);
+  const cleanUser = params.turnUsername.trim().slice(0, 200);
+  const cleanCred = params.turnCredential.trim().slice(0, 200);
+
+  await setDoc(doc(db, 'appConfig', 'rtcConfig'), {
+    meteredDomain: cleanDomain,
+    meteredApiKey: cleanKey,
+    turnUrls: cleanUrls,
+    turnUsername: cleanUser,
+    turnCredential: cleanCred,
+    forceRelay: Boolean(params.forceRelay),
+    publishedBy: adminUid,
+    updatedAt: serverTimestamp()
+  });
+  invalidateIceCache();
+  await logAdminAction(
+    'UPDATE_RTC_RELAY',
+    'rtcConfig',
+    `Updated TURN relay (metered=${Boolean(cleanDomain)}, custom=${Boolean(cleanUrls)}, forceRelay=${Boolean(params.forceRelay)})`
+  );
+}
+
+export function observeCallHistory(
+  uid: string,
+  cb: (calls: VoiceCall[]) => void,
+  maxCount = 80
+): Unsubscribe {
+  const q = query(
+    collection(db, 'calls'),
+    where('memberUids', 'array-contains', uid),
+    limit(maxCount)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const calls = snap.docs
+        .map((d) => docToModel<VoiceCall>(d))
+        .filter((c) => Boolean(c.callId || c.id))
+        .sort((a, b) => tsToMillis(b.createdAt) - tsToMillis(a.createdAt));
+      cb(calls);
+    },
+    () => {
+      cb([]);
+    }
+  );
+}
+
+const loggedCallIds = new Set<string>();
+
+function formatShortCallSec(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  if (h > 0) return `${h}h ${m.toString().padStart(2, '0')}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+export async function logCallToInbox(params: {
+  callId: string;
+  chatId: string;
+  peerUid: string;
+  isVideo: boolean;
+  status: 'ENDED' | 'DECLINED' | 'MISSED';
+  durationSec: number;
+  ringDurationSec: number;
+}): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !params.callId || !params.peerUid) return;
+  if (loggedCallIds.has(params.callId)) return;
+  loggedCallIds.add(params.callId);
+
+  try {
+    const sorted = [uid, params.peerUid].sort();
+    const fallbackChatId = `dm_${sorted[0].slice(0, 40)}_${sorted[1].slice(0, 40)}`;
+    const targetChatId = params.chatId || fallbackChatId;
+
+    let chatRef = doc(db, 'chats', targetChatId);
+    let chatSnap = await getDoc(chatRef).catch(() => null);
+    let finalChatId = targetChatId;
+    if (!chatSnap || !chatSnap.exists()) {
+      finalChatId = await getOrCreateDirectChat(params.peerUid);
+      chatRef = doc(db, 'chats', finalChatId);
+      chatSnap = await getDoc(chatRef).catch(() => null);
+    }
+
+    const memberUids = Array.isArray(chatSnap?.data()?.memberUids)
+      ? (chatSnap!.data()!.memberUids as string[])
+      : sorted;
+
+    const myProfMap = await getUsersByIds([uid]).catch(() => ({} as Record<string, UserProfile>));
+    const myProf = myProfMap[uid];
+    const senderName = (myProf?.displayName || auth.currentUser?.displayName || 'Connectro User').slice(0, 80);
+
+    const safeDur = Math.max(0, Math.min(86_400, Math.round(params.durationSec)));
+    const safeRing = Math.max(0, Math.min(3600, Math.round(params.ringDurationSec)));
+    const kindLabel = params.isVideo ? 'Video call' : 'Voice call';
+
+    let summaryText: string;
+    if (params.status === 'MISSED') {
+      summaryText = `Missed ${params.isVideo ? 'video' : 'voice'} call`;
+    } else if (params.status === 'DECLINED') {
+      summaryText = `${kindLabel} declined`;
+    } else if (safeDur > 0) {
+      summaryText = `${kindLabel} • ${formatShortCallSec(safeDur)}`;
+    } else if (safeRing > 0) {
+      summaryText = `${kindLabel} • Cut after ${formatShortCallSec(safeRing)}`;
+    } else {
+      summaryText = `${kindLabel} canceled`;
+    }
+
+    const invTs = (9_999_999_999_999 - Date.now()).toString().padStart(13, '0');
+    const suffix = params.callId.replace(/[^a-zA-Z0-9]/g, '').slice(-10) || 'call';
+    const msgId = `${invTs}_call_${suffix}`;
+
+    await setDoc(doc(db, 'chats', finalChatId, 'messages', msgId), {
+      chatId: finalChatId,
+      senderId: uid,
+      senderName,
+      memberUids,
+      type: 'CALL',
+      text: summaryText,
+      callId: params.callId.slice(0, 128),
+      callStatus: params.status,
+      isVideo: params.isVideo,
+      callDurationSec: safeDur,
+      ringDurationSec: safeRing,
+      deliveredTo: [uid],
+      seenBy: [uid],
+      deleted: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+
+    await updateDoc(chatRef, {
+      lastMessageText: summaryText.slice(0, 120),
+      lastMessageType: 'CALL',
+      lastMessageSenderId: uid,
+      lastMessageAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    }).catch(() => {});
+
+    if (params.status === 'MISSED') {
+      await updateDoc(doc(db, 'chatMembers', `${finalChatId}_${params.peerUid}`), {
+        unreadCount: increment(1),
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    }
+  } catch {
+    loggedCallIds.delete(params.callId);
+  }
 }
 
 export async function deleteMyAccount(username: string): Promise<void> {

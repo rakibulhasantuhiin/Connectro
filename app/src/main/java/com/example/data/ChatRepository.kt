@@ -2,12 +2,14 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.model.CallStatus
 import com.example.model.Chat
 import com.example.model.ChatMember
 import com.example.model.ChatType
 import com.example.model.Message
 import com.example.model.MessageType
 import com.example.model.UserProfile
+import com.example.model.VoiceCall
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -20,12 +22,15 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class ChatRepository(
     private val db: FirebaseFirestore,
@@ -93,21 +98,50 @@ class ChatRepository(
                 throw error
             }
 
+    companion object {
+        private val blockedPairCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
+        private val loggedCallIds = ConcurrentHashMap.newKeySet<String>()
+
+        fun formatCallDurationShort(seconds: Long): String {
+            val s = seconds.coerceAtLeast(0L)
+            val mins = s / 60L
+            val rem = s % 60L
+            return when {
+                mins <= 0L -> "${rem}s"
+                rem == 0L -> "${mins}m"
+                else -> "${mins}m ${rem}s"
+            }
+        }
+    }
+
     private suspend fun isBlockedOfflineSafe(uidA: String, uidB: String): Boolean {
+        val pairKey = if (uidA <= uidB) "${uidA}_${uidB}" else "${uidB}_${uidA}"
+        val now = System.currentTimeMillis()
+        blockedPairCache[pairKey]?.let { (cached, ts) ->
+            if (now - ts < 15_000L) return cached
+        }
         val doc1 = "${uidA}_${uidB}"
         val doc2 = "${uidB}_${uidA}"
-        val onlineCheck = withTimeoutOrNull(1100L) {
+        val onlineCheck = withTimeoutOrNull(450L) {
             try {
-                db.collection("blocks").document(doc1).get(Source.DEFAULT).await().exists() ||
-                    db.collection("blocks").document(doc2).get(Source.DEFAULT).await().exists()
+                coroutineScope {
+                    val d1 = async { db.collection("blocks").document(doc1).get(Source.DEFAULT).await().exists() }
+                    val d2 = async { db.collection("blocks").document(doc2).get(Source.DEFAULT).await().exists() }
+                    d1.await() || d2.await()
+                }
             } catch (_: Exception) {
                 null
             }
         }
-        if (onlineCheck != null) return onlineCheck
+        if (onlineCheck != null) {
+            blockedPairCache[pairKey] = onlineCheck to now
+            return onlineCheck
+        }
         return try {
-            db.collection("blocks").document(doc1).get(Source.CACHE).await().exists() ||
+            val cachedRes = db.collection("blocks").document(doc1).get(Source.CACHE).await().exists() ||
                 db.collection("blocks").document(doc2).get(Source.CACHE).await().exists()
+            blockedPairCache[pairKey] = cachedRes to now
+            cachedRes
         } catch (_: Exception) {
             false
         }
@@ -443,6 +477,7 @@ class ChatRepository(
                     MessageType.VOICE -> "Voice message"
                     MessageType.IMAGE -> "Photo"
                     MessageType.FILE -> replyTo.fileName.ifBlank { "File" }
+                    MessageType.CALL -> replyTo.text.ifBlank { "Call" }.take(120)
                 }
                 payload["replyToPreview"] = "${replyTo.senderName}: $preview".take(280)
             } else if (customReplyPreview.isNotBlank()) {
@@ -460,6 +495,7 @@ class ChatRepository(
                 MessageType.VOICE -> "Voice message (${audioDurationMs / 1000}s)"
                 MessageType.IMAGE -> "Sent a photo"
                 MessageType.FILE -> "File: ${fileName.ifBlank { "attachment" }}".take(120)
+                MessageType.CALL -> cleanText.ifBlank { "Call" }.take(120)
             }
 
             val chatUpdateTask = db.collection("chats").document(chat.id).update(
@@ -661,4 +697,139 @@ class ChatRepository(
             customReplyPreview = storyLabel
         ).map { chatId }
     }
+
+    suspend fun logCallToInbox(
+        callId: String,
+        chatId: String,
+        peerUid: String,
+        isVideo: Boolean,
+        callStatus: CallStatus,
+        callDurationSec: Long,
+        ringDurationSec: Long
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (callId.isBlank() || peerUid.isBlank()) return Result.success(Unit)
+        if (!loggedCallIds.add(callId)) return Result.success(Unit)
+
+        return try {
+            val sorted = listOf(uid, peerUid).distinct().sorted()
+            val directId = "dm_${sorted[0].take(40)}_${sorted[1].take(40)}"
+            val resolvedChatId = chatId.ifBlank { directId }
+            val chatRef = db.collection("chats").document(resolvedChatId)
+            var chatSnap = withTimeoutOrNull(1000L) {
+                try { chatRef.get(Source.DEFAULT).await() } catch (_: Exception) { null }
+            }
+            if (chatSnap == null || !chatSnap.exists()) {
+                if (resolvedChatId == directId) {
+                    getOrCreateDirectChat(peerUid)
+                    chatSnap = withTimeoutOrNull(900L) {
+                        try { chatRef.get(Source.DEFAULT).await() } catch (_: Exception) { null }
+                    }
+                } else {
+                    val ensuredDirect = getOrCreateDirectChat(peerUid).getOrNull() ?: return Result.success(Unit)
+                    chatSnap = withTimeoutOrNull(900L) {
+                        try { db.collection("chats").document(ensuredDirect).get(Source.DEFAULT).await() } catch (_: Exception) { null }
+                    }
+                }
+            }
+            val finalChatId = chatSnap?.id ?: resolvedChatId
+            val memberUids = (chatSnap?.get("memberUids") as? List<*>)
+                ?.mapNotNull { it as? String }
+                ?.takeIf { it.size >= 2 }
+                ?: sorted
+            if (!memberUids.contains(uid)) return Result.success(Unit)
+
+            val myName = try {
+                val uSnap = db.collection("users").document(uid).get(Source.CACHE).await()
+                uSnap.getString("displayName")?.takeIf { it.isNotBlank() }
+            } catch (_: Exception) {
+                null
+            } ?: auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Connectro User"
+
+            val safeDuration = callDurationSec.coerceIn(0L, 86_400L)
+            val safeRing = ringDurationSec.coerceIn(0L, 3_600L)
+            val kindLabel = if (isVideo) "Video call" else "Voice call"
+            val summaryText = when {
+                callStatus == CallStatus.ENDED && safeDuration > 0L ->
+                    "$kindLabel • ${formatCallDurationShort(safeDuration)}"
+                callStatus == CallStatus.DECLINED ->
+                    if (isVideo) "Declined video call" else "Declined voice call"
+                callStatus == CallStatus.MISSED ->
+                    if (safeRing > 0L) {
+                        "${if (isVideo) "Missed video call" else "Missed voice call"} • Rang ${formatCallDurationShort(safeRing)}"
+                    } else {
+                        if (isVideo) "Missed video call" else "Missed voice call"
+                    }
+                else ->
+                    if (safeRing > 0L) {
+                        "${if (isVideo) "Canceled video call" else "Canceled voice call"} • Rang ${formatCallDurationShort(safeRing)}"
+                    } else {
+                        if (isVideo) "Canceled video call" else "Canceled voice call"
+                    }
+            }.take(300)
+
+            val callStartMs = callId.split("_").getOrNull(1)?.toLongOrNull() ?: System.currentTimeMillis()
+            val elapsedSec = if (safeDuration > 0L) safeDuration else safeRing
+            val eventMs = callStartMs + (elapsedSec * 1000L)
+            val invTs = (9_999_999_999_999L - eventMs).coerceAtLeast(0L).toString().padStart(13, '0')
+            val cleanSuffix = callId.replace(Regex("[^a-zA-Z0-9_]"), "").take(36)
+            val msgId = "${invTs}_call_${cleanSuffix}"
+
+            val payload = mapOf<String, Any>(
+                "chatId" to finalChatId,
+                "senderId" to uid,
+                "senderName" to myName.take(80),
+                "memberUids" to memberUids,
+                "type" to MessageType.CALL.name,
+                "text" to summaryText,
+                "callId" to callId.take(128),
+                "callStatus" to callStatus.name,
+                "isVideo" to isVideo,
+                "callDurationSec" to safeDuration,
+                "ringDurationSec" to safeRing,
+                "deliveredTo" to listOf(uid),
+                "seenBy" to listOf(uid),
+                "deleted" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            db.collection("chats").document(finalChatId)
+                .collection("messages").document(msgId)
+                .set(payload)
+                .await()
+
+            db.collection("chats").document(finalChatId).update(
+                mapOf(
+                    "lastMessageText" to summaryText,
+                    "lastMessageType" to MessageType.CALL.name,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            loggedCallIds.remove(callId)
+            Result.failure(e)
+        }
+    }
+
+    fun observeCallHistory(uid: String, limitCount: Int = 80): Flow<List<VoiceCall>> =
+        db.collection("calls")
+            .whereArrayContains("memberUids", uid)
+            .limit(limitCount.toLong())
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(VoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.callId.isNotBlank() || it.id.isNotBlank() }
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .catch { e ->
+                if (e is CancellationException) throw e
+                emit(emptyList())
+            }
 }

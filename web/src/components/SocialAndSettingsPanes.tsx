@@ -1,25 +1,27 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import {
   BadgeCheck,
   Bell,
   Cake,
-  Check,
   Edit3,
+  History,
   Lock,
   LogOut,
   MessageCircle,
   Moon,
+  Phone,
+  RefreshCw,
   Search,
   Shield,
   Sun,
   Trash2,
-  UserCheck,
-  UserPlus,
   Users,
+  Video,
   X,
   Zap
 } from 'lucide-react';
+import { CallHistoryList, type CallHistoryFilter } from './CallHistoryList';
 import { auth } from '../services/firebase';
 import {
   deleteMyAccount,
@@ -27,6 +29,7 @@ import {
   loadAdminDashboard,
   loadAdminLogs,
   loadAdminUsers,
+  loadRtcRelayConfig,
   loadUserReports,
   loadVerificationRequests,
   markNotificationRead,
@@ -38,6 +41,7 @@ import {
   resolveReport,
   respondToFollowRequest,
   reviewVerificationRequest,
+  saveRtcRelayConfig,
   searchDiscoverableUsers,
   setUserBanned,
   setUserVerified,
@@ -55,6 +59,7 @@ import {
   type UserProfile,
   type UserReport,
   type VerificationRequest,
+  type VoiceCall,
   formatBirthDate,
   formatTimestamp,
   isActuallyOnline
@@ -62,15 +67,36 @@ import {
 import { ProfileSetupForm } from './AuthScreens';
 import { AvatarView, ErrorAlert, LoadingSpinner, NameWithBadge } from './CommonUi';
 
+let cachedPeopleList: UserProfile[] = [];
+let cachedPeopleOwnerUid = '';
+
 export const PeoplePane: React.FC<{
   currentUser: UserProfile;
+  callHistory?: VoiceCall[];
+  usersCache?: Record<string, UserProfile>;
+  onStartCall?: (target: UserProfile, chatId: string, isVideo: boolean) => void;
   onOpenUserProfile: (uid: string) => void;
   onOpenChat: (chatId: string) => void;
-}> = ({ currentUser, onOpenUserProfile, onOpenChat }) => {
-  const [tab, setTab] = useState<'DISCOVER' | 'REQUESTS' | 'NOTIFICATIONS'>('DISCOVER');
+}> = ({
+  currentUser,
+  callHistory = [],
+  usersCache = {},
+  onStartCall,
+  onOpenUserProfile,
+  onOpenChat
+}) => {
+  const [tab, setTab] = useState<'CONTACTS' | 'CALL_HISTORY'>('CONTACTS');
+  const [callFilter, setCallFilter] = useState<CallHistoryFilter>('ALL');
+  const [showActivityModal, setShowActivityModal] = useState(false);
+  const [activitySubTab, setActivitySubTab] = useState<'REQUESTS' | 'ALERTS'>('REQUESTS');
   const [queryText, setQueryText] = useState('');
-  const [users, setUsers] = useState<UserProfile[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>(() =>
+    cachedPeopleOwnerUid === currentUser.uid ? cachedPeopleList : []
+  );
+  const [loading, setLoading] = useState(() =>
+    cachedPeopleOwnerUid === currentUser.uid ? cachedPeopleList.length === 0 : true
+  );
+  const [refreshing, setRefreshing] = useState(false);
   const [requests, setRequests] = useState<FollowRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -84,68 +110,129 @@ export const PeoplePane: React.FC<{
     };
   }, [currentUser.uid]);
 
+  const loadPeople = async (showSpinner: boolean) => {
+    if (showSpinner) setLoading(true);
+    else setRefreshing(true);
+    try {
+      const res = await searchDiscoverableUsers('', currentUser.uid);
+      cachedPeopleOwnerUid = currentUser.uid;
+      cachedPeopleList = res;
+      setAllUsers(res);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Failed to load contacts');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    const t = setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await searchDiscoverableUsers(queryText, currentUser.uid);
-        if (active) setUsers(res);
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : 'Search failed');
-      } finally {
-        if (active) setLoading(false);
-      }
-    }, 250);
-    return () => {
-      active = false;
-      clearTimeout(t);
-    };
-  }, [queryText, currentUser.uid]);
+    const hasCache = cachedPeopleOwnerUid === currentUser.uid && cachedPeopleList.length > 0;
+    if (hasCache) {
+      setAllUsers(cachedPeopleList);
+      setLoading(false);
+    }
+    void loadPeople(!hasCache);
+  }, [currentUser.uid]);
+
+  const filteredUsers = useMemo(() => {
+    const q = queryText.trim().toLowerCase().replace(/^@/, '');
+    if (!q) return allUsers;
+    return allUsers.filter(
+      (u) =>
+        u.displayNameLower.includes(q) ||
+        u.username.toLowerCase().includes(q) ||
+        u.uid.toLowerCase() === q
+    );
+  }, [allUsers, queryText]);
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
+  const activityBadge = requests.length + unreadNotifs;
 
   return (
     <div className="flex flex-col h-full liquid-backdrop">
       <div className="px-4 sm:px-6 pt-5 pb-3 liquid-glass-strong border-b border-[var(--border-subtle)] space-y-3">
-        <h1 className="text-2xl font-bold">People &amp; Activity</h1>
-        <div className="flex gap-2">
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold truncate">People</h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {tab === 'CONTACTS'
+                ? `${allUsers.length} ${allUsers.length === 1 ? 'person' : 'people'} on Connectro`
+                : `${callHistory.length} recorded ${callHistory.length === 1 ? 'call' : 'calls'}`}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {tab === 'CONTACTS' && (
+              <button
+                type="button"
+                onClick={() => void loadPeople(allUsers.length === 0)}
+                className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                title="Refresh people"
+                aria-label="Refresh people"
+              >
+                <RefreshCw size={16} className={refreshing ? 'animate-spin text-[#1E6FFF]' : ''} />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setActivitySubTab(requests.length > 0 ? 'REQUESTS' : 'ALERTS');
+                setShowActivityModal(true);
+              }}
+              className="relative w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+              title="Follow requests & alerts"
+              aria-label="Follow requests and alerts"
+            >
+              <Bell size={17} />
+              {activityBadge > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  {activityBadge > 99 ? '99+' : activityBadge}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Clean 2-tab Liquid-Glass Switcher */}
+        <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[var(--bg-surface-variant)]/70 border border-[var(--border-subtle)]">
           <button
             type="button"
-            onClick={() => setTab('DISCOVER')}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-              tab === 'DISCOVER'
-                ? 'bg-[#1E6FFF] text-white'
-                : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
+            onClick={() => setTab('CONTACTS')}
+            className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              tab === 'CONTACTS'
+                ? 'bg-[#1E6FFF] text-white shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Discover
+            <Users size={15} />
+            <span>Contacts &amp; People</span>
           </button>
           <button
             type="button"
-            onClick={() => setTab('REQUESTS')}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-              tab === 'REQUESTS'
-                ? 'bg-[#1E6FFF] text-white'
-                : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
+            onClick={() => setTab('CALL_HISTORY')}
+            className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+              tab === 'CALL_HISTORY'
+                ? 'bg-[#1E6FFF] text-white shadow-sm'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Requests {requests.length > 0 ? `(${requests.length})` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('NOTIFICATIONS')}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
-              tab === 'NOTIFICATIONS'
-                ? 'bg-[#1E6FFF] text-white'
-                : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
-            }`}
-          >
-            Alerts {unreadNotifs > 0 ? `(${unreadNotifs})` : ''}
+            <History size={15} />
+            <span>Call History</span>
+            {callHistory.length > 0 && (
+              <span
+                className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                  tab === 'CALL_HISTORY'
+                    ? 'bg-white/22 text-white'
+                    : 'bg-[#1E6FFF]/12 text-[#1E6FFF]'
+                }`}
+              >
+                {callHistory.length}
+              </span>
+            )}
           </button>
         </div>
 
-        {tab === 'DISCOVER' && (
+        {tab === 'CONTACTS' && (
           <div className="relative">
             <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
             <input
@@ -153,25 +240,35 @@ export const PeoplePane: React.FC<{
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
               placeholder="Search name, @username, or UID..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
+              className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
             />
+            {queryText && (
+              <button
+                type="button"
+                onClick={() => setQueryText('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-black/10 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6 pb-24 md:pb-8 space-y-2.5">
         {error && <ErrorAlert message={error} onDismiss={() => setError(null)} />}
 
-        {tab === 'DISCOVER' && (
+        {tab === 'CONTACTS' ? (
           loading ? (
-            <LoadingSpinner label="Finding people..." />
-          ) : users.length === 0 ? (
+            <LoadingSpinner label="Loading contacts..." />
+          ) : filteredUsers.length === 0 ? (
             <div className="text-center py-12 text-sm text-[var(--text-secondary)]">
               No matching Connectro accounts found.
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {users.map((u) => (
+              {filteredUsers.map((u) => (
                 <div
                   key={u.uid}
                   className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3 hover:border-[#1E6FFF]/50 transition"
@@ -191,6 +288,7 @@ export const PeoplePane: React.FC<{
                     <NameWithBadge
                       name={u.displayName}
                       verified={u.verified}
+                      singleLine
                       className="font-bold text-sm block"
                       badgeSize={14}
                     />
@@ -199,93 +297,197 @@ export const PeoplePane: React.FC<{
                       {u.accountPrivacy === 'PRIVATE' && <Lock size={11} className="shrink-0" />}
                     </div>
                   </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const chatId = await getOrCreateDirectChat(u.uid);
-                        onOpenChat(chatId);
-                      } catch (e) {
-                        setError(e instanceof Error ? e.message : 'Cannot start chat');
-                      }
-                    }}
-                    className="w-10 h-10 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
-                    title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
-                  >
-                    <MessageCircle size={18} />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onStartCall && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const chatId = await getOrCreateDirectChat(u.uid);
+                              onStartCall(u, chatId, false);
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : 'Cannot start voice call');
+                            }
+                          }}
+                          className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                          title="Voice Call"
+                          aria-label={`Voice call ${u.displayName}`}
+                        >
+                          <Phone size={16} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const chatId = await getOrCreateDirectChat(u.uid);
+                              onStartCall(u, chatId, true);
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : 'Cannot start video call');
+                            }
+                          }}
+                          className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                          title="Video Call"
+                          aria-label={`Video call ${u.displayName}`}
+                        >
+                          <Video size={16} />
+                        </button>
+                      </>
+                    )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const chatId = await getOrCreateDirectChat(u.uid);
+                          onOpenChat(chatId);
+                        } catch (e) {
+                          setError(e instanceof Error ? e.message : 'Cannot start chat');
+                        }
+                      }}
+                      className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer transition"
+                      title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
+                      aria-label={`Message ${u.displayName}`}
+                    >
+                      <MessageCircle size={16} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
           )
-        )}
-
-        {tab === 'REQUESTS' && (
-          requests.length === 0 ? (
-            <div className="text-center py-12 text-sm text-[var(--text-secondary)]">
-              No pending follow requests.
-            </div>
-          ) : (
-            requests.map((req) => (
-              <div
-                key={req.id}
-                className="p-4 rounded-2xl liquid-glass flex items-center gap-3"
-              >
-                <AvatarView avatarData={req.fromAvatar} displayName={req.fromName} size="md" />
-                <div className="flex-1 min-w-0">
-                  <NameWithBadge name={req.fromName} className="font-bold text-sm block" badgeSize={14} />
-                  <div className="text-xs text-[var(--text-secondary)]">@{req.fromUsername}</div>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => respondToFollowRequest(req, true, currentUser)}
-                    className="px-3.5 py-2 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer"
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => respondToFollowRequest(req, false, currentUser)}
-                    className="px-3.5 py-2 rounded-xl bg-[var(--bg-surface-variant)] text-xs font-semibold cursor-pointer"
-                  >
-                    Decline
-                  </button>
-                </div>
-              </div>
-            ))
-          )
-        )}
-
-        {tab === 'NOTIFICATIONS' && (
-          notifications.length === 0 ? (
-            <div className="text-center py-12 text-sm text-[var(--text-secondary)]">
-              No notifications yet.
-            </div>
-          ) : (
-            notifications.map((n) => (
-              <button
-                key={n.id}
-                type="button"
-                onClick={() => {
-                  if (!n.read) markNotificationRead(n.id);
-                  if (n.actorUid) onOpenUserProfile(n.actorUid);
-                }}
-                className={`w-full p-3.5 rounded-2xl text-left flex items-center gap-3 cursor-pointer liquid-glass transition ${
-                  n.read ? '' : 'ring-1 ring-[#1E6FFF]/45'
-                }`}
-              >
-                <AvatarView avatarData={n.actorAvatar} displayName={n.actorName} size="sm" />
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold">{n.title}</div>
-                  <div className="text-xs text-[var(--text-secondary)] truncate">{n.body}</div>
-                </div>
-                <span className="text-[11px] text-[var(--text-secondary)]">{formatTimestamp(n.createdAt)}</span>
-              </button>
-            ))
-          )
+        ) : (
+          <div className="max-w-3xl mx-auto">
+            <CallHistoryList
+              calls={callHistory}
+              currentUid={currentUser.uid}
+              usersCache={usersCache}
+              filter={callFilter}
+              onChangeFilter={setCallFilter}
+              onStartCall={onStartCall}
+              onOpenChat={onOpenChat}
+            />
+          </div>
         )}
       </div>
+
+      {showActivityModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade"
+          onClick={() => setShowActivityModal(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[82vh] flex flex-col liquid-glass-strong rounded-3xl p-5 shadow-2xl space-y-3 animate-liquid-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Bell size={18} className="text-[#1E6FFF]" />
+                <h3 className="font-bold text-base">Requests &amp; Alerts</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowActivityModal(false)}
+                className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setActivitySubTab('REQUESTS')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                  activitySubTab === 'REQUESTS'
+                    ? 'bg-[#1E6FFF] text-white'
+                    : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
+                }`}
+              >
+                Requests {requests.length > 0 ? `(${requests.length})` : ''}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivitySubTab('ALERTS')}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                  activitySubTab === 'ALERTS'
+                    ? 'bg-[#1E6FFF] text-white'
+                    : 'bg-[var(--bg-surface-variant)] text-[var(--text-secondary)]'
+                }`}
+              >
+                Alerts {unreadNotifs > 0 ? `(${unreadNotifs})` : ''}
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {activitySubTab === 'REQUESTS' ? (
+                requests.length === 0 ? (
+                  <div className="text-center py-10 text-sm text-[var(--text-secondary)]">
+                    No pending follow requests.
+                  </div>
+                ) : (
+                  requests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3"
+                    >
+                      <AvatarView avatarData={req.fromAvatar} displayName={req.fromName} size="md" />
+                      <div className="flex-1 min-w-0">
+                        <NameWithBadge name={req.fromName} className="font-bold text-sm block" badgeSize={14} />
+                        <div className="text-xs text-[var(--text-secondary)]">@{req.fromUsername}</div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => respondToFollowRequest(req, true, currentUser)}
+                          className="px-3 py-1.5 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => respondToFollowRequest(req, false, currentUser)}
+                          className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-variant)] text-xs font-semibold cursor-pointer"
+                        >
+                          Decline
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )
+              ) : notifications.length === 0 ? (
+                <div className="text-center py-10 text-sm text-[var(--text-secondary)]">
+                  No notifications yet.
+                </div>
+              ) : (
+                notifications.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      if (!n.read) markNotificationRead(n.id);
+                      if (n.actorUid) {
+                        setShowActivityModal(false);
+                        onOpenUserProfile(n.actorUid);
+                      }
+                    }}
+                    className={`w-full p-3.5 rounded-2xl text-left flex items-center gap-3 cursor-pointer liquid-glass transition ${
+                      n.read ? '' : 'ring-1 ring-[#1E6FFF]/45'
+                    }`}
+                  >
+                    <AvatarView avatarData={n.actorAvatar} displayName={n.actorName} size="sm" />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-semibold">{n.title}</div>
+                      <div className="text-xs text-[var(--text-secondary)] truncate">{n.body}</div>
+                    </div>
+                    <span className="text-[11px] text-[var(--text-secondary)]">{formatTimestamp(n.createdAt)}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -297,6 +499,10 @@ export const SettingsAndProfilePane: React.FC<{
   onChangeTheme: (m: ThemeMode) => void;
   lowDataMode: boolean;
   onToggleLowData: (v: boolean) => void;
+  callHistory?: VoiceCall[];
+  usersCache?: Record<string, UserProfile>;
+  onStartCall?: (target: UserProfile, chatId: string, isVideo: boolean) => void;
+  onOpenChat?: (chatId: string) => void;
   onOpenAdmin: () => void;
 }> = ({
   currentUser,
@@ -305,9 +511,15 @@ export const SettingsAndProfilePane: React.FC<{
   onChangeTheme,
   lowDataMode,
   onToggleLowData,
+  callHistory = [],
+  usersCache = {},
+  onStartCall,
+  onOpenChat,
   onOpenAdmin
 }) => {
   const [editingProfile, setEditingProfile] = useState(false);
+  const [callFilter, setCallFilter] = useState<CallHistoryFilter>('ALL');
+  const [showAllCallsModal, setShowAllCallsModal] = useState(false);
   const [blockedUsers, setBlockedUsers] = useState<BlockRecord[]>([]);
   const [myVerification, setMyVerification] = useState<VerificationRequest | null>(null);
   const [showVerifyForm, setShowVerifyForm] = useState(false);
@@ -466,6 +678,43 @@ export const SettingsAndProfilePane: React.FC<{
           </div>
         </div>
 
+        {/* Call History */}
+        <div className="p-5 rounded-3xl liquid-glass space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF]">
+                <History size={16} />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm">Call History</h3>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Recent audio &amp; video calls ({callHistory.length})
+                </p>
+              </div>
+            </div>
+            {callHistory.length > 4 && (
+              <button
+                type="button"
+                onClick={() => setShowAllCallsModal(true)}
+                className="text-xs font-semibold text-[#1E6FFF] hover:underline cursor-pointer"
+              >
+                View all
+              </button>
+            )}
+          </div>
+
+          <CallHistoryList
+            calls={callHistory}
+            currentUid={currentUser.uid}
+            usersCache={usersCache}
+            filter={callFilter}
+            onChangeFilter={setCallFilter}
+            onStartCall={onStartCall}
+            onOpenChat={onOpenChat}
+            maxVisible={4}
+          />
+        </div>
+
         {/* Verification Badge */}
         <div className="p-5 rounded-3xl liquid-glass space-y-3">
           <div className="flex items-center justify-between">
@@ -621,6 +870,50 @@ export const SettingsAndProfilePane: React.FC<{
         </div>
       )}
 
+      {showAllCallsModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade"
+          onClick={() => setShowAllCallsModal(false)}
+        >
+          <div
+            className="w-full max-w-lg max-h-[85vh] flex flex-col liquid-glass-strong rounded-3xl p-5 shadow-2xl space-y-3 animate-liquid-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <History size={18} className="text-[#1E6FFF]" />
+                <h3 className="font-bold text-base">Call History ({callHistory.length})</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAllCallsModal(false)}
+                className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="overflow-y-auto pr-1">
+              <CallHistoryList
+                calls={callHistory}
+                currentUid={currentUser.uid}
+                usersCache={usersCache}
+                filter={callFilter}
+                onChangeFilter={setCallFilter}
+                onStartCall={(target, cId, isVideo) => {
+                  setShowAllCallsModal(false);
+                  onStartCall?.(target, cId, isVideo);
+                }}
+                onOpenChat={(cid) => {
+                  setShowAllCallsModal(false);
+                  onOpenChat?.(cid);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {confirmDelete && (
         <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade">
           <div className="w-full max-w-sm liquid-glass-strong rounded-3xl p-6 border border-red-500/30 space-y-4 animate-liquid-pop">
@@ -655,7 +948,7 @@ export const SettingsAndProfilePane: React.FC<{
 };
 
 export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
-  const [tab, setTab] = useState<'METRICS' | 'USERS' | 'VERIFICATIONS' | 'REPORTS' | 'RELEASE' | 'LOGS'>('METRICS');
+  const [tab, setTab] = useState<'METRICS' | 'USERS' | 'VERIFICATIONS' | 'REPORTS' | 'RELAY' | 'RELEASE' | 'LOGS'>('METRICS');
   const [metrics, setMetrics] = useState<AdminDashboardMetrics | null>(null);
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [verifs, setVerifs] = useState<VerificationRequest[]>([]);
@@ -672,22 +965,39 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   const [relUrl, setRelUrl] = useState('https://');
   const [relSuccess, setRelSuccess] = useState<string | null>(null);
 
+  const [meteredDomain, setMeteredDomain] = useState('');
+  const [meteredApiKey, setMeteredApiKey] = useState('');
+  const [turnUrls, setTurnUrls] = useState('');
+  const [turnUsername, setTurnUsername] = useState('');
+  const [turnCredential, setTurnCredential] = useState('');
+  const [forceRelay, setForceRelay] = useState(false);
+  const [relaySuccess, setRelaySuccess] = useState<string | null>(null);
+
   const refresh = async () => {
     setLoading(true);
     setError(null);
     try {
-      const [m, u, v, r, l] = await Promise.all([
+      const [m, u, v, r, l, rtc] = await Promise.all([
         loadAdminDashboard(),
         loadAdminUsers(search),
         loadVerificationRequests(),
         loadUserReports(),
-        loadAdminLogs()
+        loadAdminLogs(),
+        loadRtcRelayConfig()
       ]);
       setMetrics(m);
       setUsers(u);
       setVerifs(v);
       setReports(r);
       setLogs(l);
+      if (rtc) {
+        setMeteredDomain(rtc.meteredDomain || '');
+        setMeteredApiKey(rtc.meteredApiKey || '');
+        setTurnUrls(rtc.turnUrls || '');
+        setTurnUsername(rtc.turnUsername || '');
+        setTurnCredential(rtc.turnCredential || '');
+        setForceRelay(Boolean(rtc.forceRelay));
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load admin data');
     } finally {
@@ -717,7 +1027,7 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         </div>
 
         <div className="flex gap-1.5 overflow-x-auto pb-1">
-          {(['METRICS', 'USERS', 'VERIFICATIONS', 'REPORTS', 'RELEASE', 'LOGS'] as const).map((t) => (
+          {(['METRICS', 'USERS', 'VERIFICATIONS', 'REPORTS', 'RELAY', 'RELEASE', 'LOGS'] as const).map((t) => (
             <button
               key={t}
               type="button"
@@ -905,6 +1215,87 @@ export const AdminPane: React.FC<{ onBack: () => void }> = ({ onBack }) => {
                   </div>
                 ))}
               </div>
+            )}
+
+            {tab === 'RELAY' && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setRelaySuccess(null);
+                  setError(null);
+                  try {
+                    await saveRtcRelayConfig({
+                      meteredDomain,
+                      meteredApiKey,
+                      turnUrls,
+                      turnUsername,
+                      turnCredential,
+                      forceRelay
+                    });
+                    setRelaySuccess('Cross-network TURN relay saved to appConfig/rtcConfig!');
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to save TURN relay');
+                  }
+                }}
+                className="p-5 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3"
+              >
+                <h3 className="font-bold">Cross-Network Call Relay (TURN)</h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Required for mobile data (CGNAT) and cross-network voice/video calls when direct P2P is blocked. You can get 20 GB/month free credentials at metered.ca/tools/openrelay or enter any TURN server.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={meteredDomain}
+                    onChange={(e) => setMeteredDomain(e.target.value)}
+                    placeholder="Metered Domain (e.g. yourapp.metered.live)"
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={meteredApiKey}
+                    onChange={(e) => setMeteredApiKey(e.target.value)}
+                    placeholder="Metered API Key"
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm"
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  value={turnUrls}
+                  onChange={(e) => setTurnUrls(e.target.value)}
+                  placeholder="Custom TURN URLs (comma/newline separated, e.g. turn:host:3478, turns:host:443?transport=tcp)"
+                  className="w-full px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm"
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={turnUsername}
+                    onChange={(e) => setTurnUsername(e.target.value)}
+                    placeholder="Custom TURN Username"
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={turnCredential}
+                    onChange={(e) => setTurnCredential(e.target.value)}
+                    placeholder="Custom TURN Credential"
+                    className="px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={forceRelay}
+                    onChange={(e) => setForceRelay(e.target.checked)}
+                    className="w-4 h-4 accent-[#1E6FFF]"
+                  />
+                  <span>Force TURN relay only (strict firewall / CGNAT bypass)</span>
+                </label>
+                {relaySuccess && <p className="text-xs text-emerald-500 font-semibold">{relaySuccess}</p>}
+                <button type="submit" className="w-full py-2.5 rounded-xl bg-[#1E6FFF] text-white text-sm font-semibold cursor-pointer">
+                  Save Cross-Network Relay Config
+                </button>
+              </form>
             )}
 
             {tab === 'RELEASE' && (

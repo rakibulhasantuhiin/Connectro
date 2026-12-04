@@ -11,12 +11,15 @@ import {
   FileText,
   Flag,
   Forward,
+  History,
   Image as ImageIcon,
   Lock,
   Mic,
   MoreVertical,
   Paperclip,
   Phone,
+  PhoneMissed,
+  PhoneOff,
   Reply,
   Search,
   Send,
@@ -51,6 +54,8 @@ import {
   type Message,
   type Story,
   type UserProfile,
+  type VoiceCall,
+  formatCallDurationShort,
   formatDurationMs,
   formatTimestamp,
   isActuallyOnline,
@@ -59,6 +64,7 @@ import {
   isPendingDirectRequest,
   tsToMillis
 } from '../types/models';
+import { CallHistoryList, type CallHistoryFilter } from './CallHistoryList';
 import {
   AudioWaveformPlayer,
   AvatarView,
@@ -72,6 +78,7 @@ export const ChatDetailPane: React.FC<{
   currentUser: UserProfile;
   usersCache: Record<string, UserProfile>;
   chats?: Chat[];
+  callHistory?: VoiceCall[];
   lowDataMode: boolean;
   isOnlineNet: boolean;
   allStories?: Story[];
@@ -84,6 +91,7 @@ export const ChatDetailPane: React.FC<{
   currentUser,
   usersCache,
   chats = [],
+  callHistory = [],
   lowDataMode,
   isOnlineNet,
   allStories = [],
@@ -111,6 +119,8 @@ export const ChatDetailPane: React.FC<{
   const [searchQuery, setSearchQuery] = useState('');
   const [showMenu, setShowMenu] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
+  const [showCallHistory, setShowCallHistory] = useState(false);
+  const [chatCallFilter, setChatCallFilter] = useState<CallHistoryFilter>('ALL');
   const [reportTarget, setReportTarget] = useState<Message | null>(null);
   const [reportReason, setReportReason] = useState('Spam or Harassment');
   const [reportDetails, setReportDetails] = useState('');
@@ -183,6 +193,7 @@ export const ChatDetailPane: React.FC<{
   const pointerActiveRef = useRef(false);
 
   const typingTimeoutRef = useRef<number | null>(null);
+  const typingSentRef = useRef<{ sent: boolean; lastMs: number }>({ sent: false, lastMs: 0 });
   const messagesContainerRef = useRef<HTMLDivElement>(null);
 
   const scrollToLatest = (smooth = true) => {
@@ -201,6 +212,7 @@ export const ChatDetailPane: React.FC<{
     setHasMoreOlder(true);
     setReplyTo(null);
     setError(null);
+    typingSentRef.current = { sent: false, lastMs: 0 };
 
     const unsubChat = observeChat(chatId, (c) => {
       if (c) setChat(c);
@@ -215,7 +227,14 @@ export const ChatDetailPane: React.FC<{
     return () => {
       unsubChat();
       unsubMsgs();
-      setTyping(chatId, false);
+      if (typingTimeoutRef.current) {
+        clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = null;
+      }
+      if (typingSentRef.current.sent) {
+        typingSentRef.current = { sent: false, lastMs: 0 };
+        setTyping(chatId, false);
+      }
       recorderRef.current?.cancel();
     };
   }, [chatId, currentUser.uid]);
@@ -265,6 +284,12 @@ export const ChatDetailPane: React.FC<{
     : peerUser?.displayName || (peerUser?.username ? `@${peerUser.username}` : '');
   const typingOthers = (chat?.typingUids || []).filter((u) => u !== currentUser.uid);
 
+  useEffect(() => {
+    if (typingOthers.length > 0) {
+      scrollToLatest(true);
+    }
+  }, [typingOthers.length]);
+
   const lastSeenOutgoingMsgId = useMemo(() => {
     const seenMine = filteredMessages.filter(
       (m) =>
@@ -284,10 +309,23 @@ export const ChatDetailPane: React.FC<{
 
   const handleTyping = (val: string) => {
     setInputText(val);
-    setTyping(chatId, val.trim().length > 0);
+    const active = val.trim().length > 0;
+    const now = Date.now();
+    if (active) {
+      if (!typingSentRef.current.sent || now - typingSentRef.current.lastMs >= 2200) {
+        typingSentRef.current = { sent: true, lastMs: now };
+        setTyping(chatId, true);
+      }
+    } else if (typingSentRef.current.sent) {
+      typingSentRef.current = { sent: false, lastMs: 0 };
+      setTyping(chatId, false);
+    }
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-    if (val.trim().length > 0) {
-      typingTimeoutRef.current = window.setTimeout(() => setTyping(chatId, false), 3500);
+    if (active) {
+      typingTimeoutRef.current = window.setTimeout(() => {
+        typingSentRef.current = { sent: false, lastMs: 0 };
+        setTyping(chatId, false);
+      }, 3500);
     }
   };
 
@@ -298,7 +336,14 @@ export const ChatDetailPane: React.FC<{
     const reply = replyTo;
     setInputText('');
     setReplyTo(null);
-    setTyping(chatId, false);
+    if (typingTimeoutRef.current) {
+      clearTimeout(typingTimeoutRef.current);
+      typingTimeoutRef.current = null;
+    }
+    if (typingSentRef.current.sent) {
+      typingSentRef.current = { sent: false, lastMs: 0 };
+      setTyping(chatId, false);
+    }
     setError(null);
     scrollToLatest(true);
     try {
@@ -622,6 +667,17 @@ export const ChatDetailPane: React.FC<{
                   <Search size={15} />
                   <span>{showSearch ? 'Hide Search' : 'Search Messages'}</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    setShowCallHistory(true);
+                  }}
+                  className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                >
+                  <History size={15} />
+                  <span>Call History</span>
+                </button>
                 {isGroup ? (
                   <button
                     type="button"
@@ -803,11 +859,55 @@ export const ChatDetailPane: React.FC<{
           <LoadingSpinner label="Loading messages..." />
         ) : (
           <>
+            {typingOthers.length > 0 && (() => {
+              const firstTypingUid = typingOthers[0];
+              const typingPeer = usersCache[firstTypingUid] || peerUser;
+              const typingLabel =
+                isGroup && typingOthers.length > 1
+                  ? `${typingOthers.length} typing`
+                  : isGroup && typingPeer?.displayName
+                  ? typingPeer.displayName.split(' ')[0]
+                  : null;
+              return (
+                <div className="flex items-end gap-2 self-start animate-messenger-pop">
+                  <AvatarView
+                    avatarData={typingPeer?.avatarData || ''}
+                    displayName={typingPeer?.displayName || headerTitle || 'U'}
+                    size="xs"
+                  />
+                  <div className="liquid-glass px-3.5 py-2.5 rounded-2xl rounded-bl-xs flex items-center gap-2 border border-white/40 dark:border-white/15 shadow-sm">
+                    {typingLabel && (
+                      <span className="text-[11px] font-semibold text-[#1E6FFF] mr-0.5">
+                        {typingLabel}
+                      </span>
+                    )}
+                    <div className="flex items-center gap-1.5 h-3" aria-label="Typing indicator">
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#1E6FFF] animate-typing-dot"
+                        style={{ animationDelay: '0ms' }}
+                      />
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#00C2A8] animate-typing-dot"
+                        style={{ animationDelay: '160ms' }}
+                      />
+                      <span
+                        className="w-2 h-2 rounded-full bg-[#6C4DFF] animate-typing-dot"
+                        style={{ animationDelay: '320ms' }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             {filteredMessages.map((msg) => {
               const isMine = msg.senderId === currentUser.uid;
               const senderProf = usersCache[msg.senderId];
               const isSeen = (msg.seenBy || []).some((u) => u !== msg.senderId);
               const isDelivered = (msg.deliveredTo || []).some((u) => u !== msg.senderId);
+              const msgCreatedMs = tsToMillis(msg.createdAt);
+              const isFreshMsg =
+                Boolean(msg.isPendingSync) || (msgCreatedMs > 0 && Date.now() - msgCreatedMs < 4500);
 
               return (
                 <div
@@ -918,10 +1018,12 @@ export const ChatDetailPane: React.FC<{
                         }
                         setSelectedMsgActions(msg);
                       }}
-                      className={`px-3.5 py-2.5 shadow-sm cursor-pointer select-text transition-all duration-200 active:scale-[0.98] animate-messenger-pop ${
+                      className={`px-3.5 py-2.5 shadow-sm cursor-pointer select-text transition-transform duration-150 active:scale-[0.98] ${
+                        isFreshMsg ? 'animate-messenger-pop' : ''
+                      } ${
                         isMine
-                          ? 'bg-gradient-to-br from-[#1E6FFF]/85 to-[#00C2A8]/75 backdrop-blur-md text-white rounded-2xl rounded-br-xs border border-white/35 shadow-[0_4px_16px_rgba(30,111,255,0.22)]'
-                          : 'liquid-glass text-[var(--text-primary)] rounded-2xl rounded-bl-xs border border-white/25 dark:border-white/10 shadow-[0_4px_16px_rgba(0,0,0,0.06)]'
+                          ? 'bg-gradient-to-br from-[#1E6FFF]/90 to-[#00C2A8]/82 text-white rounded-2xl rounded-br-xs border border-white/35 shadow-[0_4px_14px_rgba(30,111,255,0.20)]'
+                          : 'liquid-glass-bubble text-[var(--text-primary)] rounded-2xl rounded-bl-xs'
                       }`}
                     >
                       {msg.replyToPreview && !msg.deleted && (
@@ -976,6 +1078,93 @@ export const ChatDetailPane: React.FC<{
                             </div>
                           </div>
                         </button>
+                      ) : msg.type === 'CALL' ? (
+                        (() => {
+                          const isVideoCall = Boolean(msg.isVideo);
+                          const cStatus = msg.callStatus || 'ENDED';
+                          const talkSec = msg.callDurationSec ?? 0;
+                          const ringSec = msg.ringDurationSec ?? 0;
+                          const isMissedOrDeclined = cStatus === 'MISSED' || cStatus === 'DECLINED';
+                          const isCanceled = cStatus === 'ENDED' && talkSec === 0;
+                          const callTitle =
+                            cStatus === 'MISSED'
+                              ? `Missed ${isVideoCall ? 'video' : 'voice'} call`
+                              : cStatus === 'DECLINED'
+                              ? `${isVideoCall ? 'Video' : 'Voice'} call declined`
+                              : talkSec > 0
+                              ? `${isVideoCall ? 'Video' : 'Voice'} call`
+                              : `${isVideoCall ? 'Video' : 'Voice'} call canceled`;
+                          const callDetail =
+                            cStatus === 'MISSED'
+                              ? ringSec > 0
+                                ? `No answer • ${formatCallDurationShort(ringSec)}`
+                                : 'No answer'
+                              : cStatus === 'DECLINED'
+                              ? ringSec > 0
+                                ? `Declined after ${formatCallDurationShort(ringSec)}`
+                                : 'Call declined'
+                              : talkSec > 0
+                              ? `Talked ${formatCallDurationShort(talkSec)}`
+                              : ringSec > 0
+                              ? `Cut after ${formatCallDurationShort(ringSec)}`
+                              : 'Canceled';
+
+                          return (
+                            <div className="flex items-center gap-3 min-w-[205px] max-w-[270px]">
+                              <div
+                                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                                  isMine
+                                    ? isMissedOrDeclined
+                                      ? 'bg-red-500/30 text-white'
+                                      : 'bg-white/20 text-white'
+                                    : isMissedOrDeclined
+                                    ? 'bg-red-500/15 text-red-500'
+                                    : 'bg-[#1E6FFF]/12 text-[#1E6FFF]'
+                                }`}
+                              >
+                                {isMissedOrDeclined ? (
+                                  <PhoneMissed size={17} />
+                                ) : isCanceled ? (
+                                  <PhoneOff size={17} />
+                                ) : isVideoCall ? (
+                                  <Video size={17} />
+                                ) : (
+                                  <Phone size={17} />
+                                )}
+                              </div>
+                              <div className="flex-1 min-w-0">
+                                <div className="text-xs font-bold leading-snug">{callTitle}</div>
+                                <div
+                                  className={`text-[11px] leading-tight mt-0.5 ${
+                                    isMine
+                                      ? 'text-white/85'
+                                      : isMissedOrDeclined
+                                      ? 'text-red-500 font-medium'
+                                      : 'text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  {callDetail}
+                                </div>
+                              </div>
+                              {!isGroup && peerUser && !isPendingRequest && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onStartCall(peerUser, chatId, isVideoCall);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition active:scale-95 ${
+                                    isMine
+                                      ? 'bg-white/22 hover:bg-white/32 text-white'
+                                      : 'bg-[#1E6FFF] hover:bg-[#1558D6] text-white'
+                                  }`}
+                                >
+                                  Call
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()
                       ) : (
                         <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
                           {msg.text}
@@ -1235,20 +1424,44 @@ export const ChatDetailPane: React.FC<{
         </div>
       </footer>
 
-      {/* Image Lightbox */}
+      {/* Image Lightbox / Fullscreen Viewer */}
       {lightboxImg && (
         <div
           onClick={() => setLightboxImg(null)}
-          className="fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-liquid-fade"
         >
+          <div className="absolute top-4 right-4 flex items-center gap-3 z-10">
+            <a
+              href={
+                lightboxImg.startsWith('http') || lightboxImg.startsWith('data:')
+                  ? lightboxImg
+                  : `data:image/jpeg;base64,${lightboxImg}`
+              }
+              download={`connectro_photo_${Date.now()}.jpg`}
+              onClick={(e) => e.stopPropagation()}
+              className="px-4 py-2 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white text-xs font-bold shadow-lg flex items-center gap-2 cursor-pointer transition"
+            >
+              <span>Download / Save</span>
+            </a>
+            <button
+              type="button"
+              onClick={() => setLightboxImg(null)}
+              className="w-10 h-10 rounded-full liquid-glass-icon bg-white/20 text-white flex items-center justify-center cursor-pointer shadow-lg"
+              title="Close"
+              aria-label="Close viewer"
+            >
+              <X size={20} />
+            </button>
+          </div>
           <img
             src={
               lightboxImg.startsWith('http') || lightboxImg.startsWith('data:')
                 ? lightboxImg
                 : `data:image/jpeg;base64,${lightboxImg}`
             }
-            alt="Full photo"
-            className="max-w-full max-h-[90vh] rounded-2xl object-contain"
+            alt="Full resolution photo"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[85vh] rounded-2xl object-contain shadow-2xl"
           />
         </div>
       )}
@@ -1289,6 +1502,61 @@ export const ChatDetailPane: React.FC<{
                   </button>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-Chat Call History Modal */}
+      {showCallHistory && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4 animate-liquid-fade"
+          onClick={() => setShowCallHistory(false)}
+        >
+          <div
+            className="w-full max-w-md max-h-[82vh] flex flex-col liquid-glass-strong rounded-3xl p-5 shadow-2xl space-y-3 animate-liquid-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <History size={18} className="text-[#1E6FFF] shrink-0" />
+                <div className="min-w-0">
+                  <h3 className="font-bold text-base truncate">
+                    {headerTitle ? `Calls with ${headerTitle}` : 'Call History'}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCallHistory(false)}
+                className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="overflow-y-auto pr-1">
+              <CallHistoryList
+                calls={callHistory.filter(
+                  (c) =>
+                    c.chatId === chatId ||
+                    (!isGroup && Boolean(peerUid) && c.memberUids.includes(peerUid))
+                )}
+                currentUid={currentUser.uid}
+                usersCache={usersCache}
+                filter={chatCallFilter}
+                onChangeFilter={setChatCallFilter}
+                onStartCall={
+                  !isPendingRequest
+                    ? (target, cId, isVideo) => {
+                        setShowCallHistory(false);
+                        onStartCall(target, cId || chatId, isVideo);
+                      }
+                    : undefined
+                }
+                emptyHint="No audio or video calls recorded in this conversation yet."
+              />
             </div>
           </div>
         </div>
@@ -1421,6 +1689,24 @@ export const ChatDetailPane: React.FC<{
                     </span>
                     <span>Copy</span>
                   </button>
+                )}
+
+                {selectedMsgActions.type === 'IMAGE' && !selectedMsgActions.deleted && (
+                  <a
+                    href={
+                      selectedMsgActions.mediaData.startsWith('http') || selectedMsgActions.mediaData.startsWith('data:')
+                        ? selectedMsgActions.mediaData
+                        : `data:image/jpeg;base64,${selectedMsgActions.mediaData}`
+                    }
+                    download={`connectro_photo_${Date.now()}.jpg`}
+                    onClick={() => setSelectedMsgActions(null)}
+                    className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                  >
+                    <span className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500/25 flex items-center justify-center transition">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    </span>
+                    <span>Save</span>
+                  </a>
                 )}
               </div>
             )}

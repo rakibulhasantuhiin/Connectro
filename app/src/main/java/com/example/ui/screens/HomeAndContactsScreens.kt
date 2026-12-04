@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,15 +30,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -58,21 +66,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.calls.ConnectroCallManager
 import com.example.data.NetworkStatus
 import com.example.model.Chat
 import com.example.model.ChatType
@@ -80,6 +94,8 @@ import com.example.model.Story
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.components.AvatarView
+import com.example.ui.components.CallHistoryFilter
+import com.example.ui.components.CallHistorySection
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LiquidGlassIconButton
@@ -88,6 +104,9 @@ import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatTimestamp
 import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
+import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.CyanPulse
+import com.example.ui.theme.OnlineGreen
 import com.example.viewmodel.ChatListViewModel
 import com.example.viewmodel.SocialViewModel
 
@@ -553,6 +572,25 @@ private fun ChatListRow(
                     }
                     Spacer(Modifier.height(4.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!isTyping && !isIncomingRequest && !isOutgoingRequest && chat.lastMessageType == "CALL") {
+                            Icon(
+                                imageVector = if (chat.lastMessageText.contains("video", ignoreCase = true)) {
+                                    Icons.Filled.Videocam
+                                } else {
+                                    Icons.Filled.Call
+                                },
+                                contentDescription = null,
+                                tint = if (chat.lastMessageText.contains("Missed", ignoreCase = true) ||
+                                    chat.lastMessageText.contains("Declined", ignoreCase = true)
+                                ) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                        }
                         Text(
                             text = when {
                                 isTyping -> "typing..."
@@ -565,6 +603,10 @@ private fun ChatListRow(
                             color = when {
                                 isTyping -> MaterialTheme.colorScheme.primary
                                 isIncomingRequest -> MaterialTheme.colorScheme.primary
+                                chat.lastMessageType == "CALL" &&
+                                    (chat.lastMessageText.contains("Missed", ignoreCase = true) ||
+                                        chat.lastMessageText.contains("Declined", ignoreCase = true)) ->
+                                    MaterialTheme.colorScheme.error
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             fontWeight = if (unreadCount > 0L || isIncomingRequest) FontWeight.SemiBold else FontWeight.Normal,
@@ -640,18 +682,72 @@ private fun resolveChatTitle(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ContactsSearchScreen(
+    currentUser: UserProfile,
     socialViewModel: SocialViewModel,
     chatListViewModel: ChatListViewModel,
     onOpenUserProfile: (String) -> Unit,
     onOpenChat: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val searchResults by socialViewModel.searchResults.collectAsStateWithLifecycle()
+    val callHistory by chatListViewModel.callHistory.collectAsStateWithLifecycle()
+    val peerProfiles by chatListViewModel.peerProfiles.collectAsStateWithLifecycle()
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Contacts & People, 1 = Call History
+    var callHistoryFilter by rememberSaveable { mutableStateOf(CallHistoryFilter.ALL) }
     var query by remember { mutableStateOf("") }
     var showGroupDialog by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    var pendingCallRequest by remember { mutableStateOf<Triple<UserProfile, String, Boolean>?>(null) }
+
+    val callPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val pending = pendingCallRequest
+        pendingCallRequest = null
+        val micGranted = perms[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && pending != null) {
+            ConnectroCallManager.startOutgoingCall(
+                context = context,
+                currentUser = currentUser,
+                targetUser = pending.first,
+                chatId = pending.second,
+                isVideo = pending.third
+            )
+        } else if (!micGranted && pending != null) {
+            actionError = "Microphone permission is required to place calls."
+        }
+    }
+
+    val launchCallWithPermissions: (UserProfile, String, Boolean) -> Unit = { target, chatIdArg, isVideo ->
+        actionError = null
+        val hasMic = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCam = !isVideo || ContextCompat.checkSelfPermission(
+            context, Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMic && hasCam) {
+            ConnectroCallManager.startOutgoingCall(
+                context = context,
+                currentUser = currentUser,
+                targetUser = target,
+                chatId = chatIdArg,
+                isVideo = isVideo
+            )
+        } else {
+            pendingCallRequest = Triple(target, chatIdArg, isVideo)
+            val perms = if (isVideo) {
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+            } else {
+                arrayOf(Manifest.permission.RECORD_AUDIO)
+            }
+            callPermissionsLauncher.launch(perms)
+        }
+    }
 
     LaunchedEffect(Unit) {
-        socialViewModel.searchUsers(query)
+        socialViewModel.refreshDiscoverableUsers(force = true)
     }
 
     Scaffold(
@@ -659,36 +755,115 @@ fun ContactsSearchScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Text(
-                        text = "Contacts & People",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    LiquidGlassIconButton(
-                        onClick = { showGroupDialog = true },
-                        size = 42.dp,
-                        accentTint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.testTag("create_group_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            Icons.Filled.GroupAdd,
-                            contentDescription = "Create group chat",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "People",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val peopleCount = (searchResults as? UiState.Success)?.data?.size
+                            Text(
+                                text = if (selectedTab == 0) {
+                                    if (peopleCount != null) "$peopleCount users on Connectro" else "Discover all people"
+                                } else {
+                                    "${callHistory.size} recorded call${if (callHistory.size == 1) "" else "s"}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (selectedTab == 0) {
+                            LiquidGlassIconButton(
+                                onClick = { showGroupDialog = true },
+                                size = 42.dp,
+                                accentTint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("create_group_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.GroupAdd,
+                                    contentDescription = "Create group chat",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2-Tab Liquid Glass Segmented Switcher: Contacts & People | Call History
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(RoundedCornerShape(20.dp), elevationAlpha = 0.88f)
+                        .padding(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val tabs = listOf(
+                            Triple(0, "Contacts & People", Icons.Filled.People),
+                            Triple(1, "Call History", Icons.Filled.History)
                         )
+                        tabs.forEach { (idx, label, icon) ->
+                            val selected = selectedTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.background(
+                                                Brush.linearGradient(listOf(CobaltPrimary, CyanPulse))
+                                            )
+                                        } else {
+                                            Modifier.background(Color.Transparent)
+                                        }
+                                    )
+                                    .clickable { selectedTab = idx }
+                                    .padding(vertical = 10.dp, horizontal = 8.dp)
+                                    .testTag(if (idx == 0) "people_tab_contacts" else "people_tab_call_history"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = null,
+                                        tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -700,115 +875,151 @@ fun ContactsSearchScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 14.dp, vertical = 4.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .liquidGlass(RoundedCornerShape(20.dp), elevationAlpha = 0.85f)
-            ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = {
-                        query = it
-                        socialViewModel.searchUsers(it)
-                    },
-                    placeholder = { Text("Search name, @username, or UID") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(20.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent
-                    ),
+            if (actionError != null) {
+                ErrorBanner(message = actionError!!)
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (selectedTab == 0) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("contacts_search_input")
-                )
-            }
+                        .liquidGlass(RoundedCornerShape(20.dp), elevationAlpha = 0.85f)
+                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            socialViewModel.searchUsers(it)
+                        },
+                        placeholder = { Text("Search name, @username, or UID") },
+                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(20.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("contacts_search_input")
+                    )
+                }
 
-            if (actionError != null) {
                 Spacer(Modifier.height(10.dp))
-                ErrorBanner(message = actionError!!)
-            }
 
-            Spacer(Modifier.height(12.dp))
-
-            when (val state = searchResults) {
-                is UiState.Loading -> LoadingView("Finding users...")
-                is UiState.Error -> ErrorBanner(state.message, onRetry = { socialViewModel.searchUsers(query) })
-                is UiState.Success -> {
-                    if (state.data.isEmpty()) {
-                        EmptyStateView(
-                            title = "No matching users",
-                            subtitle = "Try another display name, @username, or user ID."
-                        )
-                    } else {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 84.dp)
-                        ) {
-                            items(state.data, key = { it.uid }) { person ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
-                                        .clickable { onOpenUserProfile(person.uid) }
-                                        .testTag("contact_row_${person.uid}")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                when (val state = searchResults) {
+                    is UiState.Loading -> LoadingView("Loading contacts...")
+                    is UiState.Error -> ErrorBanner(state.message, onRetry = { socialViewModel.refreshDiscoverableUsers(force = true) })
+                    is UiState.Success -> {
+                        if (state.data.isEmpty()) {
+                            EmptyStateView(
+                                title = "No matching users",
+                                subtitle = "Try another display name, @username, or user ID."
+                            )
+                        } else {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(bottom = 84.dp)
+                            ) {
+                                items(state.data, key = { it.uid }) { person ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
+                                            .clickable { onOpenUserProfile(person.uid) }
+                                            .testTag("contact_row_${person.uid}")
                                     ) {
-                                        AvatarView(
-                                            avatarData = person.avatarData,
-                                            displayName = person.displayName,
-                                            size = 48.dp,
-                                            isOnline = !person.isPrivateAccount() && person.isActuallyOnline()
-                                        )
-                                        Spacer(Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            NameWithBadge(
-                                                name = person.displayName,
-                                                verified = person.verified
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            AvatarView(
+                                                avatarData = person.avatarData,
+                                                displayName = person.displayName,
+                                                size = 46.dp,
+                                                isOnline = !person.isPrivateAccount() && person.isActuallyOnline()
                                             )
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text(
-                                                    text = "@${person.username}",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            Spacer(Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                NameWithBadge(
+                                                    name = person.displayName,
+                                                    verified = person.verified,
+                                                    maxLines = 1
                                                 )
-                                                if (person.isPrivateAccount()) {
-                                                    Spacer(Modifier.width(6.dp))
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = "@${person.username}",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (person.isPrivateAccount()) {
+                                                        Spacer(Modifier.width(6.dp))
+                                                        Icon(
+                                                            Icons.Filled.Lock,
+                                                            contentDescription = "Private account",
+                                                            modifier = Modifier.size(13.dp),
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.width(6.dp))
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                LiquidGlassIconButton(
+                                                    onClick = { launchCallWithPermissions(person, "", false) },
+                                                    size = 38.dp,
+                                                    accentTint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("contact_voice_call_${person.uid}")
+                                                ) {
                                                     Icon(
-                                                        Icons.Filled.Lock,
-                                                        contentDescription = "Private account",
-                                                        modifier = Modifier.size(13.dp),
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        imageVector = Icons.Filled.Call,
+                                                        contentDescription = "Voice call ${person.displayName}",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                LiquidGlassIconButton(
+                                                    onClick = { launchCallWithPermissions(person, "", true) },
+                                                    size = 38.dp,
+                                                    accentTint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("contact_video_call_${person.uid}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Videocam,
+                                                        contentDescription = "Video call ${person.displayName}",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                LiquidGlassIconButton(
+                                                    onClick = {
+                                                        chatListViewModel.startDirectChat(person.uid) { res ->
+                                                            res.onSuccess(onOpenChat)
+                                                                .onFailure { actionError = it.message }
+                                                        }
+                                                    },
+                                                    size = 38.dp,
+                                                    accentTint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("contact_message_${person.uid}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                                                        contentDescription = if (person.isPrivateAccount()) {
+                                                            "Send message request to ${person.displayName}"
+                                                        } else {
+                                                            "Message ${person.displayName}"
+                                                        },
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        LiquidGlassIconButton(
-                                            onClick = {
-                                                chatListViewModel.startDirectChat(person.uid) { res ->
-                                                    res.onSuccess(onOpenChat)
-                                                        .onFailure { actionError = it.message }
-                                                }
-                                            },
-                                            size = 44.dp,
-                                            accentTint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.testTag("contact_message_${person.uid}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.Chat,
-                                                contentDescription = if (person.isPrivateAccount()) {
-                                                    "Send message request to ${person.displayName}"
-                                                } else {
-                                                    "Message ${person.displayName}"
-                                                },
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
                                         }
                                     }
                                 }
@@ -816,6 +1027,34 @@ fun ContactsSearchScreen(
                         }
                     }
                 }
+            } else {
+                val mergedProfiles = remember(peerProfiles, searchResults) {
+                    val discoveredMap = ((searchResults as? UiState.Success)?.data ?: emptyList()).associateBy { it.uid }
+                    discoveredMap + peerProfiles
+                }
+                CallHistorySection(
+                    calls = callHistory,
+                    currentUid = currentUser.uid,
+                    profiles = mergedProfiles,
+                    selectedFilter = callHistoryFilter,
+                    onSelectFilter = { callHistoryFilter = it },
+                    onStartCall = { target, cid, isVideo ->
+                        launchCallWithPermissions(target, cid, isVideo)
+                    },
+                    onOpenChat = { peerUid, existingChatId ->
+                        if (existingChatId.isNotBlank()) {
+                            onOpenChat(existingChatId)
+                        } else {
+                            chatListViewModel.startDirectChat(peerUid) { res ->
+                                res.onSuccess(onOpenChat)
+                                    .onFailure { actionError = it.message }
+                            }
+                        }
+                    },
+                    emptyTitle = "No call history yet",
+                    emptySubtitle = "Your outgoing, incoming, and missed audio & video calls will show up here.",
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

@@ -35,6 +35,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -67,6 +70,8 @@ import com.example.ui.theme.GlassSurfaceLight
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.VerifiedBlue
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -80,7 +85,18 @@ fun AvatarView(
     hasStoryRing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val decodedBitmap = remember(avatarData) { MediaUtils.decodeBase64ToImageBitmap(avatarData) }
+    val decodedBitmap by produceState<ImageBitmap?>(
+        initialValue = MediaUtils.peekBase64ImageBitmap(avatarData),
+        key1 = avatarData
+    ) {
+        if (value == null && avatarData.isNotBlank() &&
+            !avatarData.startsWith("http://") && !avatarData.startsWith("https://")
+        ) {
+            value = withContext(Dispatchers.Default) {
+                MediaUtils.decodeBase64ToImageBitmap(avatarData)
+            }
+        }
+    }
     val initials = remember(displayName) {
         displayName.trim()
             .split(Regex("\\s+"))
@@ -117,10 +133,11 @@ fun AvatarView(
                 ),
             contentAlignment = Alignment.Center
         ) {
+            val resolvedBitmap = decodedBitmap
             when {
-                decodedBitmap != null -> {
+                resolvedBitmap != null -> {
                     Image(
-                        bitmap = decodedBitmap,
+                        bitmap = resolvedBitmap,
                         contentDescription = "$displayName avatar",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
@@ -448,6 +465,32 @@ fun formatStoryTimestamp(ts: Timestamp?): String {
         else -> "${diffMs / 3_600_000L}h ago"
     }
     return "$rel • $clock"
+}
+
+fun formatCallDurationSeconds(sec: Long): String {
+    val safe = sec.coerceAtLeast(0L)
+    val hrs = safe / 3600L
+    val mins = (safe % 3600L) / 60L
+    val rem = safe % 60L
+    return if (hrs > 0L) {
+        String.format(Locale.US, "%dh %02dm %02ds", hrs, mins, rem)
+    } else {
+        String.format(Locale.US, "%d:%02d", mins, rem)
+    }
+}
+
+fun formatCallTimestamp(ts: Timestamp?): String {
+    val date = ts?.toDate() ?: return "Just now"
+    val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    val calNow = java.util.Calendar.getInstance()
+    val calDate = java.util.Calendar.getInstance().apply { time = date }
+    val sameYear = calNow.get(java.util.Calendar.YEAR) == calDate.get(java.util.Calendar.YEAR)
+    val dayDiff = calNow.get(java.util.Calendar.DAY_OF_YEAR) - calDate.get(java.util.Calendar.DAY_OF_YEAR)
+    return when {
+        sameYear && dayDiff == 0 -> "Today, $clock"
+        sameYear && dayDiff == 1 -> "Yesterday, $clock"
+        else -> "${SimpleDateFormat("MMM d", Locale.getDefault()).format(date)}, $clock"
+    }
 }
 
 @Composable

@@ -6,6 +6,10 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.PowerManager
 import android.os.VibrationEffect
@@ -15,6 +19,8 @@ import android.util.Log
 import com.example.MainActivity
 import com.example.data.ChatRepository
 import com.example.data.FirestoreProvider
+import com.example.data.NetworkMonitor
+import com.example.data.ThemePreferences
 import com.example.model.CallStatus
 import com.example.model.UserProfile
 import com.example.model.VoiceCall
@@ -32,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -58,6 +65,8 @@ data class ActiveCallUiState(
     val isMuted: Boolean = false,
     val isSpeakerOn: Boolean = false,
     val isMinimizedInApp: Boolean = false,
+    val startedAtMs: Long = System.currentTimeMillis(),
+    val networkQuality: CallNetworkQuality? = null,
     val errorMessage: String? = null
 )
 
@@ -92,6 +101,18 @@ object ConnectroCallManager {
     private var ringtonePlayer: MediaPlayer? = null
     private var timerJob: Job? = null
     private var ringTimeoutJob: Job? = null
+    private var iceRestartJob: Job? = null
+    private var callNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var lastObservedNetworkHandle: Long? = null
+    @Volatile
+    private var lastIceRestartMs: Long = 0L
+    @Volatile
+    private var lastAppliedOfferSdp: String? = null
+    @Volatile
+    private var lastAppliedAnswerSdp: String? = null
+    @Volatile
+    private var currentHasTurnRelay: Boolean = false
     private val seenCandidateIds = HashSet<String>()
     private val bufferedCandidates = mutableListOf<Triple<String, Int, String>>()
     private val candidateLock = Any()
@@ -155,21 +176,6 @@ object ConnectroCallManager {
         val callId = "call_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(8)}"
         handledCallIds.add(callId)
 
-        val client = WebRtcAudioClient(
-            context = appContext,
-            isVideo = isVideo,
-            onLocalVideoTrack = { track -> _localVideoTrack.value = track },
-            onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
-            onCameraFacingChanged = { isFront ->
-                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
-            },
-            onIceStateMessage = { msg ->
-                _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
-            }
-        )
-        webRtcClient = client
-        _eglContext.value = client.eglContext
-
         _activeCall.value = ActiveCallUiState(
             callId = callId,
             chatId = resolvedChatId,
@@ -184,78 +190,133 @@ object ConnectroCallManager {
             isCameraOn = isVideo,
             isFrontCamera = true,
             isSpeakerOn = isVideo,
-            isMinimizedInApp = false
-        )
-
-        client.createOffer(
-            onIceCandidate = { candidate ->
-                if (!cancelledCallIds.contains(callId)) {
-                    writeIceCandidate(appContext, callId, currentUser.uid, candidate)
-                }
-            },
-            onOfferCreated = { offerSdp ->
-                scope.launch {
-                    if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
-                        return@launch
-                    }
-                    try {
-                        val db = FirestoreProvider.getInstance(appContext)
-                        val payload = mutableMapOf<String, Any>(
-                            "callId" to callId,
-                            "chatId" to resolvedChatId,
-                            "callerUid" to currentUser.uid,
-                            "callerName" to currentUser.displayName.ifBlank { "Connectro User" }.take(80),
-                            "callerUsername" to currentUser.username.take(30),
-                            "callerVerified" to currentUser.verified,
-                            "calleeUid" to targetUser.uid,
-                            "calleeName" to targetUser.displayName.ifBlank { "Connectro User" }.take(80),
-                            "calleeUsername" to targetUser.username.take(30),
-                            "calleeVerified" to targetUser.verified,
-                            "memberUids" to listOf(currentUser.uid, targetUser.uid),
-                            "status" to CallStatus.RINGING.name,
-                            "offerSdp" to offerSdp.take(29_500),
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        if (currentUser.avatarData.isNotBlank()) {
-                            payload["callerAvatar"] = currentUser.avatarData.take(160_000)
-                        }
-                        if (targetUser.avatarData.isNotBlank()) {
-                            payload["calleeAvatar"] = targetUser.avatarData.take(160_000)
-                        }
-                        db.collection("calls").document(callId).set(payload).await()
-                        if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
-                            db.collection("calls").document(callId).update(
-                                mapOf(
-                                    "status" to CallStatus.ENDED.name,
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
-                            return@launch
-                        }
-                        attachSignalingListeners(appContext, callId, currentUser.uid, isIncoming = false)
-                        startRingingTimeout(appContext, callId, isCaller = true)
-                        CallForegroundService.startOngoing(appContext)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to create call doc", e)
-                        _activeCall.value = _activeCall.value?.copy(errorMessage = e.localizedMessage ?: "Call setup failed")
-                        delay(1500L)
-                        cleanupInternal(appContext)
-                    }
-                }
-            },
-            onIceConnected = {
-                markConnected(appContext)
-            },
-            onConnectionClosed = {
-                endCall(appContext)
-            },
-            onError = { msg ->
-                _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
-            }
+            isMinimizedInApp = false,
+            startedAtMs = System.currentTimeMillis()
         )
 
         openCallActivity(appContext)
+
+        scope.launch {
+            if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                return@launch
+            }
+            val db = FirestoreProvider.getInstance(appContext)
+            try {
+                db.enableNetwork()
+            } catch (_: Exception) {}
+
+            val iceConfig = RtcIceServerProvider.resolveIceServers(appContext)
+            currentHasTurnRelay = iceConfig.hasTurnRelay
+            val netStatus = NetworkMonitor.currentStatus(appContext)
+            val lowDataPref = try {
+                ThemePreferences(appContext).lowDataModeFlow.first()
+            } catch (_: Exception) {
+                false
+            }
+            val useLowDataProfile = lowDataPref || netStatus.isCellular || netStatus.isLowBandwidth
+
+            if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                return@launch
+            }
+
+            val client = WebRtcAudioClient(
+                context = appContext,
+                isVideo = isVideo,
+                iceConfig = iceConfig,
+                isLowDataNetwork = useLowDataProfile,
+                onLocalVideoTrack = { track -> _localVideoTrack.value = track },
+                onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
+                onCameraFacingChanged = { isFront ->
+                    _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+                },
+                onIceStateMessage = { msg ->
+                    _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
+                },
+                onIceRestartNeeded = {
+                    requestIceRestart(appContext, callId)
+                },
+                onNetworkQuality = { quality ->
+                    val cur = _activeCall.value
+                    if (cur?.callId == callId) {
+                        _activeCall.value = cur.copy(networkQuality = quality)
+                    }
+                }
+            )
+            webRtcClient = client
+            _eglContext.value = client.eglContext
+            registerCallNetworkWatcher(appContext, callId)
+
+            client.createOffer(
+                onIceCandidate = { candidate ->
+                    if (!cancelledCallIds.contains(callId)) {
+                        writeIceCandidate(appContext, callId, currentUser.uid, candidate)
+                    }
+                },
+                onOfferCreated = { offerSdp ->
+                    scope.launch {
+                        if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                            return@launch
+                        }
+                        try {
+                            val trimmedOffer = offerSdp.take(29_500)
+                            lastAppliedOfferSdp = trimmedOffer
+                            val payload = mutableMapOf<String, Any>(
+                                "callId" to callId,
+                                "chatId" to resolvedChatId,
+                                "callerUid" to currentUser.uid,
+                                "callerName" to currentUser.displayName.ifBlank { "Connectro User" }.take(80),
+                                "callerUsername" to currentUser.username.take(30),
+                                "callerVerified" to currentUser.verified,
+                                "calleeUid" to targetUser.uid,
+                                "calleeName" to targetUser.displayName.ifBlank { "Connectro User" }.take(80),
+                                "calleeUsername" to targetUser.username.take(30),
+                                "calleeVerified" to targetUser.verified,
+                                "memberUids" to listOf(currentUser.uid, targetUser.uid),
+                                "isVideo" to isVideo,
+                                "status" to CallStatus.RINGING.name,
+                                "offerSdp" to trimmedOffer,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            if (currentUser.avatarData.isNotBlank()) {
+                                payload["callerAvatar"] = currentUser.avatarData.take(160_000)
+                            }
+                            if (targetUser.avatarData.isNotBlank()) {
+                                payload["calleeAvatar"] = targetUser.avatarData.take(160_000)
+                            }
+                            db.collection("calls").document(callId).set(payload).await()
+                            if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                                db.collection("calls").document(callId).update(
+                                    mapOf(
+                                        "status" to CallStatus.ENDED.name,
+                                        "durationSec" to 0L,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                                return@launch
+                            }
+                            attachSignalingListeners(appContext, callId, currentUser.uid, isIncoming = false)
+                            startRingingTimeout(appContext, callId, isCaller = true)
+                            CallForegroundService.startOngoing(appContext)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed to create call doc", e)
+                            _activeCall.value = _activeCall.value?.copy(errorMessage = e.localizedMessage ?: "Call setup failed")
+                            delay(1500L)
+                            cleanupInternal(appContext)
+                        }
+                    }
+                },
+                onIceConnected = {
+                    markConnected(appContext)
+                },
+                onConnectionClosed = {
+                    endCall(appContext)
+                },
+                onError = { msg ->
+                    _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
+                }
+            )
+        }
     }
 
     fun onIncomingCallReceived(context: Context, call: VoiceCall, currentUserId: String) {
@@ -297,7 +358,8 @@ object ConnectroCallManager {
             isFrontCamera = true,
             isSpeakerOn = isVideo,
             offerSdp = call.offerSdp,
-            isMinimizedInApp = showBannerOnlyInApp
+            isMinimizedInApp = showBannerOnlyInApp,
+            startedAtMs = createdMs
         )
 
         attachSignalingListeners(appContext, call.callId, currentUserId, isIncoming = true)
@@ -359,74 +421,112 @@ object ConnectroCallManager {
         ringTimeoutJob?.cancel()
         ringTimeoutJob = null
 
-        val client = WebRtcAudioClient(
-            context = appContext,
-            isVideo = state.isVideo,
-            onLocalVideoTrack = { track -> _localVideoTrack.value = track },
-            onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
-            onCameraFacingChanged = { isFront ->
-                _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
-            },
-            onIceStateMessage = { msg ->
-                _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
-            }
-        )
-        webRtcClient = client
-        _eglContext.value = client.eglContext
-
         _activeCall.value = state.copy(
             status = CallStatus.ACCEPTED,
             isMinimizedInApp = false,
             errorMessage = null
         )
 
-        client.acceptOffer(
-            offerSdp = state.offerSdp,
-            onIceCandidate = { candidate ->
-                if (!cancelledCallIds.contains(state.callId)) {
-                    writeIceCandidate(appContext, state.callId, myUid, candidate)
-                }
-            },
-            onAnswerCreated = { answerSdp ->
-                scope.launch {
-                    if (cancelledCallIds.contains(state.callId) || _activeCall.value?.callId != state.callId) {
-                        return@launch
-                    }
-                    try {
-                        val db = FirestoreProvider.getInstance(appContext)
-                        db.collection("calls").document(state.callId).update(
-                            mapOf(
-                                "status" to CallStatus.ACCEPTED.name,
-                                "answerSdp" to answerSdp.take(29_500),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        ).await()
-                        CallForegroundService.startOngoing(appContext)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to publish answer SDP", e)
-                        _activeCall.value = _activeCall.value?.copy(errorMessage = e.localizedMessage)
-                    }
-                }
-            },
-            onIceConnected = {
-                markConnected(appContext)
-            },
-            onConnectionClosed = {
-                endCall(appContext)
-            },
-            onError = { err ->
-                _activeCall.value = _activeCall.value?.copy(errorMessage = err)
+        scope.launch {
+            if (cancelledCallIds.contains(state.callId) || _activeCall.value?.callId != state.callId) {
+                return@launch
             }
-        )
+            val db = FirestoreProvider.getInstance(appContext)
+            try {
+                db.enableNetwork()
+            } catch (_: Exception) {}
 
-        // Flush any ICE candidates received from caller while phone was ringing!
-        val earlyCandidates = synchronized(candidateLock) {
-            val copy = bufferedCandidates.toList()
-            bufferedCandidates.clear()
-            copy
-        }
-        for ((sdpMid, mLine, cand) in earlyCandidates) {
-            client.addRemoteIceCandidate(sdpMid, mLine, cand)
+            val iceConfig = RtcIceServerProvider.resolveIceServers(appContext)
+            currentHasTurnRelay = iceConfig.hasTurnRelay
+            val netStatus = NetworkMonitor.currentStatus(appContext)
+            val lowDataPref = try {
+                ThemePreferences(appContext).lowDataModeFlow.first()
+            } catch (_: Exception) {
+                false
+            }
+            val useLowDataProfile = lowDataPref || netStatus.isCellular || netStatus.isLowBandwidth
+
+            if (cancelledCallIds.contains(state.callId) || _activeCall.value?.callId != state.callId) {
+                return@launch
+            }
+
+            val client = WebRtcAudioClient(
+                context = appContext,
+                isVideo = state.isVideo,
+                iceConfig = iceConfig,
+                isLowDataNetwork = useLowDataProfile,
+                onLocalVideoTrack = { track -> _localVideoTrack.value = track },
+                onRemoteVideoTrack = { track -> _remoteVideoTrack.value = track },
+                onCameraFacingChanged = { isFront ->
+                    _activeCall.value = _activeCall.value?.copy(isFrontCamera = isFront)
+                },
+                onIceStateMessage = { msg ->
+                    _activeCall.value = _activeCall.value?.copy(errorMessage = msg)
+                },
+                onIceRestartNeeded = {
+                    requestIceRestart(appContext, state.callId)
+                },
+                onNetworkQuality = { quality ->
+                    val cur = _activeCall.value
+                    if (cur?.callId == state.callId) {
+                        _activeCall.value = cur.copy(networkQuality = quality)
+                    }
+                }
+            )
+            webRtcClient = client
+            _eglContext.value = client.eglContext
+            lastAppliedOfferSdp = state.offerSdp
+            registerCallNetworkWatcher(appContext, state.callId)
+
+            client.acceptOffer(
+                offerSdp = state.offerSdp,
+                onIceCandidate = { candidate ->
+                    if (!cancelledCallIds.contains(state.callId)) {
+                        writeIceCandidate(appContext, state.callId, myUid, candidate)
+                    }
+                },
+                onAnswerCreated = { answerSdp ->
+                    scope.launch {
+                        if (cancelledCallIds.contains(state.callId) || _activeCall.value?.callId != state.callId) {
+                            return@launch
+                        }
+                        try {
+                            val trimmedAnswer = answerSdp.take(29_500)
+                            lastAppliedAnswerSdp = trimmedAnswer
+                            db.collection("calls").document(state.callId).update(
+                                mapOf(
+                                    "status" to CallStatus.ACCEPTED.name,
+                                    "answerSdp" to trimmedAnswer,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                            CallForegroundService.startOngoing(appContext)
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed to publish answer SDP", e)
+                            _activeCall.value = _activeCall.value?.copy(errorMessage = e.localizedMessage)
+                        }
+                    }
+                },
+                onIceConnected = {
+                    markConnected(appContext)
+                },
+                onConnectionClosed = {
+                    endCall(appContext)
+                },
+                onError = { err ->
+                    _activeCall.value = _activeCall.value?.copy(errorMessage = err)
+                }
+            )
+
+            // Flush any ICE candidates received from caller while phone was ringing!
+            val earlyCandidates = synchronized(candidateLock) {
+                val copy = bufferedCandidates.toList()
+                bufferedCandidates.clear()
+                copy
+            }
+            for ((sdpMid, mLine, cand) in earlyCandidates) {
+                client.addRemoteIceCandidate(sdpMid, mLine, cand)
+            }
         }
     }
 
@@ -435,10 +535,13 @@ object ConnectroCallManager {
         val appContext = context.applicationContext
         if (state != null) {
             cancelledCallIds.add(state.callId)
+            val ringSec = ((System.currentTimeMillis() - extractCallStartMs(state.callId, state.startedAtMs)) / 1000L)
+                .coerceIn(0L, 3_600L)
+            logTerminalCallToInbox(appContext, state, CallStatus.DECLINED, 0L, ringSec)
         }
         cleanupInternal(appContext)
         if (state != null) {
-            pushTerminalCallStatus(appContext, state.callId, CallStatus.DECLINED.name)
+            pushTerminalCallStatus(appContext, state.callId, CallStatus.DECLINED.name, 0L)
         }
     }
 
@@ -447,20 +550,57 @@ object ConnectroCallManager {
         val appContext = context.applicationContext
         cancelledCallIds.add(state.callId)
         val finalStatus = if (state.status == CallStatus.RINGING && state.isIncoming) {
-            CallStatus.DECLINED.name
+            CallStatus.DECLINED
         } else {
-            CallStatus.ENDED.name
+            CallStatus.ENDED
         }
+        val durationSec = state.connectedAtMs?.let { connectedMs ->
+            ((System.currentTimeMillis() - connectedMs) / 1000L).coerceIn(0L, 86_400L)
+        } ?: 0L
+        val ringSec = if (state.connectedAtMs == null) {
+            ((System.currentTimeMillis() - extractCallStartMs(state.callId, state.startedAtMs)) / 1000L)
+                .coerceIn(0L, 3_600L)
+        } else {
+            0L
+        }
+        logTerminalCallToInbox(appContext, state, finalStatus, durationSec, ringSec)
         // Immediately close UI, ringtone, service & clear active call so hanging up NEVER lags or freezes!
         cleanupInternal(appContext)
-        pushTerminalCallStatus(appContext, state.callId, finalStatus)
+        pushTerminalCallStatus(appContext, state.callId, finalStatus.name, durationSec)
     }
 
-    private fun pushTerminalCallStatus(appContext: Context, callId: String, finalStatus: String) {
+    private fun extractCallStartMs(callId: String, fallback: Long): Long {
+        return callId.split("_").getOrNull(1)?.toLongOrNull() ?: fallback
+    }
+
+    private fun logTerminalCallToInbox(
+        appContext: Context,
+        state: ActiveCallUiState,
+        finalStatus: CallStatus,
+        durationSec: Long,
+        ringDurationSec: Long
+    ) {
+        scope.launch {
+            try {
+                ChatRepository(appContext).logCallToInbox(
+                    callId = state.callId,
+                    chatId = state.chatId,
+                    peerUid = state.peerUid,
+                    isVideo = state.isVideo,
+                    callStatus = finalStatus,
+                    callDurationSec = durationSec,
+                    ringDurationSec = ringDurationSec
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun pushTerminalCallStatus(appContext: Context, callId: String, finalStatus: String, durationSec: Long) {
         scope.launch {
             val ref = FirestoreProvider.getInstance(appContext).collection("calls").document(callId)
             val updateMap = mapOf(
                 "status" to finalStatus,
+                "durationSec" to durationSec,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             try {
@@ -573,7 +713,8 @@ object ConnectroCallManager {
                             cleanupInternal(appContext)
                             return@addSnapshotListener
                         }
-                        if (!isIncoming && call.answerSdp.isNotBlank()) {
+                        if (!isIncoming && call.answerSdp.isNotBlank() && call.answerSdp != lastAppliedAnswerSdp) {
+                            lastAppliedAnswerSdp = call.answerSdp
                             stopRingtoneAndVibration(appContext)
                             ringTimeoutJob?.cancel()
                             if (cur != null && cur.status == CallStatus.RINGING) {
@@ -582,6 +723,34 @@ object ConnectroCallManager {
                             webRtcClient?.setRemoteAnswer(call.answerSdp) { errMsg ->
                                 _activeCall.value = _activeCall.value?.copy(errorMessage = errMsg)
                             }
+                        } else if (isIncoming && call.offerSdp.isNotBlank() && call.offerSdp != lastAppliedOfferSdp && webRtcClient != null) {
+                            // Caller sent an ICE-restart offer after network switch/drop -> renegotiate answer
+                            lastAppliedOfferSdp = call.offerSdp
+                            webRtcClient?.handleRemoteIceRestartOffer(
+                                offerSdp = call.offerSdp,
+                                onAnswerCreated = { newAnswerSdp ->
+                                    scope.launch {
+                                        if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                                            return@launch
+                                        }
+                                        try {
+                                            val trimmed = newAnswerSdp.take(29_500)
+                                            lastAppliedAnswerSdp = trimmed
+                                            db.collection("calls").document(callId).update(
+                                                mapOf(
+                                                    "answerSdp" to trimmed,
+                                                    "updatedAt" to FieldValue.serverTimestamp()
+                                                )
+                                            ).await()
+                                        } catch (e: Exception) {
+                                            Log.w(TAG, "Failed to publish ICE restart answer", e)
+                                        }
+                                    }
+                                },
+                                onError = { errMsg ->
+                                    _activeCall.value = _activeCall.value?.copy(errorMessage = errMsg)
+                                }
+                            )
                         }
                     }
                     CallStatus.DECLINED, CallStatus.ENDED, CallStatus.MISSED -> {
@@ -674,12 +843,14 @@ object ConnectroCallManager {
             val cur = _activeCall.value
             if (cur != null && cur.callId == callId && cur.status == CallStatus.RINGING) {
                 if (isCaller) {
+                    logTerminalCallToInbox(appContext, cur, CallStatus.MISSED, 0L, 45L)
                     try {
                         FirestoreProvider.getInstance(appContext)
                             .collection("calls").document(callId)
                             .update(
                                 mapOf(
                                     "status" to CallStatus.MISSED.name,
+                                    "durationSec" to 0L,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             ).await()
@@ -748,7 +919,129 @@ object ConnectroCallManager {
         } catch (_: Exception) {}
     }
 
+    private fun requestIceRestart(appContext: Context, callId: String) {
+        val cur = _activeCall.value ?: return
+        if (cur.callId != callId || cancelledCallIds.contains(callId)) return
+        // Caller-driven renegotiation prevents SDP offer glare when both peers lose/switch networks
+        if (cur.isIncoming || cur.status != CallStatus.ACCEPTED) return
+        val client = webRtcClient ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastIceRestartMs < 4_000L) return
+        lastIceRestartMs = now
+
+        iceRestartJob?.cancel()
+        iceRestartJob = scope.launch {
+            try {
+                FirestoreProvider.getInstance(appContext).enableNetwork()
+            } catch (_: Exception) {}
+            if (!currentHasTurnRelay) {
+                RtcIceServerProvider.invalidateCache()
+            }
+            if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) return@launch
+            client.createIceRestartOffer(
+                onOfferCreated = { newOfferSdp ->
+                    scope.launch {
+                        if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
+                            return@launch
+                        }
+                        try {
+                            val trimmed = newOfferSdp.take(29_500)
+                            lastAppliedOfferSdp = trimmed
+                            FirestoreProvider.getInstance(appContext)
+                                .collection("calls").document(callId)
+                                .update(
+                                    mapOf(
+                                        "offerSdp" to trimmed,
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).await()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to publish ICE restart offer", e)
+                        }
+                    }
+                },
+                onError = { errMsg ->
+                    Log.w(TAG, "ICE restart offer failed: $errMsg")
+                }
+            )
+        }
+    }
+
+    private fun registerCallNetworkWatcher(appContext: Context, callId: String) {
+        unregisterCallNetworkWatcher(appContext)
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        lastObservedNetworkHandle = cm.activeNetwork?.networkHandle
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                handleNetworkSwitch(cm, network, appContext, callId)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    handleNetworkSwitch(cm, network, appContext, callId)
+                }
+            }
+        }
+        callNetworkCallback = cb
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(cb)
+            } else {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, cb)
+            }
+        } catch (_: Exception) {
+            callNetworkCallback = null
+        }
+    }
+
+    private fun handleNetworkSwitch(
+        cm: ConnectivityManager,
+        network: Network,
+        appContext: Context,
+        callId: String
+    ) {
+        val activeHandle = cm.activeNetwork?.networkHandle ?: network.networkHandle
+        val prevHandle = lastObservedNetworkHandle
+        if (prevHandle != null && prevHandle == activeHandle) return
+        lastObservedNetworkHandle = activeHandle
+
+        val cur = _activeCall.value ?: return
+        if (cur.callId != callId || cancelledCallIds.contains(callId)) return
+
+        scope.launch {
+            try {
+                FirestoreProvider.getInstance(appContext).enableNetwork()
+            } catch (_: Exception) {}
+            delay(700L)
+            val latest = _activeCall.value ?: return@launch
+            if (latest.callId == callId && latest.status == CallStatus.ACCEPTED && !latest.isIncoming) {
+                _activeCall.value = latest.copy(errorMessage = "Network switched, reconnecting...")
+                requestIceRestart(appContext, callId)
+            }
+        }
+    }
+
+    private fun unregisterCallNetworkWatcher(appContext: Context) {
+        val cb = callNetworkCallback ?: return
+        callNetworkCallback = null
+        lastObservedNetworkHandle = null
+        try {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {}
+    }
+
     private fun cleanupInternal(appContext: Context) {
+        unregisterCallNetworkWatcher(appContext)
+        iceRestartJob?.cancel()
+        iceRestartJob = null
+        lastIceRestartMs = 0L
+        lastAppliedOfferSdp = null
+        lastAppliedAnswerSdp = null
+        currentHasTurnRelay = false
         ringTimeoutJob?.cancel()
         ringTimeoutJob = null
         timerJob?.cancel()

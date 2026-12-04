@@ -306,6 +306,7 @@ export const ProfileSetupForm: React.FC<{
   const [birthMonth, setBirthMonth] = useState(Math.min(12, Math.max(1, user.birthMonth || 1)));
   const [birthYear, setBirthYear] = useState(String(user.birthYear || 2000));
   const [bio, setBio] = useState(user.bio || '');
+  const [phoneNumber, setPhoneNumber] = useState(user.phoneNumber || '');
   const [privacy, setPrivacy] = useState<AccountPrivacy>(user.accountPrivacy || 'PUBLIC');
   const [avatarData, setAvatarData] = useState(user.avatarData || '');
 
@@ -408,7 +409,8 @@ export const ProfileSetupForm: React.FC<{
         bio,
         avatarData,
         privacy,
-        isBanned: user.banned
+        isBanned: user.banned,
+        phoneNumber
       });
       onSaved();
     } catch (err) {
@@ -549,6 +551,18 @@ export const ProfileSetupForm: React.FC<{
           placeholder="Tell people a little about you..."
           className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm resize-none focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
         />
+      </div>
+
+      <div>
+        <label className="block text-xs font-semibold mb-1.5">Mobile Number (Optional)</label>
+        <input
+          type="tel"
+          value={phoneNumber}
+          onChange={(e) => setPhoneNumber(e.target.value.replace(/[^0-9+]/g, '').slice(0, 30))}
+          placeholder="+8801XXXXXXXXX"
+          className="w-full px-3.5 py-2.5 rounded-xl bg-[var(--bg-surface-variant)]/50 border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
+        />
+        <p className="text-[11px] text-[var(--text-secondary)] mt-1">Add your mobile number to discover friends on Connectro</p>
       </div>
 
       <div>

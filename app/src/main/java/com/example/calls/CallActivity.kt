@@ -80,6 +80,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -784,43 +786,53 @@ private fun FullScreenCallView(
                     .fillMaxWidth()
                     .align(Alignment.TopCenter),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    color = Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
+                Column(
+                    modifier = Modifier.weight(1f, fill = false),
+                    horizontalAlignment = Alignment.Start
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    Surface(
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(22.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                     ) {
-                        if (state.isVideo) {
-                            Icon(
-                                Icons.Filled.Videocam,
-                                contentDescription = null,
-                                tint = CyanPulse,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            text = if (state.isVideo) {
-                                if (hasRemoteVideo && state.connectedAtMs != null) {
-                                    "${state.peerName} • ${formatCallTimer(durationSec)}"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            if (state.isVideo) {
+                                Icon(
+                                    Icons.Filled.Videocam,
+                                    contentDescription = null,
+                                    tint = CyanPulse,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(
+                                text = if (state.isVideo) {
+                                    if (hasRemoteVideo && state.connectedAtMs != null) {
+                                        "${state.peerName} • ${formatCallTimer(durationSec)}"
+                                    } else {
+                                        "Connectro Full HD Video"
+                                    }
                                 } else {
-                                    "Connectro Full HD Video"
-                                }
-                            } else {
-                                "Connectro HD Voice"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                    "Connectro HD Voice"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (state.networkQuality != null) {
+                        Spacer(Modifier.height(6.dp))
+                        NetworkQualityIndicator(quality = state.networkQuality)
                     }
                 }
+                Spacer(Modifier.width(12.dp))
                 IconButton(
                     onClick = onEnterPip,
                     modifier = Modifier
@@ -1148,6 +1160,99 @@ private fun CallCircleControl(
         }
         Spacer(Modifier.height(6.dp))
         Text(label, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+internal fun NetworkQualityIndicator(
+    quality: CallNetworkQuality?,
+    compact: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    if (quality == null) return
+
+    val (activeBars, label, accentColor) = when (quality.level) {
+        NetworkQualityLevel.EXCELLENT -> Triple(4, "Excellent", Color(0xFF22C55E))
+        NetworkQualityLevel.GOOD -> Triple(3, "Good", Color(0xFF66E8D6))
+        NetworkQualityLevel.FAIR -> Triple(2, "Fair", Color(0xFFF59E0B))
+        NetworkQualityLevel.POOR -> Triple(1, "Poor", Color(0xFFEF4444))
+    }
+
+    val rttText = quality.rttMs?.let { "${it}ms" }
+    val lossText = quality.packetLossPct?.let {
+        if (it < 0.1) "0% loss" else "%.1f%% loss".format(it)
+    }
+    val summary = buildString {
+        append("Connection: ")
+        append(label)
+        if (rttText != null) {
+            append(", Latency: ")
+            append(rttText)
+        }
+        if (lossText != null) {
+            append(", Packet loss: ")
+            append(lossText)
+        }
+    }
+
+    val barHeights = if (compact) {
+        listOf(5.dp, 7.dp, 9.dp, 11.dp)
+    } else {
+        listOf(6.dp, 9.dp, 12.dp, 15.dp)
+    }
+    val barWidth = if (compact) 2.5.dp else 3.dp
+    val barSpacing = if (compact) 2.dp else 2.5.dp
+
+    Surface(
+        color = Color.White.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.26f)),
+        modifier = modifier
+            .testTag("call_network_quality_indicator")
+            .semantics(mergeDescendants = true) { contentDescription = summary }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 10.dp,
+                vertical = if (compact) 3.dp else 5.dp
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(barSpacing)
+            ) {
+                barHeights.forEachIndexed { idx, h ->
+                    val lit = idx < activeBars
+                    Box(
+                        modifier = Modifier
+                            .width(barWidth)
+                            .height(h)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (lit) accentColor else Color.White.copy(alpha = 0.26f))
+                    )
+                }
+            }
+            Spacer(Modifier.width(if (compact) 5.dp else 7.dp))
+            Text(
+                text = if (compact) {
+                    rttText ?: label
+                } else {
+                    buildString {
+                        append(label)
+                        if (rttText != null) append(" • $rttText")
+                        if (quality.packetLossPct != null && (quality.packetLossPct >= 0.1 || rttText == null)) {
+                            append(" • $lossText")
+                        }
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = accentColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 

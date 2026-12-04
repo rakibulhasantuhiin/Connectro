@@ -6,6 +6,7 @@ import com.example.data.VerificationAndAdminRepository
 import com.example.model.AdminDashboardMetrics
 import com.example.model.AdminLog
 import com.example.model.AdminUserRow
+import com.example.model.RtcRelayConfig
 import com.example.model.UiState
 import com.example.model.UserReport
 import com.example.model.VerificationRequest
@@ -35,6 +36,9 @@ class AdminViewModel(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    private val _rtcConfigState = MutableStateFlow<RtcRelayConfig?>(null)
+    val rtcConfigState: StateFlow<RtcRelayConfig?> = _rtcConfigState.asStateFlow()
 
     private var lastUserQuery = ""
 
@@ -149,6 +153,41 @@ class AdminViewModel(
                 onSuccess()
             }.onFailure {
                 _actionMessage.value = it.message ?: "Failed to publish app update"
+            }
+        }
+    }
+
+    fun loadRtcRelayConfig() {
+        viewModelScope.launch {
+            adminRepo.loadRtcRelayConfig()
+                .onSuccess { _rtcConfigState.value = it }
+                .onFailure { _actionMessage.value = it.message ?: "Failed to load TURN relay settings" }
+        }
+    }
+
+    fun saveRtcRelayConfig(
+        meteredDomain: String,
+        meteredApiKey: String,
+        turnUrls: String,
+        turnUsername: String,
+        turnCredential: String,
+        forceRelay: Boolean,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            adminRepo.saveRtcRelayConfig(
+                meteredDomain = meteredDomain,
+                meteredApiKey = meteredApiKey,
+                turnUrls = turnUrls,
+                turnUsername = turnUsername,
+                turnCredential = turnCredential,
+                forceRelay = forceRelay
+            ).onSuccess {
+                _actionMessage.value = "Cross-network TURN relay updated for all devices!"
+                loadRtcRelayConfig()
+                onSuccess()
+            }.onFailure {
+                _actionMessage.value = it.message ?: "Failed to save TURN relay settings"
             }
         }
     }

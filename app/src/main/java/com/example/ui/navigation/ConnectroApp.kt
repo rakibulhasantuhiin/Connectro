@@ -116,6 +116,7 @@ import androidx.navigation.navArgument
 import com.example.BuildConfig
 import com.example.DeepLinkAction
 import com.example.calls.ActiveCallUiState
+import com.example.calls.NetworkQualityIndicator
 import com.example.calls.ConnectroCallManager
 import com.example.calls.formatCallTimer
 import com.example.data.AuthService
@@ -150,6 +151,7 @@ import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AdminReportsScreen
 import com.example.ui.screens.AdminUsersScreen
 import com.example.ui.screens.AdminVerificationsScreen
+import com.example.ui.screens.CallHistoryScreen
 import com.example.ui.screens.ChatDetailScreen
 import com.example.ui.screens.ContactsSearchScreen
 import com.example.ui.screens.CreateStoryScreen
@@ -187,6 +189,7 @@ object ConnectroRoutes {
     const val STORY_VIEWER = "story_viewer"
     const val VERIFICATION = "verification"
     const val SETTINGS = "settings"
+    const val CALL_HISTORY = "call_history"
     const val PRIVACY = "privacy"
     const val ADMIN_DASHBOARD = "admin_dashboard"
     const val ADMIN_USERS = "admin_users"
@@ -790,6 +793,7 @@ private fun ConnectroMainNavHost(
                             popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
                         ) {
                             ContactsSearchScreen(
+                                currentUser = currentUser,
                                 socialViewModel = socialViewModel,
                                 chatListViewModel = chatListViewModel,
                                 onOpenUserProfile = { targetUid ->
@@ -1024,6 +1028,7 @@ private fun ConnectroMainNavHost(
                                 onOpenNotifications = {
                                     navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS)
                                 },
+                                onOpenCallHistory = { navController.navigate(ConnectroRoutes.CALL_HISTORY) },
                                 onOpenAdminPanel = {
                                     if (isAdmin) {
                                         navController.navigate(ConnectroRoutes.ADMIN_DASHBOARD)
@@ -1043,6 +1048,17 @@ private fun ConnectroMainNavHost(
                                         },
                                         onError
                                     )
+                                }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.CALL_HISTORY) {
+                            CallHistoryScreen(
+                                currentUser = currentUser,
+                                chatListViewModel = chatListViewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenChat = { cid ->
+                                    navController.navigate(ConnectroRoutes.chatDetail(cid))
                                 }
                             )
                         }
@@ -1215,19 +1231,25 @@ private fun CompactFloatingCallBanner(
                     textStyle = MaterialTheme.typography.titleSmall,
                     color = Color.White
                 )
-                Text(
-                    text = when {
-                        call.connectedAtMs != null ->
-                            if (call.isVideo) "Video active • ${formatCallTimer(durationSec)}"
-                            else "Voice active • ${formatCallTimer(durationSec)}"
-                        call.isIncoming && call.status == CallStatus.RINGING ->
-                            if (call.isVideo) "Incoming video call • Tap to expand"
-                            else "Incoming voice call • Tap to expand"
-                        else -> if (call.isVideo) "Video calling..." else "Calling..."
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (call.connectedAtMs != null) OnlineGreen else CyanPulse
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = when {
+                            call.connectedAtMs != null ->
+                                if (call.isVideo) "Video active • ${formatCallTimer(durationSec)}"
+                                else "Voice active • ${formatCallTimer(durationSec)}"
+                            call.isIncoming && call.status == CallStatus.RINGING ->
+                                if (call.isVideo) "Incoming video call • Tap to expand"
+                                else "Incoming voice call • Tap to expand"
+                            else -> if (call.isVideo) "Video calling..." else "Calling..."
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (call.connectedAtMs != null) OnlineGreen else CyanPulse
+                    )
+                    NetworkQualityIndicator(quality = call.networkQuality, compact = true)
+                }
             }
             if (call.isIncoming && call.status == CallStatus.RINGING) {
                 LiquidGlassIconButton(

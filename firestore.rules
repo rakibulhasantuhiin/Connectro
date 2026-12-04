@@ -75,7 +75,7 @@ service cloud.firestore {
              data.adminUids[0] is string &&
              data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
              data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
-             data.lastMessageType in ['TEXT', 'VOICE', 'IMAGE', 'FILE', 'NONE'] &&
+             data.lastMessageType in ['TEXT', 'VOICE', 'IMAGE', 'FILE', 'CALL', 'NONE'] &&
              data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
              data.typingUids is list && data.typingUids.size() <= 50 &&
              (data.typingUids.size() == 0 || data.typingUids[0] is string) &&
@@ -103,7 +103,7 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
              data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 50 &&
              data.memberUids[0] is string &&
-             data.type in ['TEXT', 'VOICE', 'IMAGE', 'FILE'] &&
+             data.type in ['TEXT', 'VOICE', 'IMAGE', 'FILE', 'CALL'] &&
              data.text is string && data.text.size() <= 4000 &&
              (!('mediaData' in data) || (data.mediaData is string && data.mediaData.size() <= 820000)) &&
              (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
@@ -113,6 +113,11 @@ service cloud.firestore {
              (!('waveform' in data) || (data.waveform is list && data.waveform.size() <= 80 && (data.waveform.size() == 0 || data.waveform[0] is int))) &&
              (!('replyToMessageId' in data) || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
              (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 300)) &&
+             (!('callId' in data) || (data.callId is string && data.callId.size() <= 128)) &&
+             (!('callStatus' in data) || data.callStatus in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED']) &&
+             (!('isVideo' in data) || data.isVideo is bool) &&
+             (!('callDurationSec' in data) || (data.callDurationSec is int && data.callDurationSec >= 0 && data.callDurationSec <= 86400)) &&
+             (!('ringDurationSec' in data) || (data.ringDurationSec is int && data.ringDurationSec >= 0 && data.ringDurationSec <= 3600)) &&
              data.deliveredTo is list && data.deliveredTo.size() <= 50 &&
              (data.deliveredTo.size() == 0 || data.deliveredTo[0] is string) &&
              data.seenBy is list && data.seenBy.size() <= 50 &&
@@ -278,6 +283,17 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidRtcConfig(data) {
+      return data.meteredDomain is string && data.meteredDomain.size() <= 160 &&
+             data.meteredApiKey is string && data.meteredApiKey.size() <= 256 &&
+             data.turnUrls is string && data.turnUrls.size() <= 1000 &&
+             data.turnUsername is string && data.turnUsername.size() <= 200 &&
+             data.turnCredential is string && data.turnCredential.size() <= 200 &&
+             data.forceRelay is bool &&
+             data.publishedBy is string && data.publishedBy.size() >= 1 && data.publishedBy.size() <= 128 &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     function isValidCall(data) {
       return data.callId is string && data.callId.size() >= 1 && data.callId.size() <= 128 &&
              (!('chatId' in data) || (data.chatId is string && data.chatId.size() <= 128)) &&
@@ -295,6 +311,8 @@ service cloud.firestore {
              data.memberUids is list && data.memberUids.size() == 2 &&
              data.callerUid in data.memberUids &&
              data.calleeUid in data.memberUids &&
+             (!('isVideo' in data) || data.isVideo is bool) &&
+             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400)) &&
              data.status in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED'] &&
              data.offerSdp is string && data.offerSdp.size() >= 1 && data.offerSdp.size() <= 30000 &&
              (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 30000)) &&
@@ -430,7 +448,7 @@ service cloud.firestore {
                          incoming().chatId == chatId &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['chatId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'deliveredTo', 'seenBy', 'deleted', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'mediaData', 'mediaMimeType', 'fileName', 'mediaSizeBytes', 'audioDurationMs', 'waveform', 'replyToMessageId', 'replyToPreview', 'deliveredTo', 'seenBy', 'deleted', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'mediaData', 'mediaMimeType', 'fileName', 'mediaSizeBytes', 'audioDurationMs', 'waveform', 'replyToMessageId', 'replyToPreview', 'callId', 'callStatus', 'isVideo', 'callDurationSec', 'ringDurationSec', 'deliveredTo', 'seenBy', 'deleted', 'createdAt', 'updatedAt']) &&
                          isValidMessage(incoming()) &&
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids;
@@ -695,11 +713,18 @@ service cloud.firestore {
     match /appConfig/{configId} {
       allow get: if isSignedIn() && isValidId(configId);
       allow list: if isAdmin();
-      allow create, update: if isAdmin() && configId == 'latestRelease' &&
-                               incoming().publishedBy == request.auth.uid &&
-                               incoming().keys().hasAll(['versionCode', 'versionName', 'title', 'changelog', 'downloadUrl', 'mandatory', 'publishedBy', 'updatedAt']) &&
-                               incoming().keys().hasOnly(['versionCode', 'versionName', 'title', 'changelog', 'downloadUrl', 'mandatory', 'publishedBy', 'updatedAt']) &&
-                               isValidAppRelease(incoming());
+      allow create, update: if isAdmin() && (
+        (configId == 'latestRelease' &&
+         incoming().publishedBy == request.auth.uid &&
+         incoming().keys().hasAll(['versionCode', 'versionName', 'title', 'changelog', 'downloadUrl', 'mandatory', 'publishedBy', 'updatedAt']) &&
+         incoming().keys().hasOnly(['versionCode', 'versionName', 'title', 'changelog', 'downloadUrl', 'mandatory', 'publishedBy', 'updatedAt']) &&
+         isValidAppRelease(incoming())) ||
+        (configId == 'rtcConfig' &&
+         incoming().publishedBy == request.auth.uid &&
+         incoming().keys().hasAll(['meteredDomain', 'meteredApiKey', 'turnUrls', 'turnUsername', 'turnCredential', 'forceRelay', 'publishedBy', 'updatedAt']) &&
+         incoming().keys().hasOnly(['meteredDomain', 'meteredApiKey', 'turnUrls', 'turnUsername', 'turnCredential', 'forceRelay', 'publishedBy', 'updatedAt']) &&
+         isValidRtcConfig(incoming()))
+      );
       allow delete: if isAdmin() && isValidId(configId);
     }
 
@@ -712,7 +737,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        incoming().status == 'RINGING' &&
                        incoming().keys().hasAll(['callId', 'callerUid', 'callerName', 'calleeUid', 'calleeName', 'memberUids', 'status', 'offerSdp', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['callId', 'chatId', 'callerUid', 'callerName', 'callerUsername', 'callerAvatar', 'callerVerified', 'calleeUid', 'calleeName', 'calleeUsername', 'calleeAvatar', 'calleeVerified', 'memberUids', 'status', 'offerSdp', 'answerSdp', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['callId', 'chatId', 'callerUid', 'callerName', 'callerUsername', 'callerAvatar', 'callerVerified', 'calleeUid', 'calleeName', 'calleeUsername', 'calleeAvatar', 'calleeVerified', 'memberUids', 'isVideo', 'durationSec', 'status', 'offerSdp', 'answerSdp', 'createdAt', 'updatedAt']) &&
                        isValidCall(incoming());
       allow update: if isSignedIn() && isValidId(callId) && isNotBanned() &&
                        request.auth.uid in existing().memberUids &&
@@ -722,7 +747,7 @@ service cloud.firestore {
                        incoming().memberUids == existing().memberUids &&
                        incoming().createdAt == existing().createdAt &&
                        isValidCall(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerSdp', 'answerSdp', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerSdp', 'answerSdp', 'durationSec', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(callId) && (request.auth.uid in existing().memberUids || isAdmin());
 
       match /candidates/{candidateId} {

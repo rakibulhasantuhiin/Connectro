@@ -16,6 +16,7 @@ import {
 import type { WebCallController, WebCallState } from '../services/webCallManager';
 import { formatDurationMs } from '../types/models';
 import { AvatarView, NameWithBadge } from './CommonUi';
+import { NetworkQualityIndicator } from './NetworkQualityIndicator';
 
 export const VideoCallComponent: React.FC<{
   call: WebCallState | null;
@@ -99,9 +100,10 @@ export const VideoCallComponent: React.FC<{
             className="text-sm font-bold block"
             badgeSize={13}
           />
-          <div className="text-xs text-[#66E8D6] truncate flex items-center gap-1">
-            <Video size={12} />
-            <span>{statusLabel}</span>
+          <div className="text-xs text-[#66E8D6] flex items-center gap-1.5 mt-0.5 min-w-0">
+            <Video size={12} className="shrink-0" />
+            <span className="truncate">{statusLabel}</span>
+            <NetworkQualityIndicator quality={call.networkQuality} compact />
           </div>
         </button>
 
@@ -181,9 +183,12 @@ export const VideoCallComponent: React.FC<{
           <span className="hidden xs:inline sm:inline">Mini PiP</span>
         </button>
 
-        <div className="flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-full bg-white/14 backdrop-blur-2xl border border-white/30 text-xs font-semibold text-[#66E8D6] shadow-lg truncate">
-          <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse shrink-0" />
-          <span className="truncate">{statusLabel}</span>
+        <div className="flex flex-col items-center gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-full bg-white/14 backdrop-blur-2xl border border-white/30 text-xs font-semibold text-[#66E8D6] shadow-lg truncate max-w-full">
+            <span className="w-2 h-2 rounded-full bg-[#22C55E] animate-pulse shrink-0" />
+            <span className="truncate">{statusLabel}</span>
+          </div>
+          <NetworkQualityIndicator quality={call.networkQuality} />
         </div>
 
         {call.chatId ? (

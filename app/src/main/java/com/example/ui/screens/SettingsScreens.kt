@@ -52,12 +52,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import android.Manifest
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.filled.History
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,18 +73,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.calls.ConnectroCallManager
 import com.example.model.AccountPrivacy
 import com.example.model.AppReleaseInfo
 import com.example.model.ThemeMode
 import com.example.model.UserProfile
+import com.example.ui.components.CallHistoryFilter
+import com.example.ui.components.CallHistorySection
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
 import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.VerifiedBlue
+import com.example.viewmodel.ChatListViewModel
 import com.example.viewmodel.SessionViewModel
 import com.example.viewmodel.SocialViewModel
 
@@ -98,6 +110,7 @@ fun SettingsScreen(
     onOpenPrivacy: () -> Unit,
     onOpenVerification: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenCallHistory: () -> Unit,
     onOpenAdminPanel: () -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: (onError: (String) -> Unit) -> Unit
@@ -182,6 +195,14 @@ fun SettingsScreen(
                 title = "Notifications",
                 subtitle = "Activity alerts and follow requests",
                 onClick = onOpenNotifications
+            )
+            SettingsTile(
+                icon = Icons.Filled.History,
+                title = "Call History",
+                subtitle = "Past audio & video calls with duration",
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = onOpenCallHistory,
+                modifier = Modifier.testTag("settings_call_history_tile")
             )
 
             Box(
@@ -495,6 +516,145 @@ fun PrivacySettingsScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun CallHistoryScreen(
+    currentUser: UserProfile,
+    chatListViewModel: ChatListViewModel,
+    onBack: () -> Unit,
+    onOpenChat: (String) -> Unit
+) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    val calls by chatListViewModel.callHistory.collectAsStateWithLifecycle()
+    val profiles by chatListViewModel.peerProfiles.collectAsStateWithLifecycle()
+    var selectedFilter by remember { mutableStateOf(CallHistoryFilter.ALL) }
+    var permissionError by remember { mutableStateOf<String?>(null) }
+    var pendingCall by remember { mutableStateOf<Triple<UserProfile, String, Boolean>?>(null) }
+
+    val callPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val pending = pendingCall
+        pendingCall = null
+        val micGranted = perms[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (micGranted && pending != null) {
+            ConnectroCallManager.startOutgoingCall(
+                context = context,
+                currentUser = currentUser,
+                targetUser = pending.first,
+                chatId = pending.second,
+                isVideo = pending.third
+            )
+        } else if (!micGranted && pending != null) {
+            permissionError = "Microphone permission is required to start calls."
+        }
+    }
+
+    Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        modifier = Modifier.liquidBackdrop(),
+        topBar = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.90f)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LiquidGlassIconButton(
+                        onClick = onBack,
+                        size = 40.dp,
+                        modifier = Modifier.testTag("call_history_back_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Call History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${calls.size} recorded ${if (calls.size == 1) "call" else "calls"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            contentAlignment = Alignment.TopCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .navigationBarsPadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                if (permissionError != null) {
+                    ErrorBanner(permissionError!!)
+                    Spacer(Modifier.height(8.dp))
+                }
+                CallHistorySection(
+                    calls = calls,
+                    currentUid = currentUser.uid,
+                    profiles = profiles,
+                    selectedFilter = selectedFilter,
+                    onSelectFilter = { selectedFilter = it },
+                    onStartCall = { target, cid, isVideo ->
+                        permissionError = null
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        val hasCam = !isVideo || ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic && hasCam) {
+                            ConnectroCallManager.startOutgoingCall(
+                                context = context,
+                                currentUser = currentUser,
+                                targetUser = target,
+                                chatId = cid,
+                                isVideo = isVideo
+                            )
+                        } else {
+                            pendingCall = Triple(target, cid, isVideo)
+                            val needed = if (isVideo) {
+                                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                            } else {
+                                arrayOf(Manifest.permission.RECORD_AUDIO)
+                            }
+                            callPermissionsLauncher.launch(needed)
+                        }
+                    },
+                    onOpenChat = { peerUid, cid ->
+                        if (cid.isNotBlank()) {
+                            onOpenChat(cid)
+                        } else {
+                            chatListViewModel.openDirectChat(peerUid, cid, onOpenChat)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         }
     }

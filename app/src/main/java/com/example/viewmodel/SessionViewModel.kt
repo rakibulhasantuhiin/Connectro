@@ -135,6 +135,7 @@ class SessionViewModel(
         avatarData: String,
         privacy: AccountPrivacy,
         isBanned: Boolean,
+        phoneNumber: String = "",
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
@@ -150,7 +151,8 @@ class SessionViewModel(
                 bio = bio,
                 avatarData = avatarData,
                 privacy = privacy,
-                isBanned = isBanned
+                isBanned = isBanned,
+                phoneNumber = phoneNumber
             ).onSuccess {
                 _savingProfile.value = false
                 onSuccess()

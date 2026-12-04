@@ -52,6 +52,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CallMissed
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DataSaverOn
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhoneCallback
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -88,6 +90,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -98,6 +101,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -127,6 +131,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
@@ -135,11 +140,15 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.heightIn
 import com.example.calls.ConnectroCallManager
+import com.example.data.ChatRepository
 import com.example.data.MediaUtils
 import com.example.data.NetworkStatus
 import com.example.data.VoicePlayer
 import com.example.data.VoiceRecorder
+import com.example.model.CallStatus
 import com.example.model.ChatType
 import com.example.model.Message
 import com.example.model.MessageType
@@ -150,6 +159,8 @@ import com.example.notifications.ActiveChatTracker
 import com.example.notifications.ConnectroNotificationManager
 import com.example.ui.components.AudioWaveformBubble
 import com.example.ui.components.AvatarView
+import com.example.ui.components.CallHistoryFilter
+import com.example.ui.components.CallHistorySection
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
@@ -166,8 +177,10 @@ import com.example.ui.theme.OnlineGreen
 import com.example.ui.theme.OutgoingBubbleEnd
 import com.example.ui.theme.OutgoingBubbleStart
 import com.example.viewmodel.ChatDetailViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,6 +207,7 @@ fun ChatDetailScreen(
     val hasMoreOlder by viewModel.hasMoreOlder.collectAsStateWithLifecycle()
     val loadingOlder by viewModel.loadingOlder.collectAsStateWithLifecycle()
     val actionError by viewModel.actionError.collectAsStateWithLifecycle()
+    val chatCallHistory by viewModel.chatCallHistory.collectAsStateWithLifecycle()
 
     val voiceRecorder = remember { VoiceRecorder(context) }
     val voicePlayer = remember { VoicePlayer(context) }
@@ -230,6 +244,8 @@ fun ChatDetailScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showGroupMembers by remember { mutableStateOf(false) }
+    var showCallHistoryDialog by remember { mutableStateOf(false) }
+    var callHistoryFilter by remember { mutableStateOf(CallHistoryFilter.ALL) }
     var showReportDialog by remember { mutableStateOf<Message?>(null) }
     var showBlockConfirm by remember { mutableStateOf(false) }
     var selectedMessageActions by remember { mutableStateOf<Message?>(null) }
@@ -589,6 +605,15 @@ fun ChatDetailScreen(
                                         if (!showSearchBar) viewModel.setSearchQuery("")
                                     }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text("Call History") },
+                                    leadingIcon = { Icon(Icons.Filled.History, null) },
+                                    modifier = Modifier.testTag("chat_menu_call_history"),
+                                    onClick = {
+                                        showMenu = false
+                                        showCallHistoryDialog = true
+                                    }
+                                )
                                 if (isGroup) {
                                     DropdownMenuItem(
                                         text = { Text("Group Members") },
@@ -829,10 +854,36 @@ fun ChatDetailScreen(
                         }?.id
                     }
 
-                    // Auto-scroll down to the latest message immediately whenever a message is sent or received
-                    LaunchedEffect(filtered.firstOrNull()?.id) {
-                        if (filtered.isNotEmpty()) {
-                            listState.animateScrollToItem(0)
+                    // Auto-scroll down to the latest message or typing bubble immediately
+                    LaunchedEffect(filtered.firstOrNull()?.id, typingOthers.isNotEmpty()) {
+                        if (filtered.isNotEmpty() || typingOthers.isNotEmpty()) {
+                            if (listState.firstVisibleItemIndex <= 2) {
+                                listState.animateScrollToItem(0)
+                            }
+                        }
+                    }
+
+                    val startDirectCall: (Boolean) -> Unit = { isVideo ->
+                        val target = peerUser
+                        if (target != null && !isPendingRequest) {
+                            mediaError = null
+                            val hasMic = ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            val hasCam = !isVideo || ContextCompat.checkSelfPermission(
+                                context, Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasMic && hasCam) {
+                                ConnectroCallManager.startOutgoingCall(context, currentUser, target, viewModel.chatId, isVideo = isVideo)
+                            } else {
+                                pendingCallTarget = target to isVideo
+                                val needed = if (isVideo) {
+                                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                } else {
+                                    arrayOf(Manifest.permission.RECORD_AUDIO)
+                                }
+                                callPermissionsLauncher.launch(needed)
+                            }
                         }
                     }
 
@@ -843,6 +894,20 @@ fun ChatDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        if (typingOthers.isNotEmpty()) {
+                            item(key = "typing_indicator_bubble") {
+                                val firstTypingProfile = typingOthers.firstNotNullOfOrNull { memberProfiles[it] } ?: peerUser
+                                val typingNames = typingOthers.mapNotNull { memberProfiles[it]?.displayName?.ifBlank { null } }
+                                TypingIndicatorBubble(
+                                    peerProfile = firstTypingProfile,
+                                    typingLabel = when {
+                                        typingNames.size > 1 -> "${typingNames.take(2).joinToString(", ")} typing"
+                                        isGroup && typingNames.isNotEmpty() -> "${typingNames.first()} typing"
+                                        else -> "Typing"
+                                    }
+                                )
+                            }
+                        }
                         items(filtered, key = { it.id }) { msg ->
                             val isMine = msg.senderId == currentUser.uid
                             val senderProfile = memberProfiles[msg.senderId]
@@ -866,7 +931,10 @@ fun ChatDetailScreen(
                                 },
                                 onOpenActions = { selectedMessageActions = msg },
                                 onSwipeToReply = { viewModel.setReplyTarget(msg) },
-                                onOpenSenderProfile = { onOpenUserProfile(msg.senderId) }
+                                onOpenSenderProfile = { onOpenUserProfile(msg.senderId) },
+                                onCallBack = if (!isGroup && peerUser != null && !isPendingRequest) {
+                                    { isVideo -> startDirectCall(isVideo) }
+                                } else null
                             )
                         }
                         if (hasMoreOlder && state.data.size >= 30) {
@@ -1619,6 +1687,97 @@ fun ChatDetailScreen(
         )
     }
 
+    if (showCallHistoryDialog) {
+        Dialog(
+            onDismissRequest = { showCallHistoryDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .widthIn(max = 500.dp)
+                    .heightIn(max = 560.dp)
+                    .liquidGlass(RoundedCornerShape(26.dp), elevationAlpha = 0.96f)
+                    .padding(18.dp)
+                    .testTag("chat_call_history_dialog")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Filled.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (headerTitle.isNotBlank()) "Calls with $headerTitle" else "Call History",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        LiquidGlassIconButton(
+                            onClick = { showCallHistoryDialog = false },
+                            size = 36.dp,
+                            modifier = Modifier.testTag("close_chat_call_history_dialog")
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    CallHistorySection(
+                        calls = chatCallHistory,
+                        currentUid = currentUser.uid,
+                        profiles = memberProfiles,
+                        selectedFilter = callHistoryFilter,
+                        onSelectFilter = { callHistoryFilter = it },
+                        onStartCall = if (!isPendingRequest) {
+                            { target, _, isVideo ->
+                                showCallHistoryDialog = false
+                                mediaError = null
+                                val hasMic = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val hasCam = !isVideo || ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMic && hasCam) {
+                                    ConnectroCallManager.startOutgoingCall(
+                                        context = context,
+                                        currentUser = currentUser,
+                                        targetUser = target,
+                                        chatId = viewModel.chatId,
+                                        isVideo = isVideo
+                                    )
+                                } else {
+                                    pendingCallTarget = target to isVideo
+                                    val needed = if (isVideo) {
+                                        arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                                    } else {
+                                        arrayOf(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                    callPermissionsLauncher.launch(needed)
+                                }
+                            }
+                        } else null,
+                        emptySubtitle = "No audio or video calls recorded in this conversation yet.",
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
+        }
+    }
+
     if (showBlockConfirm && peerUser != null) {
         AlertDialog(
             onDismissRequest = { showBlockConfirm = false },
@@ -1699,41 +1858,46 @@ private fun MessageBubble(
     onSaveFile: () -> Unit,
     onOpenActions: () -> Unit,
     onSwipeToReply: () -> Unit,
-    onOpenSenderProfile: () -> Unit
+    onOpenSenderProfile: () -> Unit,
+    onCallBack: ((Boolean) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     var dragOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
     val animatedOffsetX by animateFloatAsState(
         targetValue = dragOffsetX,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 400f),
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 420f),
         label = "swipe_reply_offset"
     )
     val replyThresholdPx = with(density) { 55.dp.toPx() }
 
-    var entered by remember(message.id) { mutableStateOf(false) }
+    val isFreshMessage = remember(message.id) {
+        val ts = message.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        kotlin.math.abs(System.currentTimeMillis() - ts) < 4_500L
+    }
+    var entered by remember(message.id) { mutableStateOf(!isFreshMessage) }
     LaunchedEffect(message.id) {
-        entered = true
+        if (!entered) entered = true
     }
 
     val popScale by animateFloatAsState(
-        targetValue = if (entered) 1f else 0.70f,
+        targetValue = if (entered) 1f else 0.84f,
         animationSpec = spring(
-            dampingRatio = 0.65f,
-            stiffness = 380f
+            dampingRatio = 0.72f,
+            stiffness = 460f
         ),
         label = "bubble_pop_scale"
     )
     val popAlpha by animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
-        animationSpec = spring(stiffness = 500f),
+        animationSpec = spring(stiffness = 550f),
         label = "bubble_pop_alpha"
     )
     val popSlideY by animateFloatAsState(
-        targetValue = if (entered) 0f else 22f,
+        targetValue = if (entered) 0f else 18f,
         animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 400f
+            dampingRatio = 0.78f,
+            stiffness = 460f
         ),
         label = "bubble_pop_slide"
     )
@@ -1909,10 +2073,19 @@ private fun MessageBubble(
                                     .clip(RoundedCornerShape(12.dp))
                             )
                         } else {
-                            val bmp = remember(message.mediaData) { MediaUtils.decodeBase64ToImageBitmap(message.mediaData) }
+                            val bmp by produceState<ImageBitmap?>(
+                                initialValue = MediaUtils.peekBase64ImageBitmap(message.mediaData),
+                                key1 = message.mediaData
+                            ) {
+                                if (value == null && message.mediaData.isNotBlank()) {
+                                    value = withContext(Dispatchers.Default) {
+                                        MediaUtils.decodeBase64ToImageBitmap(message.mediaData)
+                                    }
+                                }
+                            }
                             if (bmp != null) {
                                 Image(
-                                    bitmap = bmp,
+                                    bitmap = bmp!!,
                                     contentDescription = "Photo message",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -1922,6 +2095,98 @@ private fun MessageBubble(
                                 )
                             } else {
                                 Text("Photo", color = textColor)
+                            }
+                        }
+                    }
+                    MessageType.safeValueOf(message.type) == MessageType.CALL -> {
+                        val isVideoCall = message.isVideo ?: false
+                        val callStatusEnum = CallStatus.safeValueOf(message.callStatus)
+                        val isMissedOrDeclined = callStatusEnum == CallStatus.MISSED ||
+                            callStatusEnum == CallStatus.DECLINED ||
+                            (callStatusEnum == CallStatus.ENDED && message.callDurationSec <= 0L && !isMine)
+                        val badgeBg = when {
+                            isMissedOrDeclined -> MaterialTheme.colorScheme.error.copy(alpha = if (isMine) 0.34f else 0.16f)
+                            else -> if (isMine) Color.White.copy(alpha = 0.22f) else CobaltPrimary.copy(alpha = 0.14f)
+                        }
+                        val badgeTint = when {
+                            isMissedOrDeclined && !isMine -> MaterialTheme.colorScheme.error
+                            isMine -> Color.White
+                            else -> CobaltPrimary
+                        }
+                        val callHeading = when {
+                            callStatusEnum == CallStatus.MISSED ->
+                                if (isVideoCall) "Missed video call" else "Missed voice call"
+                            callStatusEnum == CallStatus.DECLINED ->
+                                if (isVideoCall) "Declined video call" else "Declined voice call"
+                            callStatusEnum == CallStatus.ENDED && message.callDurationSec > 0L ->
+                                if (isVideoCall) "Video call" else "Voice call"
+                            else ->
+                                if (isVideoCall) "Canceled video call" else "Canceled voice call"
+                        }
+                        val callSubtext = when {
+                            message.callDurationSec > 0L ->
+                                "${if (isMine) "Outgoing" else "Incoming"} • Talked ${ChatRepository.formatCallDurationShort(message.callDurationSec)}"
+                            message.ringDurationSec > 0L && callStatusEnum == CallStatus.ENDED ->
+                                "${if (isMine) "Outgoing" else "Incoming"} • Cut after ${ChatRepository.formatCallDurationShort(message.ringDurationSec)}"
+                            message.ringDurationSec > 0L ->
+                                "${if (isMine) "Outgoing" else "Incoming"} • Rang ${ChatRepository.formatCallDurationShort(message.ringDurationSec)}"
+                            else -> if (isMine) "Outgoing call" else "Incoming call"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("call_log_bubble_${message.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isMissedOrDeclined -> Icons.Filled.CallMissed
+                                        isVideoCall -> Icons.Filled.Videocam
+                                        else -> Icons.Filled.Call
+                                    },
+                                    contentDescription = callHeading,
+                                    tint = badgeTint,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = callHeading,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isMissedOrDeclined && !isMine) MaterialTheme.colorScheme.error else textColor
+                                )
+                                Text(
+                                    text = callSubtext,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = subColor
+                                )
+                            }
+                            if (onCallBack != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isMine) Color.White.copy(alpha = 0.22f) else CobaltPrimary.copy(alpha = 0.14f))
+                                        .clickable { onCallBack(isVideoCall) }
+                                        .testTag("call_back_${message.id}"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isVideoCall) Icons.Filled.Videocam else Icons.Filled.PhoneCallback,
+                                        contentDescription = "Call back",
+                                        tint = if (isMine) Color.White else CobaltPrimary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -2020,6 +2285,98 @@ private fun MessageBubble(
         }
     }
 }
+}
+
+@Composable
+private fun TypingIndicatorBubble(
+    peerProfile: UserProfile?,
+    typingLabel: String
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "liquid_typing_dots")
+    val dot0 by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(420, delayMillis = 0, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "typing_dot_0"
+    )
+    val dot1 by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(420, delayMillis = 140, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "typing_dot_1"
+    )
+    val dot2 by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(420, delayMillis = 280, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "typing_dot_2"
+    )
+
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+            .testTag("liquid_glass_typing_indicator")
+    ) {
+        if (peerProfile != null) {
+            AvatarView(
+                avatarData = peerProfile.avatarData,
+                displayName = peerProfile.displayName,
+                size = 28.dp,
+                isOnline = peerProfile.isActuallyOnline()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .liquidGlass(
+                    shape = RoundedCornerShape(
+                        topStart = 20.dp,
+                        topEnd = 20.dp,
+                        bottomStart = 6.dp,
+                        bottomEnd = 20.dp
+                    ),
+                    elevationAlpha = 0.88f
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                listOf(dot0, dot1, dot2).forEach { yOff ->
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .graphicsLayer { translationY = yOff }
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(CobaltPrimary, CyanPulse)
+                                )
+                            )
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = typingLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
 }
 
 @Composable

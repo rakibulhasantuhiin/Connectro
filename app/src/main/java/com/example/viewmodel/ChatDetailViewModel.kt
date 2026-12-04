@@ -9,10 +9,12 @@ import com.example.data.MessageMemoryCache
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
 import com.example.model.Chat
+import com.example.model.ChatType
 import com.example.model.Message
 import com.example.model.MessageType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.VoiceCall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -53,6 +55,19 @@ class ChatDetailViewModel(
         }
         .catch { emit(initialCachedChats) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedChats)
+
+    val chatCallHistory: StateFlow<List<VoiceCall>> = combine(
+        chatRepo.observeCallHistory(currentUserId),
+        chatState
+    ) { allCalls, chat ->
+        val isGroup = chat != null && ChatType.safeValueOf(chat.type) == ChatType.GROUP
+        val peerUid = chat?.memberUids?.firstOrNull { it != currentUserId }
+        allCalls.filter { call ->
+            call.chatId == chatId ||
+                (!isGroup && !peerUid.isNullOrBlank() && call.memberUids.contains(peerUid))
+        }
+    }.catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     private val prefs = appContext?.getSharedPreferences("connectro_deleted_for_me_$currentUserId", Context.MODE_PRIVATE)
     private val _deletedForMeIds = MutableStateFlow<Set<String>>(
@@ -184,23 +199,37 @@ class ChatDetailViewModel(
         _searchQuery.value = q
     }
 
+    private var typingActiveSent = false
+    private var lastTypingSentMs = 0L
+
     fun onTypingChanged(text: String) {
         typingResetJob?.cancel()
+        val now = System.currentTimeMillis()
         if (text.isNotBlank()) {
-            viewModelScope.launch { chatRepo.setTyping(chatId, true) }
+            if (!typingActiveSent || now - lastTypingSentMs >= 2200L) {
+                typingActiveSent = true
+                lastTypingSentMs = now
+                viewModelScope.launch { chatRepo.setTyping(chatId, true) }
+            }
             typingResetJob = viewModelScope.launch {
-                delay(3500L)
+                delay(3200L)
+                typingActiveSent = false
                 chatRepo.setTyping(chatId, false)
             }
-        } else {
+        } else if (typingActiveSent) {
+            typingActiveSent = false
             viewModelScope.launch { chatRepo.setTyping(chatId, false) }
         }
     }
 
     fun sendText(sender: UserProfile, text: String) {
         val chat = chatState.value ?: return
+        typingResetJob?.cancel()
+        if (typingActiveSent) {
+            typingActiveSent = false
+            viewModelScope.launch { chatRepo.setTyping(chatId, false) }
+        }
         viewModelScope.launch {
-            chatRepo.setTyping(chatId, false)
             chatRepo.sendMessage(
                 chat = chat,
                 sender = sender,

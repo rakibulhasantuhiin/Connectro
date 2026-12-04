@@ -13,6 +13,7 @@ import {
 import type { WebCallController, WebCallState } from '../services/webCallManager';
 import { formatDurationMs } from '../types/models';
 import { AvatarView, NameWithBadge } from './CommonUi';
+import { NetworkQualityIndicator } from './NetworkQualityIndicator';
 
 export const CallOverlay: React.FC<{
   call: WebCallState | null;
@@ -60,7 +61,10 @@ export const CallOverlay: React.FC<{
             className="text-sm font-bold block"
             badgeSize={13}
           />
-          <div className="text-xs text-[#66E8D6] truncate">{statusLabel}</div>
+          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+            <span className="text-xs text-[#66E8D6] truncate">{statusLabel}</span>
+            <NetworkQualityIndicator quality={call.networkQuality} compact />
+          </div>
         </button>
 
         {isRingingIncoming ? (
@@ -157,6 +161,9 @@ export const CallOverlay: React.FC<{
         {call.peerUsername && <div className="text-sm text-white/65 mt-0.5">@{call.peerUsername}</div>}
         <div className="mt-3 px-4 py-1.5 rounded-full bg-white/10 text-sm font-semibold text-[#66E8D6]">
           {statusLabel}
+        </div>
+        <div className="mt-2.5">
+          <NetworkQualityIndicator quality={call.networkQuality} />
         </div>
       </div>
 

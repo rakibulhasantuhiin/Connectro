@@ -2,10 +2,12 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.calls.RtcIceServerProvider
 import com.example.model.AdminDashboardMetrics
 import com.example.model.AdminLog
 import com.example.model.AdminUserRow
 import com.example.model.AnalyticsSummary
+import com.example.model.RtcRelayConfig
 import com.example.model.UserPrivate
 import com.example.model.UserProfile
 import com.example.model.UserReport
@@ -418,6 +420,72 @@ class VerificationAndAdminRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, "appConfig/latestRelease")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadRtcRelayConfig(): Result<RtcRelayConfig?> {
+        requireUserId()
+        return try {
+            val snap = db.collection("appConfig").document("rtcConfig").get().await()
+            val cfg = if (snap.exists()) {
+                snap.toObject(RtcRelayConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else {
+                null
+            }
+            Result.success(cfg)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, "appConfig/rtcConfig")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveRtcRelayConfig(
+        meteredDomain: String,
+        meteredApiKey: String,
+        turnUrls: String,
+        turnUsername: String,
+        turnCredential: String,
+        forceRelay: Boolean
+    ): Result<Unit> {
+        val adminUid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val cleanDomain = meteredDomain.trim().removePrefix("https://").removePrefix("http://").trimEnd('/').take(160)
+        val cleanApiKey = meteredApiKey.trim().take(256)
+        val cleanTurnUrls = turnUrls.trim().take(1000)
+        val cleanUsername = turnUsername.trim().take(200)
+        val cleanCredential = turnCredential.trim().take(200)
+
+        return try {
+            db.collection("appConfig").document("rtcConfig").set(
+                mapOf(
+                    "meteredDomain" to cleanDomain,
+                    "meteredApiKey" to cleanApiKey,
+                    "turnUrls" to cleanTurnUrls,
+                    "turnUsername" to cleanUsername,
+                    "turnCredential" to cleanCredential,
+                    "forceRelay" to forceRelay,
+                    "publishedBy" to adminUid,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            RtcIceServerProvider.invalidateCache()
+            logAdminAction(
+                adminUid = adminUid,
+                action = "UPDATE_RTC_RELAY",
+                targetUid = "rtcConfig",
+                details = "Updated cross-network TURN relay (metered=${cleanDomain.isNotBlank()}, custom=${cleanTurnUrls.isNotBlank()}, forceRelay=$forceRelay)"
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "appConfig/rtcConfig")
             Result.failure(e)
         }
     }

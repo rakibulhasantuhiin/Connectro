@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -626,6 +629,12 @@ fun ProfileSetupScreen(
     var bio by rememberSaveable(existingProfile?.uid) {
         mutableStateOf(existingProfile?.bio.orEmpty())
     }
+    var phoneNumber by rememberSaveable(existingProfile?.uid) {
+        mutableStateOf(existingProfile?.phoneNumber.orEmpty())
+    }
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
     var avatarData by rememberSaveable(existingProfile?.uid) {
         mutableStateOf(
             existingProfile?.avatarData?.ifBlank { firebaseUser?.photoUrl?.toString() ?: "" }
@@ -911,6 +920,21 @@ fun ProfileSetupScreen(
                     .testTag("profile_bio_input")
             )
 
+            Spacer(Modifier.height(14.dp))
+
+            OutlinedTextField(
+                value = phoneNumber,
+                onValueChange = { phoneNumber = it.filter { ch -> ch.isDigit() || ch == '+' }.take(30) },
+                label = { Text("Mobile Number (Optional)") },
+                placeholder = { Text("+8801XXXXXXXXX") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                supportingText = { Text("Add your mobile number to discover friends on Connectro") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_phone_number_input")
+            )
+
             Spacer(Modifier.height(18.dp))
 
             Text("Account Privacy", style = MaterialTheme.typography.titleSmall)
@@ -952,6 +976,14 @@ fun ProfileSetupScreen(
                         localMediaError = dobValidation
                         return@Button
                     }
+                    if (phoneNumber.isNotBlank()) {
+                        val hasContactsPerm = ContextCompat.checkSelfPermission(
+                            context, Manifest.permission.READ_CONTACTS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!hasContactsPerm) {
+                            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        }
+                    }
                     sessionViewModel.saveProfile(
                         displayName = displayName,
                         username = username,
@@ -963,6 +995,7 @@ fun ProfileSetupScreen(
                         avatarData = avatarData,
                         privacy = privacy,
                         isBanned = existingProfile?.banned ?: false,
+                        phoneNumber = phoneNumber,
                         onSuccess = onDone
                     )
                 },

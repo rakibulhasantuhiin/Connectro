@@ -4,11 +4,13 @@ import {
   Bell,
   CloudOff,
   MessageSquare,
+  Phone,
   Plus,
   RefreshCw,
   Search,
   Settings,
   Users,
+  Video,
   X
 } from 'lucide-react';
 import { auth } from './services/firebase';
@@ -20,6 +22,7 @@ import {
   ensureUserBootstrap,
   getUsersByIds,
   loadFollowedPrivateStories,
+  observeCallHistory,
   observeChatMembers,
   observeChats,
   observeOwnStories,
@@ -46,6 +49,7 @@ import {
   type Story,
   type ThemeMode,
   type UserProfile,
+  type VoiceCall,
   formatTimestamp,
   isActuallyOnline,
   isIncomingRequestFor,
@@ -115,6 +119,7 @@ export function App() {
   const [showCreateStory, setShowCreateStory] = useState(false);
   const [viewingStoryOwnerUid, setViewingStoryOwnerUid] = useState<string | null>(null);
   const [showNewGroup, setShowNewGroup] = useState(false);
+  const [callHistory, setCallHistory] = useState<VoiceCall[]>([]);
 
   // Toast alert for incoming message in another chat
   const [toastMsg, setToastMsg] = useState<{ title: string; body: string; chatId: string } | null>(null);
@@ -234,6 +239,7 @@ export function App() {
       } else {
         setUserProfile(null);
         setChats([]);
+        setCallHistory([]);
         setChatMembers({});
         setUsersCache({});
         setProfileError(null);
@@ -372,6 +378,21 @@ export function App() {
     });
     const unsubPubStories = observePublicStories(setPublicStories);
     const unsubOwnStories = observeOwnStories(uid, setOwnStories);
+    const unsubCallHistory = observeCallHistory(uid, async (calls) => {
+      setCallHistory(calls);
+      const callPeerIds = calls.flatMap((c) => c.memberUids).filter((id) => id && id !== uid);
+      const missing = callPeerIds.filter((id) => !usersCache[id]);
+      if (missing.length > 0) {
+        const fetched = await getUsersByIds(missing);
+        if (Object.keys(fetched).length > 0) {
+          setUsersCache((prev) => {
+            const next = { ...prev, ...fetched };
+            saveCachedUsers(uid, next);
+            return next;
+          });
+        }
+      }
+    });
     loadFollowedPrivateStories(uid).then(setFollowedStories).catch(() => {});
 
     return () => {
@@ -384,6 +405,7 @@ export function App() {
       unsubMembers();
       unsubPubStories();
       unsubOwnStories();
+      unsubCallHistory();
     };
   }, [userProfile?.uid, userProfile?.profileCompleted, userProfile?.banned]);
 
@@ -816,7 +838,7 @@ export function App() {
                             </div>
                             <div className="flex items-center justify-between gap-2 mt-0.5">
                               <span
-                                className={`text-xs truncate ${
+                                className={`text-xs truncate flex items-center gap-1 min-w-0 ${
                                   typingOthers.length > 0 || isIncomingReq
                                     ? 'text-[#1E6FFF] font-semibold'
                                     : unread > 0
@@ -824,13 +846,24 @@ export function App() {
                                     : 'text-[var(--text-secondary)]'
                                 }`}
                               >
-                                {typingOthers.length > 0
-                                  ? 'typing...'
-                                  : isIncomingReq
-                                  ? `Message request • ${chat.lastMessageText || 'Tap to review'}`
-                                  : isOutgoingReq
-                                  ? `Request pending • ${chat.lastMessageText || 'Waiting for reply'}`
-                                  : chat.lastMessageText || 'Say hello!'}
+                                {typingOthers.length > 0 ? (
+                                  'typing...'
+                                ) : isIncomingReq ? (
+                                  `Message request • ${chat.lastMessageText || 'Tap to review'}`
+                                ) : isOutgoingReq ? (
+                                  `Request pending • ${chat.lastMessageText || 'Waiting for reply'}`
+                                ) : chat.lastMessageType === 'CALL' ? (
+                                  <>
+                                    {chat.lastMessageText.toLowerCase().includes('video') ? (
+                                      <Video size={12} className="text-[#1E6FFF] shrink-0" />
+                                    ) : (
+                                      <Phone size={12} className="text-[#1E6FFF] shrink-0" />
+                                    )}
+                                    <span className="truncate">{chat.lastMessageText || 'Call'}</span>
+                                  </>
+                                ) : (
+                                  chat.lastMessageText || 'Say hello!'
+                                )}
                               </span>
                               {unread > 0 && (
                                 <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#1E6FFF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
@@ -880,6 +913,7 @@ export function App() {
                   currentUser={userProfile}
                   usersCache={usersCache}
                   chats={chats}
+                  callHistory={callHistory}
                   lowDataMode={lowDataMode}
                   isOnlineNet={isOnlineNet}
                   onBack={() => setSelectedChatId(null)}
@@ -909,6 +943,11 @@ export function App() {
           <div key="tab-people" className="flex-1 h-full animate-liquid-fade">
             <PeoplePane
               currentUser={userProfile}
+              callHistory={callHistory}
+              usersCache={usersCache}
+              onStartCall={(target, cId, isVideo = false) =>
+                callControllerRef.current?.startOutgoingCall(userProfile, target, cId, isVideo)
+              }
               onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
               onOpenChat={(cid) => {
                 setSelectedChatId(cid);
@@ -925,6 +964,15 @@ export function App() {
               onChangeTheme={setThemeMode}
               lowDataMode={lowDataMode}
               onToggleLowData={setLowDataMode}
+              callHistory={callHistory}
+              usersCache={usersCache}
+              onStartCall={(target, cId, isVideo = false) =>
+                callControllerRef.current?.startOutgoingCall(userProfile, target, cId, isVideo)
+              }
+              onOpenChat={(cid) => {
+                setSelectedChatId(cid);
+                setMainTab('CHATS');
+              }}
               onOpenAdmin={() => setShowAdmin(true)}
             />
           </div>

@@ -15,6 +15,7 @@ import com.example.model.Story
 import com.example.model.StoryMediaType
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.VoiceCall
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -83,6 +84,10 @@ class ChatListViewModel(
     private val _peerProfiles = MutableStateFlow<Map<String, UserProfile>>(initialCachedProfiles)
     val peerProfiles: StateFlow<Map<String, UserProfile>> = _peerProfiles.asStateFlow()
 
+    val callHistory: StateFlow<List<VoiceCall>> = chatRepo.observeCallHistory(currentUserId)
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -92,6 +97,20 @@ class ChatListViewModel(
         refreshPrivateStories()
         viewModelScope.launch(Dispatchers.IO) {
             storyRepo.cleanupExpiredOwnStories(currentUserId)
+        }
+        viewModelScope.launch {
+            callHistory.collect { calls ->
+                val callPeerIds = calls.flatMap { it.memberUids }.filter { it.isNotBlank() && it != currentUserId }.distinct()
+                val missing = callPeerIds.filter { !_peerProfiles.value.containsKey(it) }
+                if (missing.isNotEmpty()) {
+                    val loaded = userRepo.getUsersByIds(missing)
+                    if (loaded.isNotEmpty()) {
+                        val merged = _peerProfiles.value + loaded
+                        _peerProfiles.value = merged
+                        launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
+                    }
+                }
+            }
         }
         viewModelScope.launch {
             chatsState.collect { state ->
@@ -124,6 +143,15 @@ class ChatListViewModel(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fun openDirectChat(peerUid: String, fallbackChatId: String, onReady: (String) -> Unit) {
+        viewModelScope.launch {
+            val resolved = chatRepo.getOrCreateDirectChat(peerUid).getOrDefault(fallbackChatId)
+            if (resolved.isNotBlank()) {
+                onReady(resolved)
             }
         }
     }

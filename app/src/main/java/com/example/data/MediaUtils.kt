@@ -447,11 +447,19 @@ object MediaUtils {
         }
     }
 
-    private val imageBitmapCache = LruCache<String, ImageBitmap>(56)
+    private val imageBitmapCache = LruCache<String, ImageBitmap>(96)
+
+    private fun cacheKeyFor(data: String): String =
+        "${data.length}_${data.hashCode()}_${data.take(24)}"
+
+    fun peekBase64ImageBitmap(data: String): ImageBitmap? {
+        if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) return null
+        return imageBitmapCache.get(cacheKeyFor(data))
+    }
 
     fun decodeBase64ToImageBitmap(data: String): ImageBitmap? {
         if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) return null
-        val key = "${data.length}_${data.hashCode()}_${data.take(24)}"
+        val key = cacheKeyFor(data)
         imageBitmapCache.get(key)?.let { return it }
         return try {
             val clean = data.substringAfter("base64,", data)

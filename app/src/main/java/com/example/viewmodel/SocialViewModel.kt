@@ -36,6 +36,9 @@ class SocialViewModel(
     private val _searchResults = MutableStateFlow<UiState<List<UserProfile>>>(UiState.Loading)
     val searchResults: StateFlow<UiState<List<UserProfile>>> = _searchResults.asStateFlow()
 
+    private var cachedDiscoverableUsers: List<UserProfile>? = null
+    private var lastSubmittedQuery: String = ""
+
     val myVerificationRequest: StateFlow<VerificationRequest?> = verifRepo.observeMyVerificationRequest(currentUserId)
         .catch { emit(null) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
@@ -68,16 +71,62 @@ class SocialViewModel(
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
 
+    private val _phoneContacts = MutableStateFlow<List<UserProfile>>(emptyList())
+    val phoneContacts: StateFlow<List<UserProfile>> = _phoneContacts.asStateFlow()
+
     init {
-        searchUsers("")
+        refreshDiscoverableUsers(force = true)
+    }
+
+    fun syncPhoneContacts(context: android.content.Context) {
+        viewModelScope.launch {
+            try {
+                val list = userRepo.getRegisteredContactsByPhone(context)
+                _phoneContacts.value = list
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun filterUsersLocally(all: List<UserProfile>, query: String): List<UserProfile> {
+        val trimmed = query.trim().lowercase().removePrefix("@")
+        return if (trimmed.isBlank()) {
+            all
+        } else {
+            all.filter {
+                it.displayNameLower.contains(trimmed) ||
+                    it.username.contains(trimmed) ||
+                    it.uid.lowercase() == trimmed
+            }
+        }
     }
 
     fun searchUsers(query: String) {
+        lastSubmittedQuery = query
+        val cached = cachedDiscoverableUsers
+        if (cached != null) {
+            _searchResults.value = UiState.Success(filterUsersLocally(cached, query))
+            return
+        }
+        refreshDiscoverableUsers(force = false)
+    }
+
+    fun refreshDiscoverableUsers(force: Boolean = true) {
         viewModelScope.launch {
-            _searchResults.value = UiState.Loading
-            userRepo.searchDiscoverableUsers(query, currentUserId)
-                .onSuccess { _searchResults.value = UiState.Success(it) }
-                .onFailure { _searchResults.value = UiState.Error(it.message ?: "Failed to search users") }
+            if (cachedDiscoverableUsers == null) {
+                _searchResults.value = UiState.Loading
+            } else if (!force) {
+                return@launch
+            }
+            userRepo.searchDiscoverableUsers("", currentUserId)
+                .onSuccess { allUsers ->
+                    cachedDiscoverableUsers = allUsers
+                    _searchResults.value = UiState.Success(filterUsersLocally(allUsers, lastSubmittedQuery))
+                }
+                .onFailure {
+                    if (cachedDiscoverableUsers == null) {
+                        _searchResults.value = UiState.Error(it.message ?: "Failed to load people")
+                    }
+                }
         }
     }
 

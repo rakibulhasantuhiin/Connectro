@@ -20,6 +20,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -42,6 +45,13 @@ class UserRepository(
 
         fun hashEmail(email: String): String {
             val normalized = email.trim().lowercase()
+            val bytes = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
+            return bytes.joinToString("") { "%02x".format(it) }
+        }
+
+        fun hashPhoneNumber(phone: String): String {
+            val normalized = phone.replace(Regex("[^0-9+]"), "").trim()
+            if (normalized.length < 5) return ""
             val bytes = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
             return bytes.joinToString("") { "%02x".format(it) }
         }
@@ -245,7 +255,8 @@ class UserRepository(
         bio: String,
         avatarData: String,
         privacy: AccountPrivacy,
-        isBanned: Boolean = false
+        isBanned: Boolean = false,
+        phoneNumber: String = ""
     ): Result<Unit> {
         val uid = try {
             requireUserId()
@@ -255,6 +266,8 @@ class UserRepository(
         val cleanName = displayName.trim().take(80)
         val cleanUsername = UsernameGenerator.normalize(newUsername)
         val cleanBio = bio.trim().take(300)
+        val cleanPhone = phoneNumber.trim().take(30)
+        val phoneHashVal = if (cleanPhone.isNotBlank()) hashPhoneNumber(cleanPhone) else ""
         val validationError = UsernameGenerator.validate(cleanUsername)
         if (cleanName.isBlank()) return Result.failure(IllegalArgumentException("Display name is required."))
         if (validationError != null) return Result.failure(IllegalArgumentException(validationError))
@@ -318,6 +331,8 @@ class UserRepository(
                     "accountPrivacy" to privacy.name,
                     "profileCompleted" to true,
                     "discoverable" to !isBanned,
+                    "phoneNumber" to cleanPhone,
+                    "phoneHash" to phoneHashVal,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 if (isFirstUsername || isUsernameChanging) {
@@ -373,7 +388,7 @@ class UserRepository(
         val trimmed = query.trim().lowercase().removePrefix("@")
         val snap = db.collection("users")
             .whereEqualTo("discoverable", true)
-            .limit(120)
+            .limit(500)
             .get()
             .await()
         val all = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -385,7 +400,7 @@ class UserRepository(
                 it.displayNameLower.contains(trimmed) ||
                     it.username.contains(trimmed) ||
                     it.uid.lowercase() == trimmed
-            }
+            }.sortedBy { it.displayNameLower }
         }
         Result.success(filtered)
     } catch (e: CancellationException) {
@@ -395,21 +410,23 @@ class UserRepository(
         Result.failure(e)
     }
 
-    suspend fun getUsersByIds(uids: List<String>): Map<String, UserProfile> {
-        val result = mutableMapOf<String, UserProfile>()
-        for (uid in uids.distinct().take(50)) {
-            if (uid.isBlank()) continue
-            try {
-                val snap = db.collection("users").document(uid).get().await()
-                snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.let {
-                    result[uid] = it
+    suspend fun getUsersByIds(uids: List<String>): Map<String, UserProfile> = coroutineScope {
+        val uniqueUids = uids.distinct().filter { it.isNotBlank() }.take(80)
+        if (uniqueUids.isEmpty()) return@coroutineScope emptyMap()
+        val entries = uniqueUids.map { uid ->
+            async {
+                try {
+                    val snap = db.collection("users").document(uid).get().await()
+                    val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    if (profile != null) uid to profile else null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
             }
-        }
-        return result
+        }.awaitAll()
+        entries.filterNotNull().toMap()
     }
 
     suspend fun followOrRequestUser(currentUser: UserProfile, targetUser: UserProfile): Result<String> {
@@ -848,6 +865,48 @@ class UserRepository(
                 if (fe == null && error is CancellationException) throw error
                 emit(null)
             }
+
+    suspend fun getRegisteredContactsByPhone(context: Context): List<UserProfile> {
+        val phoneHashes = mutableSetOf<String>()
+        try {
+            val cr = context.contentResolver
+            val cursor = cr.query(
+                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                null, null, null
+            )
+            cursor?.use {
+                val numIdx = it.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+                while (it.moveToNext()) {
+                    if (numIdx >= 0) {
+                        val num = it.getString(numIdx).orEmpty()
+                        val h = hashPhoneNumber(num)
+                        if (h.isNotBlank()) {
+                            phoneHashes.add(h)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (phoneHashes.isEmpty()) return emptyList()
+
+        val matched = mutableListOf<UserProfile>()
+        val currentUid = auth.currentUser?.uid.orEmpty()
+        val chunks = phoneHashes.chunked(30)
+        for (chunk in chunks) {
+            try {
+                val snap = db.collection("users")
+                    .whereIn("phoneHash", chunk)
+                    .get()
+                    .await()
+                val users = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.uid != currentUid && !it.banned }
+                matched.addAll(users)
+            } catch (_: Exception) {}
+        }
+        return matched.distinctBy { it.uid }
+    }
 
     suspend fun deleteAccount(username: String): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not signed in."))

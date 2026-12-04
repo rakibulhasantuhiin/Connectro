@@ -5,6 +5,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
@@ -28,7 +29,7 @@ enum class ChatType {
 }
 
 enum class MessageType {
-    TEXT, VOICE, IMAGE, FILE;
+    TEXT, VOICE, IMAGE, FILE, CALL;
 
     companion object {
         fun safeValueOf(raw: String?): MessageType =
@@ -89,6 +90,8 @@ data class UserProfile(
     val discoverable: Boolean = false,
     val followersCount: Long = 0L,
     val followingCount: Long = 0L,
+    val phoneNumber: String = "",
+    val phoneHash: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -208,6 +211,11 @@ data class Message(
     val waveform: List<Long> = emptyList(),
     val replyToMessageId: String = "",
     val replyToPreview: String = "",
+    val callId: String = "",
+    val callStatus: String = "",
+    @get:PropertyName("isVideo") @field:PropertyName("isVideo") val isVideo: Boolean? = null,
+    val callDurationSec: Long = 0L,
+    val ringDurationSec: Long = 0L,
     val deliveredTo: List<String> = emptyList(),
     val seenBy: List<String> = emptyList(),
     val deleted: Boolean = false,
@@ -416,6 +424,20 @@ data class AppReleaseInfo(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class RtcRelayConfig(
+    @DocumentId val id: String = "",
+    val meteredDomain: String = "",
+    val meteredApiKey: String = "",
+    val turnUrls: String = "",
+    val turnUsername: String = "",
+    val turnCredential: String = "",
+    val forceRelay: Boolean = false,
+    val publishedBy: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 enum class CallStatus {
     RINGING, ACCEPTED, DECLINED, ENDED, MISSED;
 
@@ -442,9 +464,30 @@ data class VoiceCall(
     val calleeAvatar: String = "",
     val calleeVerified: Boolean = false,
     val memberUids: List<String> = emptyList(),
+    @get:PropertyName("isVideo")
+    @field:PropertyName("isVideo")
+    val isVideo: Boolean? = null,
+    val durationSec: Long? = null,
     val status: String = CallStatus.RINGING.name,
     val offerSdp: String = "",
     val answerSdp: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    @Exclude
+    fun resolvedIsVideo(): Boolean =
+        isVideo ?: offerSdp.contains("m=video", ignoreCase = true)
+
+    @Exclude
+    fun resolvedDurationSec(): Long {
+        durationSec?.let { return it.coerceAtLeast(0L) }
+        if (CallStatus.safeValueOf(status) == CallStatus.ENDED && answerSdp.isNotBlank()) {
+            val start = createdAt?.toDate()?.time ?: 0L
+            val end = updatedAt?.toDate()?.time ?: 0L
+            if (start > 0L && end > start) {
+                return ((end - start) / 1000L).coerceIn(0L, 86_400L)
+            }
+        }
+        return 0L
+    }
+}

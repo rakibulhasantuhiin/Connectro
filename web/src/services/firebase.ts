@@ -71,3 +71,14 @@ export async function hashEmailSha256(email: string): Promise<string> {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 }
+
+export async function hashPhoneNumberSha256(phone: string): Promise<string> {
+  const normalized = phone.replace(/[^0-9+]/g, '').trim();
+  if (normalized.length < 5) return '';
+  const data = new TextEncoder().encode(normalized);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+

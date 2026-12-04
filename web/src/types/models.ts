@@ -3,7 +3,7 @@ import type { Timestamp } from 'firebase/firestore';
 export type ThemeMode = 'SYSTEM' | 'LIGHT' | 'DARK';
 export type AccountPrivacy = 'PUBLIC' | 'PRIVATE';
 export type ChatType = 'DIRECT' | 'GROUP';
-export type MessageType = 'TEXT' | 'VOICE' | 'IMAGE' | 'FILE';
+export type MessageType = 'TEXT' | 'VOICE' | 'IMAGE' | 'FILE' | 'CALL';
 export type StoryMediaType = 'IMAGE' | 'VIDEO';
 export type CallStatus = 'RINGING' | 'ACCEPTED' | 'DECLINED' | 'ENDED' | 'MISSED';
 
@@ -30,6 +30,8 @@ export interface UserProfile {
   discoverable: boolean;
   followersCount: number;
   followingCount: number;
+  phoneNumber?: string;
+  phoneHash?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -82,6 +84,11 @@ export interface Message {
   deliveredTo: string[];
   seenBy: string[];
   deleted: boolean;
+  callId?: string;
+  callStatus?: CallStatus;
+  isVideo?: boolean;
+  callDurationSec?: number;
+  ringDurationSec?: number;
   isPendingSync?: boolean;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
@@ -218,6 +225,18 @@ export interface AppReleaseInfo {
   updatedAt?: Timestamp | null;
 }
 
+export interface RtcRelayConfig {
+  id: string;
+  meteredDomain: string;
+  meteredApiKey: string;
+  turnUrls: string;
+  turnUsername: string;
+  turnCredential: string;
+  forceRelay: boolean;
+  publishedBy: string;
+  updatedAt?: Timestamp | null;
+}
+
 export interface VoiceCall {
   id: string;
   callId: string;
@@ -233,6 +252,8 @@ export interface VoiceCall {
   calleeAvatar: string;
   calleeVerified: boolean;
   memberUids: string[];
+  isVideo?: boolean;
+  durationSec?: number | null;
   status: CallStatus;
   offerSdp: string;
   answerSdp: string;
@@ -300,6 +321,72 @@ export function formatDurationMs(ms: number): string {
   const min = Math.floor(totalSec / 60);
   const sec = totalSec % 60;
   return `${min}:${sec.toString().padStart(2, '0')}`;
+}
+
+export function isVideoCallRecord(call: VoiceCall): boolean {
+  if (typeof call.isVideo === 'boolean') return call.isVideo;
+  return /\bm=video\b/i.test(call.offerSdp || '');
+}
+
+export function resolveCallDurationSec(call: VoiceCall): number {
+  if (typeof call.durationSec === 'number' && Number.isFinite(call.durationSec)) {
+    return Math.max(0, Math.round(call.durationSec));
+  }
+  if (call.status === 'ENDED' && (call.answerSdp || '').trim().length > 0) {
+    const startMs = tsToMillis(call.createdAt);
+    const endMs = tsToMillis(call.updatedAt);
+    if (startMs > 0 && endMs > startMs) {
+      return Math.min(86_400, Math.max(0, Math.round((endMs - startMs) / 1000)));
+    }
+  }
+  return 0;
+}
+
+export function formatCallDurationSec(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const rem = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}h ${mins.toString().padStart(2, '0')}m ${rem.toString().padStart(2, '0')}s`;
+  }
+  return `${mins}:${rem.toString().padStart(2, '0')}`;
+}
+
+export function formatCallDurationShort(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const rem = safe % 60;
+  if (hrs > 0) return `${hrs}h ${mins.toString().padStart(2, '0')}m`;
+  if (mins > 0) return `${mins}m ${rem}s`;
+  return `${rem}s`;
+}
+
+export function formatCallTimestamp(ts?: Timestamp | null): string {
+  const ms = tsToMillis(ts);
+  if (!ms) return 'Just now';
+  const d = new Date(ms);
+  const now = new Date();
+  const sameDay =
+    d.getDate() === now.getDate() &&
+    d.getMonth() === now.getMonth() &&
+    d.getFullYear() === now.getFullYear();
+  const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (sameDay) {
+    return `Today, ${timeStr}`;
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    d.getDate() === yesterday.getDate() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getFullYear() === yesterday.getFullYear();
+  if (isYesterday) {
+    return `Yesterday, ${timeStr}`;
+  }
+  const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return `${dateStr}, ${timeStr}`;
 }
 
 export function formatStoryTimestamp(ts?: Timestamp | null): string {
