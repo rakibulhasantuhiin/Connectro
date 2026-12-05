@@ -270,9 +270,43 @@ export function tsToMillis(ts?: Timestamp | null): number {
 
 export function isActuallyOnline(user?: UserProfile | null, nowMs = Date.now()): boolean {
   if (!user || !user.online) return false;
-  const hb = tsToMillis(user.lastHeartbeatAt);
+  const hb = tsToMillis(user.lastHeartbeatAt) || tsToMillis(user.lastSeenAt);
   if (!hb) return false;
-  return nowMs - hb <= 75_000;
+  return nowMs - hb <= 270_000;
+}
+
+export function resolveLastSeenMs(user?: UserProfile | null, fallbackRecentMs = 0): number {
+  return Math.max(
+    tsToMillis(user?.lastHeartbeatAt),
+    tsToMillis(user?.lastSeenAt),
+    fallbackRecentMs > 0 ? fallbackRecentMs : 0
+  );
+}
+
+export function formatLastSeenMs(ms: number, nowMs = Date.now()): string {
+  if (!ms) return '';
+  const diff = Math.max(0, nowMs - ms);
+  if (diff < 60_000) return 'just now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  const d = new Date(ms);
+  const now = new Date(nowMs);
+  const sameDay =
+    d.getDate() === now.getDate() &&
+    d.getMonth() === now.getMonth() &&
+    d.getFullYear() === now.getFullYear();
+  if (sameDay) {
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    d.getDate() === yesterday.getDate() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getFullYear() === yesterday.getFullYear();
+  if (isYesterday) {
+    return `Yesterday ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+  }
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
 const MONTH_NAMES = [

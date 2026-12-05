@@ -55,6 +55,7 @@ class ChatRepository(
     fun observeChats(uid: String): Flow<List<Chat>> =
         db.collection("chats")
             .whereArrayContains("memberUids", uid)
+            .limit(60)
             .snapshots()
             .map { snap ->
                 snap.toObjects(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -86,6 +87,7 @@ class ChatRepository(
     fun observeChatMembers(uid: String): Flow<Map<String, ChatMember>> =
         db.collection("chatMembers")
             .whereEqualTo("userId", uid)
+            .limit(60)
             .snapshots()
             .map { snap ->
                 snap.toObjects(ChatMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -101,6 +103,8 @@ class ChatRepository(
     companion object {
         private val blockedPairCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
         private val loggedCallIds = ConcurrentHashMap.newKeySet<String>()
+        private val markedSeenMsgIds = ConcurrentHashMap.newKeySet<String>()
+        private val lastMemberReadWriteMs = ConcurrentHashMap<String, Long>()
 
         fun formatCallDurationShort(seconds: Long): String {
             val s = seconds.coerceAtLeast(0L)
@@ -118,7 +122,7 @@ class ChatRepository(
         val pairKey = if (uidA <= uidB) "${uidA}_${uidB}" else "${uidB}_${uidA}"
         val now = System.currentTimeMillis()
         blockedPairCache[pairKey]?.let { (cached, ts) ->
-            if (now - ts < 15_000L) return cached
+            if (now - ts < 120_000L) return cached
         }
         val doc1 = "${uidA}_${uidB}"
         val doc2 = "${uidB}_${uidA}"
@@ -519,7 +523,7 @@ class ChatRepository(
                     )
                 }
 
-            val syncedFast = withTimeoutOrNull(1400L) {
+            withTimeoutOrNull(1400L) {
                 msgTask.await()
                 chatUpdateTask.await()
                 memberUpdateTasks.forEach { task ->
@@ -528,23 +532,6 @@ class ChatRepository(
                     } catch (_: Exception) {}
                 }
                 true
-            } ?: false
-
-            // Increment privacy-preserving totalMessages counter only when server responded fast (zero extra bytes offline)
-            if (syncedFast) {
-                try {
-                    withTimeoutOrNull(700L) {
-                        val summaryRef = db.collection("analytics").document("summary")
-                        if (summaryRef.get().await().exists()) {
-                            summaryRef.update(
-                                mapOf(
-                                    "totalMessages" to FieldValue.increment(1L),
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            ).await()
-                        }
-                    }
-                } catch (_: Exception) {}
             }
 
             Result.success(Unit)
@@ -556,30 +543,58 @@ class ChatRepository(
         }
     }
 
-    suspend fun markChatSeen(chatId: String, messages: List<Message>): Result<Unit> {
+    suspend fun markChatSeen(
+        chatId: String,
+        messages: List<Message>,
+        currentUnreadCount: Long? = null
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val unseen = messages.filter {
+            !it.isPendingSync &&
+                it.senderId != uid &&
+                !it.seenBy.contains(uid) &&
+                !markedSeenMsgIds.contains(it.id)
+        }.take(15)
+        val now = System.currentTimeMillis()
+        val lastMemberWrite = lastMemberReadWriteMs[chatId] ?: 0L
+        val shouldResetUnread = unseen.isNotEmpty() ||
+            (currentUnreadCount != null && currentUnreadCount > 0L) ||
+            (currentUnreadCount == null && now - lastMemberWrite > 5L * 60L * 1000L)
+
+        if (!shouldResetUnread && unseen.isEmpty()) {
+            return Result.success(Unit)
+        }
+
         return try {
-            val memberTask = db.collection("chatMembers").document("${chatId}_${uid}").update(
-                mapOf(
-                    "unreadCount" to 0L,
-                    "lastReadAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-            val unseen = messages.filter { it.senderId != uid && !it.seenBy.contains(uid) }.take(15)
-            val msgTasks = unseen.map { msg ->
-                db.collection("chats").document(chatId).collection("messages").document(msg.id).update(
-                    mapOf(
-                        "deliveredTo" to FieldValue.arrayUnion(uid),
-                        "seenBy" to FieldValue.arrayUnion(uid),
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val tasks = ArrayList<com.google.android.gms.tasks.Task<*>>(unseen.size + 1)
+            if (shouldResetUnread) {
+                lastMemberReadWriteMs[chatId] = now
+                tasks.add(
+                    db.collection("chatMembers").document("${chatId}_${uid}").update(
+                        mapOf(
+                            "unreadCount" to 0L,
+                            "lastReadAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
                 )
             }
-            withTimeoutOrNull(1200L) {
-                com.google.android.gms.tasks.Tasks
-                    .whenAllComplete(listOf(memberTask) + msgTasks)
-                    .await()
+            unseen.forEach { msg ->
+                markedSeenMsgIds.add(msg.id)
+                tasks.add(
+                    db.collection("chats").document(chatId).collection("messages").document(msg.id).update(
+                        mapOf(
+                            "deliveredTo" to FieldValue.arrayUnion(uid),
+                            "seenBy" to FieldValue.arrayUnion(uid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                )
+            }
+            if (tasks.isNotEmpty()) {
+                withTimeoutOrNull(1200L) {
+                    com.google.android.gms.tasks.Tasks.whenAllComplete(tasks).await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -818,7 +833,7 @@ class ChatRepository(
         }
     }
 
-    fun observeCallHistory(uid: String, limitCount: Int = 80): Flow<List<VoiceCall>> =
+    fun observeCallHistory(uid: String, limitCount: Int = 50): Flow<List<VoiceCall>> =
         db.collection("calls")
             .whereArrayContains("memberUids", uid)
             .limit(limitCount.toLong())

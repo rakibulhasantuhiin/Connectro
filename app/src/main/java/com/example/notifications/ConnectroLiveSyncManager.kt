@@ -86,6 +86,7 @@ object ConnectroLiveSyncManager {
 
         chatsListener = db.collection("chats")
             .whereArrayContains("memberUids", uid)
+            .limit(50)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
                 val chats = snap.toObjects(Chat::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -181,6 +182,7 @@ object ConnectroLiveSyncManager {
             }
         callsListener = db.collection("calls")
             .whereArrayContains("memberUids", uid)
+            .limit(30)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
                 val calls = snap.toObjects(VoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

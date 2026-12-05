@@ -4,7 +4,9 @@ import {
   BadgeCheck,
   Bell,
   Cake,
+  Contact,
   Edit3,
+  Globe,
   History,
   Lock,
   LogOut,
@@ -25,6 +27,8 @@ import { CallHistoryList, type CallHistoryFilter } from './CallHistoryList';
 import { auth } from '../services/firebase';
 import {
   deleteMyAccount,
+  findUserByExactUsername,
+  findUsersByPhoneNumbers,
   getOrCreateDirectChat,
   loadAdminDashboard,
   loadAdminLogs,
@@ -46,8 +50,10 @@ import {
   setUserBanned,
   setUserVerified,
   submitVerificationRequest,
-  unblockUser
+  unblockUser,
+  updateAccountPrivacy
 } from '../services/connectroService';
+import { loadCachedDirectory, saveCachedDirectory } from '../services/localCache';
 import {
   type AdminDashboardMetrics,
   type AdminLog,
@@ -100,6 +106,13 @@ export const PeoplePane: React.FC<{
   const [requests, setRequests] = useState<FollowRequest[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [phoneMatches, setPhoneMatches] = useState<UserProfile[]>([]);
+  const [phoneSyncing, setPhoneSyncing] = useState(false);
+  const [phoneSyncTried, setPhoneSyncTried] = useState(false);
+  const [manualPhoneQuery, setManualPhoneQuery] = useState('');
+  const [exactMatch, setExactMatch] = useState<UserProfile | null>(null);
 
   useEffect(() => {
     const u1 = observeIncomingFollowRequests(currentUser.uid, setRequests);
@@ -110,13 +123,22 @@ export const PeoplePane: React.FC<{
     };
   }, [currentUser.uid]);
 
-  const loadPeople = async (showSpinner: boolean) => {
+  const loadPeople = async (showSpinner: boolean, forceRemote = false) => {
+    if (!forceRemote && cachedPeopleOwnerUid === currentUser.uid && cachedPeopleList.length > 0) {
+      const disk = loadCachedDirectory(currentUser.uid);
+      if (disk.isFresh) {
+        setAllUsers(cachedPeopleList);
+        setLoading(false);
+        return;
+      }
+    }
     if (showSpinner) setLoading(true);
     else setRefreshing(true);
     try {
       const res = await searchDiscoverableUsers('', currentUser.uid);
       cachedPeopleOwnerUid = currentUser.uid;
       cachedPeopleList = res;
+      saveCachedDirectory(currentUser.uid, res);
       setAllUsers(res);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load contacts');
@@ -127,27 +149,115 @@ export const PeoplePane: React.FC<{
   };
 
   useEffect(() => {
-    const hasCache = cachedPeopleOwnerUid === currentUser.uid && cachedPeopleList.length > 0;
-    if (hasCache) {
+    const memFresh = cachedPeopleOwnerUid === currentUser.uid && cachedPeopleList.length > 0;
+    const disk = loadCachedDirectory(currentUser.uid);
+    if (memFresh) {
       setAllUsers(cachedPeopleList);
       setLoading(false);
+      if (!disk.isFresh) void loadPeople(false, true);
+    } else if (disk.users.length > 0) {
+      cachedPeopleOwnerUid = currentUser.uid;
+      cachedPeopleList = disk.users;
+      setAllUsers(disk.users);
+      setLoading(false);
+      if (!disk.isFresh) void loadPeople(false, true);
+    } else {
+      void loadPeople(true, true);
     }
-    void loadPeople(!hasCache);
   }, [currentUser.uid]);
 
-  const filteredUsers = useMemo(() => {
+  useEffect(() => {
     const q = queryText.trim().toLowerCase().replace(/^@/, '');
-    if (!q) return allUsers;
-    return allUsers.filter(
+    if (q.length < 3) {
+      setExactMatch(null);
+      return;
+    }
+    const alreadyLocal = allUsers.some(
       (u) =>
         u.displayNameLower.includes(q) ||
         u.username.toLowerCase().includes(q) ||
         u.uid.toLowerCase() === q
     );
-  }, [allUsers, queryText]);
+    if (alreadyLocal) {
+      setExactMatch(null);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(() => {
+      findUserByExactUsername(q, currentUser.uid)
+        .then((u) => {
+          if (!cancelled) setExactMatch(u);
+        })
+        .catch(() => {});
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [queryText, allUsers, currentUser.uid]);
+
+  const filteredUsers = useMemo(() => {
+    const q = queryText.trim().toLowerCase().replace(/^@/, '');
+    if (!q) return allUsers;
+    const matches = allUsers.filter(
+      (u) =>
+        u.displayNameLower.includes(q) ||
+        u.username.toLowerCase().includes(q) ||
+        u.uid.toLowerCase() === q
+    );
+    if (exactMatch && !matches.some((u) => u.uid === exactMatch.uid)) {
+      return [exactMatch, ...matches];
+    }
+    return matches;
+  }, [allUsers, queryText, exactMatch]);
 
   const unreadNotifs = notifications.filter((n) => !n.read).length;
   const activityBadge = requests.length + unreadNotifs;
+  const supportsWebContactsPicker =
+    typeof navigator !== 'undefined' &&
+    'contacts' in navigator &&
+    typeof (navigator as unknown as { contacts?: { select?: unknown } }).contacts?.select === 'function';
+
+  const handleWebContactsSync = async () => {
+    setError(null);
+    setPhoneSyncing(true);
+    try {
+      const picker = (navigator as unknown as {
+        contacts: { select: (props: string[], opts: { multiple: boolean }) => Promise<Array<{ tel?: string[] }>> };
+      }).contacts;
+      const picked = await picker.select(['tel'], { multiple: true });
+      const phones = picked.flatMap((c) => c.tel || []).filter(Boolean);
+      const matches = await findUsersByPhoneNumbers(phones, currentUser.uid);
+      setPhoneMatches(matches);
+      setPhoneSyncTried(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Unable to access contacts');
+    } finally {
+      setPhoneSyncing(false);
+    }
+  };
+
+  const handleManualPhoneLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const phones = manualPhoneQuery
+      .split(/[,;\n]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 5);
+    if (phones.length === 0) return;
+    setError(null);
+    setPhoneSyncing(true);
+    try {
+      const matches = await findUsersByPhoneNumbers(phones, currentUser.uid);
+      setPhoneMatches(matches);
+      setPhoneSyncTried(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Phone lookup failed');
+    } finally {
+      setPhoneSyncing(false);
+    }
+  };
+
+  const phoneMatchIds = useMemo(() => new Set(phoneMatches.map((m) => m.uid)), [phoneMatches]);
 
   return (
     <div className="flex flex-col h-full liquid-backdrop">
@@ -165,7 +275,7 @@ export const PeoplePane: React.FC<{
             {tab === 'CONTACTS' && (
               <button
                 type="button"
-                onClick={() => void loadPeople(allUsers.length === 0)}
+                onClick={() => void loadPeople(allUsers.length === 0, true)}
                 className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
                 title="Refresh people"
                 aria-label="Refresh people"
@@ -260,101 +370,215 @@ export const PeoplePane: React.FC<{
         {error && <ErrorAlert message={error} onDismiss={() => setError(null)} />}
 
         {tab === 'CONTACTS' ? (
-          loading ? (
-            <LoadingSpinner label="Loading contacts..." />
-          ) : filteredUsers.length === 0 ? (
-            <div className="text-center py-12 text-sm text-[var(--text-secondary)]">
-              No matching Connectro accounts found.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {filteredUsers.map((u) => (
-                <div
-                  key={u.uid}
-                  className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3 hover:border-[#1E6FFF]/50 transition"
-                >
-                  <AvatarView
-                    avatarData={u.avatarData}
-                    displayName={u.displayName}
-                    size="md"
-                    isOnline={u.accountPrivacy !== 'PRIVATE' && isActuallyOnline(u)}
-                    onClick={() => onOpenUserProfile(u.uid)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onOpenUserProfile(u.uid)}
-                    className="flex-1 min-w-0 text-left cursor-pointer"
-                  >
-                    <NameWithBadge
-                      name={u.displayName}
-                      verified={u.verified}
-                      singleLine
-                      className="font-bold text-sm block"
-                      badgeSize={14}
-                    />
-                    <div className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1">
-                      <span>@{u.username} &bull; {u.followersCount} followers</span>
-                      {u.accountPrivacy === 'PRIVATE' && <Lock size={11} className="shrink-0" />}
+          <>
+            <div className="p-3.5 rounded-2xl liquid-glass space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[#1E6FFF]/14 text-[#1E6FFF] flex items-center justify-center shrink-0">
+                    <Contact size={18} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold">Phone Contacts on Connectro</div>
+                    <div className="text-xs text-[var(--text-secondary)]">
+                      Find friends using the mobile numbers saved on their Connectro profiles.
                     </div>
-                  </button>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {onStartCall && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const chatId = await getOrCreateDirectChat(u.uid);
-                              onStartCall(u, chatId, false);
-                            } catch (e) {
-                              setError(e instanceof Error ? e.message : 'Cannot start voice call');
-                            }
-                          }}
-                          className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
-                          title="Voice Call"
-                          aria-label={`Voice call ${u.displayName}`}
-                        >
-                          <Phone size={16} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const chatId = await getOrCreateDirectChat(u.uid);
-                              onStartCall(u, chatId, true);
-                            } catch (e) {
-                              setError(e instanceof Error ? e.message : 'Cannot start video call');
-                            }
-                          }}
-                          className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
-                          title="Video Call"
-                          aria-label={`Video call ${u.displayName}`}
-                        >
-                          <Video size={16} />
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const chatId = await getOrCreateDirectChat(u.uid);
-                          onOpenChat(chatId);
-                        } catch (e) {
-                          setError(e instanceof Error ? e.message : 'Cannot start chat');
-                        }
-                      }}
-                      className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer transition"
-                      title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
-                      aria-label={`Message ${u.displayName}`}
-                    >
-                      <MessageCircle size={16} />
-                    </button>
                   </div>
                 </div>
-              ))}
+                {supportsWebContactsPicker && (
+                  <button
+                    type="button"
+                    disabled={phoneSyncing}
+                    onClick={handleWebContactsSync}
+                    className="px-3.5 py-2 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {phoneSyncing ? 'Syncing...' : 'Sync Phone Contacts'}
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={handleManualPhoneLookup} className="flex gap-2">
+                <input
+                  type="tel"
+                  value={manualPhoneQuery}
+                  onChange={(e) => setManualPhoneQuery(e.target.value)}
+                  placeholder="Enter phone number(s) to find friends (e.g. +8801...)"
+                  className="flex-1 px-3.5 py-2 rounded-xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] text-xs focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
+                />
+                <button
+                  type="submit"
+                  disabled={phoneSyncing || manualPhoneQuery.trim().length < 5}
+                  className="px-3.5 py-2 rounded-xl bg-[#1E6FFF]/15 text-[#1E6FFF] hover:bg-[#1E6FFF]/25 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {phoneSyncing ? 'Searching...' : 'Find'}
+                </button>
+              </form>
+
+              {phoneSyncTried && phoneMatches.length === 0 && (
+                <div className="text-xs text-[var(--text-secondary)]">
+                  No Connectro account found for those phone number(s).
+                </div>
+              )}
+
+              {phoneMatches.length > 0 && (
+                <div className="pt-1 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[#1E6FFF]">
+                    Matched Contacts ({phoneMatches.length})
+                  </div>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5">
+                    {phoneMatches.map((u) => (
+                      <div
+                        key={`phone_${u.uid}`}
+                        className="p-3 rounded-2xl bg-[var(--bg-surface-variant)]/50 border border-[#1E6FFF]/30 flex items-center gap-3"
+                      >
+                        <AvatarView
+                          avatarData={u.avatarData}
+                          displayName={u.displayName}
+                          size="md"
+                          isOnline={u.accountPrivacy !== 'PRIVATE' && isActuallyOnline(u)}
+                          onClick={() => onOpenUserProfile(u.uid)}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onOpenUserProfile(u.uid)}
+                          className="flex-1 min-w-0 text-left cursor-pointer"
+                        >
+                          <NameWithBadge
+                            name={u.displayName}
+                            verified={u.verified}
+                            singleLine
+                            className="font-bold text-sm block"
+                            badgeSize={14}
+                          />
+                          <div className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1.5">
+                            <span>@{u.username}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-[#1E6FFF]/14 text-[#1E6FFF] text-[10px] font-semibold">
+                              In Contacts
+                            </span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const chatId = await getOrCreateDirectChat(u.uid);
+                              onOpenChat(chatId);
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : 'Cannot start chat');
+                            }
+                          }}
+                          className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer transition"
+                          title="Message"
+                        >
+                          <MessageCircle size={16} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
-          )
+
+            {loading ? (
+              <LoadingSpinner label="Loading contacts..." />
+            ) : filteredUsers.length === 0 ? (
+              <div className="text-center py-12 text-sm text-[var(--text-secondary)]">
+                No matching Connectro accounts found.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {filteredUsers.map((u) => (
+                  <div
+                    key={u.uid}
+                    className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3 hover:border-[#1E6FFF]/50 transition"
+                  >
+                    <AvatarView
+                      avatarData={u.avatarData}
+                      displayName={u.displayName}
+                      size="md"
+                      isOnline={u.accountPrivacy !== 'PRIVATE' && isActuallyOnline(u)}
+                      onClick={() => onOpenUserProfile(u.uid)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onOpenUserProfile(u.uid)}
+                      className="flex-1 min-w-0 text-left cursor-pointer"
+                    >
+                      <NameWithBadge
+                        name={u.displayName}
+                        verified={u.verified}
+                        singleLine
+                        className="font-bold text-sm block"
+                        badgeSize={14}
+                      />
+                      <div className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1.5">
+                        <span>@{u.username} &bull; {u.followersCount} followers</span>
+                        {u.accountPrivacy === 'PRIVATE' && <Lock size={11} className="shrink-0" />}
+                        {phoneMatchIds.has(u.uid) && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#1E6FFF]/14 text-[#1E6FFF] text-[10px] font-semibold">
+                            In Contacts
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onStartCall && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const chatId = await getOrCreateDirectChat(u.uid);
+                                onStartCall(u, chatId, false);
+                              } catch (e) {
+                                setError(e instanceof Error ? e.message : 'Cannot start voice call');
+                              }
+                            }}
+                            className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                            title="Voice Call"
+                            aria-label={`Voice call ${u.displayName}`}
+                          >
+                            <Phone size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const chatId = await getOrCreateDirectChat(u.uid);
+                                onStartCall(u, chatId, true);
+                              } catch (e) {
+                                setError(e instanceof Error ? e.message : 'Cannot start video call');
+                              }
+                            }}
+                            className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                            title="Video Call"
+                            aria-label={`Video call ${u.displayName}`}
+                          >
+                            <Video size={16} />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const chatId = await getOrCreateDirectChat(u.uid);
+                            onOpenChat(chatId);
+                          } catch (e) {
+                            setError(e instanceof Error ? e.message : 'Cannot start chat');
+                          }
+                        }}
+                        className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer transition"
+                        title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
+                        aria-label={`Message ${u.displayName}`}
+                      >
+                        <MessageCircle size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         ) : (
           <div className="max-w-3xl mx-auto">
             <CallHistoryList
@@ -420,40 +644,66 @@ export const PeoplePane: React.FC<{
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {requestError && <ErrorAlert message={requestError} onDismiss={() => setRequestError(null)} />}
               {activitySubTab === 'REQUESTS' ? (
                 requests.length === 0 ? (
                   <div className="text-center py-10 text-sm text-[var(--text-secondary)]">
                     No pending follow requests.
                   </div>
                 ) : (
-                  requests.map((req) => (
-                    <div
-                      key={req.id}
-                      className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3"
-                    >
-                      <AvatarView avatarData={req.fromAvatar} displayName={req.fromName} size="md" />
-                      <div className="flex-1 min-w-0">
-                        <NameWithBadge name={req.fromName} className="font-bold text-sm block" badgeSize={14} />
-                        <div className="text-xs text-[var(--text-secondary)]">@{req.fromUsername}</div>
+                  requests.map((req) => {
+                    const isReqBusy = busyRequestId === req.id;
+                    return (
+                      <div
+                        key={req.id}
+                        className="p-3.5 rounded-2xl liquid-glass flex items-center gap-3"
+                      >
+                        <AvatarView avatarData={req.fromAvatar} displayName={req.fromName} size="md" />
+                        <div className="flex-1 min-w-0">
+                          <NameWithBadge name={req.fromName} className="font-bold text-sm block" badgeSize={14} />
+                          <div className="text-xs text-[var(--text-secondary)]">@{req.fromUsername}</div>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={isReqBusy}
+                            onClick={async () => {
+                              setBusyRequestId(req.id);
+                              setRequestError(null);
+                              try {
+                                await respondToFollowRequest(req, true, currentUser);
+                              } catch (err) {
+                                setRequestError(err instanceof Error ? err.message : 'Unable to accept request');
+                              } finally {
+                                setBusyRequestId(null);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            {isReqBusy ? '...' : 'Accept'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isReqBusy}
+                            onClick={async () => {
+                              setBusyRequestId(req.id);
+                              setRequestError(null);
+                              try {
+                                await respondToFollowRequest(req, false, currentUser);
+                              } catch (err) {
+                                setRequestError(err instanceof Error ? err.message : 'Unable to decline request');
+                              } finally {
+                                setBusyRequestId(null);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-variant)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                          >
+                            Decline
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => respondToFollowRequest(req, true, currentUser)}
-                          className="px-3 py-1.5 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Accept
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => respondToFollowRequest(req, false, currentUser)}
-                          className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-variant)] text-xs font-semibold cursor-pointer"
-                        >
-                          Decline
-                        </button>
-                      </div>
-                    </div>
-                  ))
+                    );
+                  })
                 )
               ) : notifications.length === 0 ? (
                 <div className="text-center py-10 text-sm text-[var(--text-secondary)]">
@@ -675,6 +925,43 @@ export const SettingsAndProfilePane: React.FC<{
                 Enable
               </button>
             )}
+          </div>
+
+          <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF]">
+                {currentUser.accountPrivacy === 'PRIVATE' ? <Lock size={17} /> : <Globe size={17} />}
+              </div>
+              <div>
+                <div className="text-sm font-semibold">
+                  {currentUser.accountPrivacy === 'PRIVATE' ? 'Private Account' : 'Public Account'}
+                </div>
+                <div className="text-xs text-[var(--text-secondary)]">
+                  {currentUser.accountPrivacy === 'PRIVATE'
+                    ? 'Followers must be approved before viewing full details'
+                    : 'Anyone on Connectro can follow directly'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                setError(null);
+                const next = currentUser.accountPrivacy === 'PRIVATE' ? 'PUBLIC' : 'PRIVATE';
+                try {
+                  await updateAccountPrivacy(next);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : 'Unable to switch account privacy');
+                }
+              }}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                currentUser.accountPrivacy === 'PRIVATE'
+                  ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                  : 'bg-[#1E6FFF]/15 text-[#1E6FFF]'
+              }`}
+            >
+              {currentUser.accountPrivacy === 'PRIVATE' ? 'Switch to Public' : 'Switch to Private'}
+            </button>
           </div>
         </div>
 

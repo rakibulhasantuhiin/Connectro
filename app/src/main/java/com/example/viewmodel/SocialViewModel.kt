@@ -1,12 +1,13 @@
 package com.example.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
+import com.example.data.LocalCacheStore
 import com.example.data.StoryRepository
 import com.example.data.UserRepository
 import com.example.data.VerificationAndAdminRepository
-import com.example.data.unwrapFirestoreMessage
 import com.example.model.Block
 import com.example.model.FollowRequest
 import com.example.model.Story
@@ -16,12 +17,14 @@ import com.example.model.StoryView
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.VerificationRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -30,14 +33,19 @@ class SocialViewModel(
     private val chatRepo: ChatRepository,
     private val storyRepo: StoryRepository,
     private val verifRepo: VerificationAndAdminRepository,
-    val currentUserId: String
+    val currentUserId: String,
+    appContext: Context? = null
 ) : ViewModel() {
 
+    private val localCache = appContext?.let { LocalCacheStore(it, currentUserId) }
     private val _searchResults = MutableStateFlow<UiState<List<UserProfile>>>(UiState.Loading)
     val searchResults: StateFlow<UiState<List<UserProfile>>> = _searchResults.asStateFlow()
 
     private var cachedDiscoverableUsers: List<UserProfile>? = null
+    private var directoryCacheFresh: Boolean = false
     private var lastSubmittedQuery: String = ""
+    private var searchLookupJob: Job? = null
+    private var profileObserveJob: Job? = null
 
     val myVerificationRequest: StateFlow<VerificationRequest?> = verifRepo.observeMyVerificationRequest(currentUserId)
         .catch { emit(null) }
@@ -74,16 +82,40 @@ class SocialViewModel(
     private val _phoneContacts = MutableStateFlow<List<UserProfile>>(emptyList())
     val phoneContacts: StateFlow<List<UserProfile>> = _phoneContacts.asStateFlow()
 
+    private val _phoneContactsSyncing = MutableStateFlow(false)
+    val phoneContactsSyncing: StateFlow<Boolean> = _phoneContactsSyncing.asStateFlow()
+
+    private val _phoneContactsError = MutableStateFlow<String?>(null)
+    val phoneContactsError: StateFlow<String?> = _phoneContactsError.asStateFlow()
+
+    private val _phoneContactsSyncedOnce = MutableStateFlow(false)
+    val phoneContactsSyncedOnce: StateFlow<Boolean> = _phoneContactsSyncedOnce.asStateFlow()
+
     init {
-        refreshDiscoverableUsers(force = true)
+        val (diskUsers, isFresh) = localCache?.loadDirectoryCache() ?: (emptyList<UserProfile>() to false)
+        if (diskUsers.isNotEmpty()) {
+            cachedDiscoverableUsers = diskUsers
+            directoryCacheFresh = isFresh
+            _searchResults.value = UiState.Success(filterUsersLocally(diskUsers, lastSubmittedQuery))
+        }
+        if (!isFresh) {
+            refreshDiscoverableUsers(force = false)
+        }
     }
 
     fun syncPhoneContacts(context: android.content.Context) {
         viewModelScope.launch {
-            try {
-                val list = userRepo.getRegisteredContactsByPhone(context)
-                _phoneContacts.value = list
-            } catch (_: Exception) {}
+            _phoneContactsSyncing.value = true
+            _phoneContactsError.value = null
+            userRepo.getRegisteredContactsByPhone(context)
+                .onSuccess { list ->
+                    _phoneContacts.value = list
+                    _phoneContactsSyncedOnce.value = true
+                }
+                .onFailure { err ->
+                    _phoneContactsError.value = err.message ?: "Unable to sync phone contacts"
+                }
+            _phoneContactsSyncing.value = false
         }
     }
 
@@ -102,9 +134,27 @@ class SocialViewModel(
 
     fun searchUsers(query: String) {
         lastSubmittedQuery = query
+        searchLookupJob?.cancel()
         val cached = cachedDiscoverableUsers
         if (cached != null) {
-            _searchResults.value = UiState.Success(filterUsersLocally(cached, query))
+            val localMatches = filterUsersLocally(cached, query)
+            _searchResults.value = UiState.Success(localMatches)
+            val clean = query.trim().lowercase().removePrefix("@")
+            if (localMatches.isEmpty() && clean.length >= 3) {
+                searchLookupJob = viewModelScope.launch {
+                    delay(300L)
+                    val remoteMatch = userRepo.findUserByExactUsername(clean, currentUserId)
+                    if (remoteMatch != null) {
+                        val updated = (cachedDiscoverableUsers.orEmpty() + remoteMatch)
+                            .distinctBy { it.uid }
+                            .sortedBy { it.displayNameLower }
+                        cachedDiscoverableUsers = updated
+                        if (lastSubmittedQuery == query) {
+                            _searchResults.value = UiState.Success(listOf(remoteMatch))
+                        }
+                    }
+                }
+            }
             return
         }
         refreshDiscoverableUsers(force = false)
@@ -112,15 +162,18 @@ class SocialViewModel(
 
     fun refreshDiscoverableUsers(force: Boolean = true) {
         viewModelScope.launch {
+            if (!force && directoryCacheFresh && cachedDiscoverableUsers != null) {
+                return@launch
+            }
             if (cachedDiscoverableUsers == null) {
                 _searchResults.value = UiState.Loading
-            } else if (!force) {
-                return@launch
             }
             userRepo.searchDiscoverableUsers("", currentUserId)
                 .onSuccess { allUsers ->
                     cachedDiscoverableUsers = allUsers
+                    directoryCacheFresh = true
                     _searchResults.value = UiState.Success(filterUsersLocally(allUsers, lastSubmittedQuery))
+                    launch(Dispatchers.IO) { localCache?.saveDirectoryCache(allUsers) }
                 }
                 .onFailure {
                     if (cachedDiscoverableUsers == null) {
@@ -131,16 +184,21 @@ class SocialViewModel(
     }
 
     fun loadUserProfile(targetUid: String) {
-        viewModelScope.launch {
-            _selectedProfile.value = UiState.Loading
-            userRepo.getUser(targetUid)
-                .onSuccess { profile ->
-                    _selectedProfile.value = UiState.Success(profile)
-                    if (profile != null && targetUid != currentUserId) {
-                        _relationshipStatus.value = userRepo.getRelationshipStatus(currentUserId, targetUid)
-                    }
+        profileObserveJob?.cancel()
+        _selectedProfile.value = UiState.Loading
+        profileObserveJob = viewModelScope.launch {
+            if (targetUid != currentUserId) {
+                launch {
+                    _relationshipStatus.value = userRepo.getRelationshipStatus(currentUserId, targetUid)
                 }
-                .onFailure { _selectedProfile.value = UiState.Error(it.message ?: "Failed to load profile") }
+            }
+            userRepo.observeUser(targetUid)
+                .catch { err ->
+                    _selectedProfile.value = UiState.Error(err.message ?: "Failed to load profile")
+                }
+                .collect { profile ->
+                    _selectedProfile.value = UiState.Success(profile)
+                }
         }
     }
 

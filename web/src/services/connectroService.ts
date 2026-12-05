@@ -198,6 +198,18 @@ export async function checkIsAdmin(uid: string): Promise<boolean> {
   }
 }
 
+const USER_MEMORY_TTL_MS = 10 * 60 * 1000;
+const userMemoryCache = new Map<string, { user: UserProfile; fetchedAt: number }>();
+
+export function seedUsersMemoryCache(users: UserProfile[]): void {
+  const now = Date.now();
+  for (const u of users) {
+    if (u?.uid) {
+      userMemoryCache.set(u.uid, { user: u, fetchedAt: now });
+    }
+  }
+}
+
 export function observeUser(
   uid: string,
   cb: (user: UserProfile | null) => void,
@@ -206,7 +218,13 @@ export function observeUser(
   return onSnapshot(
     doc(db, 'users', uid),
     (snap) => {
-      cb(snap.exists() ? docToModel<UserProfile>(snap) : null);
+      if (snap.exists()) {
+        const model = docToModel<UserProfile>(snap);
+        userMemoryCache.set(uid, { user: model, fetchedAt: Date.now() });
+        cb(model);
+      } else {
+        cb(null);
+      }
     },
     (err) => {
       onError?.(err);
@@ -216,14 +234,29 @@ export function observeUser(
 
 export async function getUser(uid: string): Promise<UserProfile | null> {
   const snap = await getDoc(doc(db, 'users', uid));
-  return snap.exists() ? docToModel<UserProfile>(snap) : null;
+  if (!snap.exists()) return null;
+  const model = docToModel<UserProfile>(snap);
+  userMemoryCache.set(uid, { user: model, fetchedAt: Date.now() });
+  return model;
 }
 
-export async function getUsersByIds(uids: string[]): Promise<Record<string, UserProfile>> {
+export async function getUsersByIds(uids: string[], forceRefresh = false): Promise<Record<string, UserProfile>> {
   const map: Record<string, UserProfile> = {};
   const unique = Array.from(new Set(uids.filter(Boolean))).slice(0, 50);
+  const now = Date.now();
+  const toFetch: string[] = [];
+
+  for (const uid of unique) {
+    const cached = userMemoryCache.get(uid);
+    if (!forceRefresh && cached && now - cached.fetchedAt < USER_MEMORY_TTL_MS) {
+      map[uid] = cached.user;
+    } else {
+      toFetch.push(uid);
+    }
+  }
+
   await Promise.all(
-    unique.map(async (uid) => {
+    toFetch.map(async (uid) => {
       try {
         const u = await getUser(uid);
         if (u) map[uid] = u;
@@ -334,15 +367,46 @@ export async function saveProfileAndReserveUsername(params: {
   });
 }
 
-export async function updatePresence(online: boolean, sessionId: string): Promise<void> {
+export async function updateAccountPrivacy(privacy: AccountPrivacy): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Please sign in first.');
+  await updateDoc(doc(db, 'users', uid), {
+    accountPrivacy: privacy,
+    updatedAt: serverTimestamp()
+  });
+}
+
+let lastPresenceWriteMs = 0;
+let lastPresenceOnlineState: boolean | null = null;
+
+export async function updatePresence(
+  online: boolean,
+  sessionId: string,
+  opts?: { knownBanned?: boolean; knownActiveSessionId?: string; force?: boolean }
+): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
+  if (opts?.knownBanned) return;
+  const now = Date.now();
+
+  if (online && !opts?.force && lastPresenceOnlineState === true && now - lastPresenceWriteMs < 60_000) {
+    return;
+  }
+  if (!online && !opts?.force && lastPresenceOnlineState === false && now - lastPresenceWriteMs < 15_000) {
+    return;
+  }
+
   try {
     const userRef = doc(db, 'users', uid);
-    const snap = await getDoc(userRef);
-    if (!snap.exists() || snap.data()?.banned === true) return;
-    const activeSession = String(snap.data()?.activeSessionId || '');
-    if (!online && activeSession && activeSession !== sessionId) return;
+    if (!online) {
+      let activeSession = opts?.knownActiveSessionId ?? '';
+      if (!activeSession) {
+        const snap = await getDoc(userRef);
+        if (!snap.exists() || snap.data()?.banned === true) return;
+        activeSession = String(snap.data()?.activeSessionId || '');
+      }
+      if (activeSession && activeSession !== sessionId) return;
+    }
 
     const updates: Record<string, unknown> = {
       online,
@@ -353,28 +417,95 @@ export async function updatePresence(online: boolean, sessionId: string): Promis
       updates.lastHeartbeatAt = serverTimestamp();
       updates.activeSessionId = sessionId;
     }
+    lastPresenceWriteMs = now;
+    lastPresenceOnlineState = online;
     await updateDoc(userRef, updates);
   } catch {}
 }
 
+export async function touchPresenceIfStale(sessionId: string, knownBanned = false): Promise<void> {
+  if (knownBanned || !navigator.onLine) return;
+  const now = Date.now();
+  if (lastPresenceOnlineState === true && now - lastPresenceWriteMs < 90_000) return;
+  await updatePresence(true, sessionId, { knownBanned, force: true });
+}
+
+export async function findUserByExactUsername(searchText: string, currentUid: string): Promise<UserProfile | null> {
+  const clean = searchText.trim().toLowerCase().replace(/^@/, '');
+  if (!clean || !/^[a-z0-9._]{3,30}$/.test(clean)) return null;
+  try {
+    const unameSnap = await getDoc(doc(db, 'usernames', clean));
+    if (!unameSnap.exists()) return null;
+    const targetUid = String(unameSnap.data()?.uid || '');
+    if (!targetUid || targetUid === currentUid) return null;
+    const u = await getUser(targetUid);
+    if (!u || u.banned || !u.discoverable) return null;
+    return u;
+  } catch {
+    return null;
+  }
+}
+
 export async function searchDiscoverableUsers(searchText: string, currentUid: string): Promise<UserProfile[]> {
   const trimmed = searchText.trim().toLowerCase().replace(/^@/, '');
-  const q = query(collection(db, 'users'), where('discoverable', '==', true), limit(500));
+  const q = query(collection(db, 'users'), where('discoverable', '==', true), limit(80));
   const snap = await getDocs(q);
   const all = snap.docs
     .map((d) => docToModel<UserProfile>(d))
     .filter((u) => u.uid !== currentUid && !u.banned)
     .sort((a, b) => a.displayNameLower.localeCompare(b.displayNameLower));
+  seedUsersMemoryCache(all);
 
   if (!trimmed) {
     return all;
   }
-  return all.filter(
+  const filtered = all.filter(
     (u) =>
       u.displayNameLower.includes(trimmed) ||
       u.username.includes(trimmed) ||
       u.uid.toLowerCase() === trimmed
   );
+  if (filtered.length > 0) return filtered;
+  const exact = await findUserByExactUsername(trimmed, currentUid);
+  return exact ? [exact] : [];
+}
+
+export async function findUsersByPhoneNumbers(phones: string[], currentUid: string): Promise<UserProfile[]> {
+  const hashSet = new Set<string>();
+  for (const raw of phones) {
+    const cleaned = raw.replace(/[^0-9+]/g, '').trim();
+    if (cleaned.length < 5) continue;
+    const h1 = await hashPhoneNumberSha256(cleaned);
+    if (h1) hashSet.add(h1);
+    const digits = cleaned.replace(/[^0-9]/g, '');
+    if (digits.length >= 10) {
+      const last10 = digits.slice(-10);
+      for (const variant of [last10, `0${last10}`, `+880${last10}`]) {
+        const hv = await hashPhoneNumberSha256(variant);
+        if (hv) hashSet.add(hv);
+      }
+    }
+  }
+  const hashes = Array.from(hashSet);
+  if (hashes.length === 0) return [];
+
+  const matched = new Map<string, UserProfile>();
+  for (let i = 0; i < hashes.length; i += 30) {
+    const chunk = hashes.slice(i, i + 30);
+    const q = query(
+      collection(db, 'users'),
+      where('discoverable', '==', true),
+      where('phoneHash', 'in', chunk)
+    );
+    const snap = await getDocs(q);
+    for (const d of snap.docs) {
+      const u = docToModel<UserProfile>(d);
+      if (u.uid !== currentUid && !u.banned) {
+        matched.set(u.uid, u);
+      }
+    }
+  }
+  return Array.from(matched.values()).sort((a, b) => a.displayNameLower.localeCompare(b.displayNameLower));
 }
 
 export async function followOrRequestUser(currentUser: UserProfile, targetUser: UserProfile): Promise<'FOLLOWING' | 'REQUESTED'> {
@@ -382,35 +513,74 @@ export async function followOrRequestUser(currentUser: UserProfile, targetUser: 
   if (!uid) throw new Error('Not signed in');
   if (uid === targetUser.uid) throw new Error('Cannot follow yourself.');
   const docId = `${uid}_${targetUser.uid}`;
+  const currentRef = doc(db, 'users', uid);
+  const targetRef = doc(db, 'users', targetUser.uid);
 
-  if (targetUser.accountPrivacy === 'PRIVATE') {
-    const payload: Record<string, unknown> = {
-      fromUid: uid,
-      toUid: targetUser.uid,
-      fromName: currentUser.displayName || 'Connectro User',
-      fromUsername: currentUser.username,
-      status: 'PENDING',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    };
-    if (currentUser.avatarData) payload.fromAvatar = currentUser.avatarData.slice(0, 160_000);
-    await setDoc(doc(db, 'followRequests', docId), payload);
+  const targetSnap = await getDoc(targetRef);
+  if (!targetSnap.exists()) throw new Error('User not found.');
+  const currentSnap = await getDoc(currentRef);
+
+  const targetIsPrivate = targetSnap.data()?.accountPrivacy === 'PRIVATE';
+  const currentIsPrivate = currentSnap.data()?.accountPrivacy === 'PRIVATE';
+
+  if (targetIsPrivate) {
+    const reqRef = doc(db, 'followRequests', docId);
+    const existingReq = await getDoc(reqRef);
+    if (existingReq.exists() && existingReq.data()?.status === 'PENDING') {
+      return 'REQUESTED';
+    }
+    const safeName = String(currentSnap.data()?.displayName || currentUser.displayName || 'Connectro User')
+      .trim()
+      .slice(0, 80) || 'Connectro User';
+    const safeUsername = String(currentSnap.data()?.username || currentUser.username || '')
+      .trim()
+      .toLowerCase()
+      .slice(0, 30);
+    const safeAvatar = String(currentSnap.data()?.avatarData || currentUser.avatarData || '').slice(0, 160_000);
+
+    if (existingReq.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        fromName: safeName,
+        fromUsername: safeUsername,
+        status: 'PENDING',
+        updatedAt: serverTimestamp()
+      };
+      if (safeAvatar) updatePayload.fromAvatar = safeAvatar;
+      await updateDoc(reqRef, updatePayload);
+    } else {
+      const payload: Record<string, unknown> = {
+        fromUid: uid,
+        toUid: targetUser.uid,
+        fromName: safeName,
+        fromUsername: safeUsername,
+        status: 'PENDING',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      };
+      if (safeAvatar) payload.fromAvatar = safeAvatar;
+      await setDoc(reqRef, payload);
+    }
     await sendNotification(
       targetUser.uid,
       currentUser,
       'FOLLOW_REQUEST',
       'Follow Request',
-      `${currentUser.displayName} requested to follow you`,
+      `${safeName} requested to follow you`,
       uid
     );
     return 'REQUESTED';
   } else {
     const followRef = doc(db, 'follows', docId);
-    const currentRef = doc(db, 'users', uid);
-    const targetRef = doc(db, 'users', targetUser.uid);
+    let becameRequest = false;
 
     await runTransaction(db, async (tx) => {
       const existing = await tx.get(followRef);
+      const liveTarget = await tx.get(targetRef);
+      const liveCurrent = await tx.get(currentRef);
+      if (liveTarget.data()?.accountPrivacy === 'PRIVATE') {
+        becameRequest = true;
+        return;
+      }
       if (!existing.exists()) {
         const payload: Record<string, unknown> = {
           followerId: uid,
@@ -418,7 +588,10 @@ export async function followOrRequestUser(currentUser: UserProfile, targetUser: 
           publicFollowingId: targetUser.uid,
           createdAt: serverTimestamp()
         };
-        if (currentUser.accountPrivacy !== 'PRIVATE') {
+        const liveCurrentPublic = liveCurrent.exists()
+          ? liveCurrent.data()?.accountPrivacy !== 'PRIVATE'
+          : !currentIsPrivate;
+        if (liveCurrentPublic) {
           payload.publicFollowerId = uid;
         }
         tx.set(followRef, payload);
@@ -426,6 +599,9 @@ export async function followOrRequestUser(currentUser: UserProfile, targetUser: 
         tx.update(currentRef, { followingCount: increment(1), updatedAt: serverTimestamp() });
       }
     });
+    if (becameRequest) {
+      return followOrRequestUser(currentUser, { ...targetUser, accountPrivacy: 'PRIVATE' });
+    }
     await sendNotification(
       targetUser.uid,
       currentUser,
@@ -441,7 +617,8 @@ export async function followOrRequestUser(currentUser: UserProfile, targetUser: 
 export async function unfollowUser(targetUid: string): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
-  const followRef = doc(db, 'follows', `${uid}_${targetUid}`);
+  const docId = `${uid}_${targetUid}`;
+  const followRef = doc(db, 'follows', docId);
   const currentRef = doc(db, 'users', uid);
   const targetRef = doc(db, 'users', targetUid);
 
@@ -461,6 +638,13 @@ export async function unfollowUser(targetUid: string): Promise<void> {
       }
     }
   });
+  try {
+    const reqRef = doc(db, 'followRequests', docId);
+    const reqSnap = await getDoc(reqRef);
+    if (reqSnap.exists()) {
+      await deleteDoc(reqRef);
+    }
+  } catch {}
 }
 
 export async function cancelFollowRequest(targetUid: string): Promise<void> {
@@ -483,7 +667,8 @@ export async function respondToFollowRequest(
 
   await runTransaction(db, async (tx) => {
     const reqSnap = await tx.get(reqRef);
-    if (!reqSnap.exists()) return;
+    if (!reqSnap.exists() || reqSnap.data()?.status !== 'PENDING') return;
+    const currentSnap = await tx.get(currentRef);
     const fromSnap = await tx.get(fromRef);
     const followSnap = await tx.get(followRef);
 
@@ -497,7 +682,7 @@ export async function respondToFollowRequest(
         followingId: uid,
         createdAt: serverTimestamp()
       };
-      if (currentUser.accountPrivacy !== 'PRIVATE') {
+      if (currentSnap.data()?.accountPrivacy === 'PUBLIC') {
         followPayload.publicFollowingId = uid;
       }
       if (fromSnap.data()?.accountPrivacy === 'PUBLIC') {
@@ -574,7 +759,7 @@ const blockedPairCache = new Map<string, { blocked: boolean; ts: number }>();
 export async function isBlockedBetween(uidA: string, uidB: string): Promise<boolean> {
   const pairKey = uidA <= uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
   const cached = blockedPairCache.get(pairKey);
-  if (cached && Date.now() - cached.ts < 15_000) {
+  if (cached && Date.now() - cached.ts < 120_000) {
     return cached.blocked;
   }
   try {
@@ -614,7 +799,7 @@ export async function unblockUser(blockedUid: string): Promise<void> {
 
 export function observeNotifications(uid: string, cb: (items: AppNotification[]) => void): Unsubscribe {
   return onSnapshot(
-    query(collection(db, 'notifications'), where('userId', '==', uid), limit(80)),
+    query(collection(db, 'notifications'), where('userId', '==', uid), limit(35)),
     (snap) => {
       const list = snap.docs
         .map((d) => docToModel<AppNotification>(d))
@@ -658,7 +843,7 @@ export async function sendNotification(
 
 export function observeChats(uid: string, cb: (chats: Chat[]) => void): Unsubscribe {
   return onSnapshot(
-    query(collection(db, 'chats'), where('memberUids', 'array-contains', uid)),
+    query(collection(db, 'chats'), where('memberUids', 'array-contains', uid), limit(60)),
     (snap) => {
       const list = snap.docs
         .map((d) => docToModel<Chat>(d))
@@ -685,7 +870,7 @@ export function observeChat(chatId: string, cb: (chat: Chat | null) => void): Un
 
 export function observeChatMembers(uid: string, cb: (members: Record<string, ChatMember>) => void): Unsubscribe {
   return onSnapshot(
-    query(collection(db, 'chatMembers'), where('userId', '==', uid)),
+    query(collection(db, 'chatMembers'), where('userId', '==', uid), limit(60)),
     (snap) => {
       const map: Record<string, ChatMember> = {};
       snap.docs.forEach((d) => {
@@ -962,33 +1147,53 @@ export async function sendMessage(params: {
       Promise.all([msgPromise, chatPromise, ...memberPromises]),
       new Promise((res) => setTimeout(res, 1800))
     ]);
-    try {
-      const sumRef = doc(db, 'analytics', 'summary');
-      const sSnap = await getDoc(sumRef);
-      if (sSnap.exists()) {
-        await updateDoc(sumRef, { totalMessages: increment(1), updatedAt: serverTimestamp() });
-      }
-    } catch {}
   }
 }
 
-export async function markChatSeen(chatId: string, messages: Message[]): Promise<void> {
+const lastMemberReadWriteMs = new Map<string, number>();
+const markedSeenMessageIds = new Set<string>();
+
+export async function markChatSeen(
+  chatId: string,
+  messages: Message[],
+  currentUnreadCount?: number
+): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   try {
-    updateDoc(doc(db, 'chatMembers', `${chatId}_${uid}`), {
-      unreadCount: 0,
-      lastReadAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    }).catch(() => {});
+    const unseen = messages
+      .filter(
+        (m) =>
+          !m.isPendingSync &&
+          m.senderId !== uid &&
+          !(m.seenBy || []).includes(uid) &&
+          !markedSeenMessageIds.has(`${chatId}_${m.id}`)
+      )
+      .slice(0, 15);
 
-    const unseen = messages.filter((m) => m.senderId !== uid && !(m.seenBy || []).includes(uid)).slice(0, 15);
+    const now = Date.now();
+    const lastMemberWrite = lastMemberReadWriteMs.get(chatId) || 0;
+    const hasUnread = typeof currentUnreadCount === 'number' ? currentUnreadCount > 0 : unseen.length > 0;
+    const shouldResetMember = hasUnread || unseen.length > 0 || now - lastMemberWrite > 300_000;
+
+    if (shouldResetMember) {
+      lastMemberReadWriteMs.set(chatId, now);
+      updateDoc(doc(db, 'chatMembers', `${chatId}_${uid}`), {
+        unreadCount: 0,
+        lastReadAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }).catch(() => {});
+    }
+
     unseen.forEach((m) => {
+      markedSeenMessageIds.add(`${chatId}_${m.id}`);
       updateDoc(doc(db, 'chats', chatId, 'messages', m.id), {
         deliveredTo: arrayUnion(uid),
         seenBy: arrayUnion(uid),
         updatedAt: serverTimestamp()
-      }).catch(() => {});
+      }).catch(() => {
+        markedSeenMessageIds.delete(`${chatId}_${m.id}`);
+      });
     });
   } catch {}
 }
@@ -1041,7 +1246,7 @@ export async function reportUser(params: {
 
 export function observePublicStories(cb: (stories: Story[]) => void): Unsubscribe {
   return onSnapshot(
-    query(collection(db, 'stories'), where('visibility', '==', 'PUBLIC'), limit(80)),
+    query(collection(db, 'stories'), where('visibility', '==', 'PUBLIC'), limit(40)),
     (snap) => {
       const now = Date.now();
       const list = snap.docs
@@ -1137,9 +1342,14 @@ export async function createStory(params: {
   }
 }
 
+const viewedStoryIds = new Set<string>();
+
 export async function recordStoryView(story: Story, viewer: UserProfile): Promise<void> {
   const uid = auth.currentUser?.uid;
   if (!uid || story.userId === uid) return;
+  const viewKey = `${story.id}_${uid}`;
+  if (viewedStoryIds.has(viewKey)) return;
+  viewedStoryIds.add(viewKey);
   try {
     const payload: Record<string, unknown> = {
       storyId: story.id,
@@ -1150,8 +1360,10 @@ export async function recordStoryView(story: Story, viewer: UserProfile): Promis
       viewedAt: serverTimestamp()
     };
     if (viewer.avatarData) payload.viewerAvatar = viewer.avatarData.slice(0, 160_000);
-    await setDoc(doc(db, 'storyViews', `${story.id}_${uid}`), payload);
-  } catch {}
+    await setDoc(doc(db, 'storyViews', viewKey), payload);
+  } catch {
+    viewedStoryIds.delete(viewKey);
+  }
 }
 
 export async function getStoryViewers(storyId: string): Promise<StoryView[]> {
@@ -1429,7 +1641,7 @@ export async function saveRtcRelayConfig(params: {
 export function observeCallHistory(
   uid: string,
   cb: (calls: VoiceCall[]) => void,
-  maxCount = 80
+  maxCount = 50
 ): Unsubscribe {
   const q = query(
     collection(db, 'calls'),

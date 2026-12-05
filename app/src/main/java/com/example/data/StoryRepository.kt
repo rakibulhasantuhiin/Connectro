@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class StoryRepository(
     private val db: FirebaseFirestore,
@@ -37,6 +38,10 @@ class StoryRepository(
         )
     )
 
+    companion object {
+        private val viewedStoryKeys = ConcurrentHashMap.newKeySet<String>()
+    }
+
     private fun requireUserId(): String =
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing stories.")
@@ -44,7 +49,7 @@ class StoryRepository(
     fun observePublicStories(uid: String): Flow<List<Story>> =
         db.collection("stories")
             .whereEqualTo("visibility", "PUBLIC")
-            .limit(80)
+            .limit(40)
             .snapshots()
             .map { snap ->
                 val now = Date()
@@ -179,6 +184,7 @@ class StoryRepository(
         val uid = auth.currentUser?.uid ?: return
         if (story.userId == uid) return
         val viewId = "${story.id}_${uid}"
+        if (!viewedStoryKeys.add(viewId)) return
         try {
             val payload = mutableMapOf<String, Any>(
                 "storyId" to story.id,
@@ -194,7 +200,9 @@ class StoryRepository(
             db.collection("storyViews").document(viewId).set(payload).await()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            viewedStoryKeys.remove(viewId)
+        }
     }
 
     suspend fun getStoryViewers(storyId: String): Result<List<StoryView>> {

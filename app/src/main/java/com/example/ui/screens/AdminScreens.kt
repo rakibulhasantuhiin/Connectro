@@ -97,6 +97,7 @@ fun AdminDashboardScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -479,6 +480,7 @@ fun AdminUsersScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -604,6 +606,7 @@ fun AdminVerificationsScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -704,6 +707,7 @@ fun AdminReportsScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {

@@ -39,9 +39,11 @@ import {
   markChatSeen,
   observeChat,
   observeLatestMessages,
+  observeUser,
   reportUser,
   sendMessage,
-  setTyping
+  setTyping,
+  touchPresenceIfStale
 } from '../services/connectroService';
 import { loadCachedMessages, saveCachedMessages } from '../services/localCache';
 import {
@@ -57,11 +59,13 @@ import {
   type VoiceCall,
   formatCallDurationShort,
   formatDurationMs,
+  formatLastSeenMs,
   formatTimestamp,
   isActuallyOnline,
   isIncomingRequestFor,
   isOutgoingRequestFrom,
   isPendingDirectRequest,
+  resolveLastSeenMs,
   tsToMillis
 } from '../types/models';
 import { CallHistoryList, type CallHistoryFilter } from './CallHistoryList';
@@ -79,10 +83,13 @@ export const ChatDetailPane: React.FC<{
   usersCache: Record<string, UserProfile>;
   chats?: Chat[];
   callHistory?: VoiceCall[];
+  unreadCount?: number;
+  sessionId?: string;
   lowDataMode: boolean;
   isOnlineNet: boolean;
   allStories?: Story[];
   onBack?: () => void;
+  onPeerUpdated?: (user: UserProfile) => void;
   onOpenUserProfile: (uid: string) => void;
   onOpenStoryGroup?: (ownerUid: string) => void;
   onStartCall: (targetUser: UserProfile, chatId: string, isVideo?: boolean) => void;
@@ -92,10 +99,13 @@ export const ChatDetailPane: React.FC<{
   usersCache,
   chats = [],
   callHistory = [],
+  unreadCount = 0,
+  sessionId = '',
   lowDataMode,
   isOnlineNet,
   allStories = [],
   onBack,
+  onPeerUpdated,
   onOpenUserProfile,
   onOpenStoryGroup,
   onStartCall
@@ -126,6 +136,8 @@ export const ChatDetailPane: React.FC<{
   const [reportDetails, setReportDetails] = useState('');
   const [lightboxImg, setLightboxImg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [livePeerUser, setLivePeerUser] = useState<UserProfile | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [selectedMsgActions, setSelectedMsgActions] = useState<Message | null>(null);
   const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
@@ -221,7 +233,7 @@ export const ChatDetailPane: React.FC<{
       setMessages(msgs);
       saveCachedMessages(currentUser.uid, chatId, msgs);
       setLoading(false);
-      markChatSeen(chatId, msgs);
+      markChatSeen(chatId, msgs, unreadCount);
     });
 
     return () => {
@@ -269,10 +281,34 @@ export const ChatDetailPane: React.FC<{
 
   const isGroup = chat?.type === 'GROUP';
   const peerUid = chat?.memberUids.find((m) => m !== currentUser.uid) || '';
-  const peerUser = peerUid ? usersCache[peerUid] : undefined;
+  const peerUser = peerUid
+    ? livePeerUser?.uid === peerUid
+      ? livePeerUser
+      : usersCache[peerUid]
+    : undefined;
   const isPendingRequest = isPendingDirectRequest(chat);
   const isIncomingRequest = isIncomingRequestFor(chat, currentUser.uid);
   const isOutgoingRequest = isOutgoingRequestFrom(chat, currentUser.uid);
+
+  useEffect(() => {
+    setLivePeerUser(null);
+    if (isGroup || !peerUid || isPendingRequest) return;
+    const unsub = observeUser(peerUid, (u) => {
+      if (u) {
+        setLivePeerUser(u);
+        setNowMs(Date.now());
+        onPeerUpdated?.(u);
+      }
+    });
+    return () => unsub();
+  }, [isGroup, peerUid, isPendingRequest]);
+
+  useEffect(() => {
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [chatId]);
+
   const peerStories = useMemo(() => {
     if (!peerUid || !allStories || isPendingRequest) return [];
     const now = Date.now();
@@ -283,6 +319,10 @@ export const ChatDetailPane: React.FC<{
     ? chat?.title || 'Group Chat'
     : peerUser?.displayName || (peerUser?.username ? `@${peerUser.username}` : '');
   const typingOthers = (chat?.typingUids || []).filter((u) => u !== currentUser.uid);
+  const peerOnline = !isGroup && !isPendingRequest && isActuallyOnline(peerUser, nowMs);
+  const peerChatActivityFallbackMs =
+    !isGroup && chat?.lastMessageSenderId === peerUid ? tsToMillis(chat?.lastMessageAt) : 0;
+  const resolvedPeerLastSeenMs = resolveLastSeenMs(peerUser, peerChatActivityFallbackMs);
 
   useEffect(() => {
     if (typingOthers.length > 0) {
@@ -312,7 +352,7 @@ export const ChatDetailPane: React.FC<{
     const active = val.trim().length > 0;
     const now = Date.now();
     if (active) {
-      if (!typingSentRef.current.sent || now - typingSentRef.current.lastMs >= 2200) {
+      if (!typingSentRef.current.sent || now - typingSentRef.current.lastMs >= 4500) {
         typingSentRef.current = { sent: true, lastMs: now };
         setTyping(chatId, true);
       }
@@ -325,7 +365,7 @@ export const ChatDetailPane: React.FC<{
       typingTimeoutRef.current = window.setTimeout(() => {
         typingSentRef.current = { sent: false, lastMs: 0 };
         setTyping(chatId, false);
-      }, 3500);
+      }, 4000);
     }
   };
 
@@ -348,6 +388,7 @@ export const ChatDetailPane: React.FC<{
     scrollToLatest(true);
     try {
       await sendMessage({ chat, sender: currentUser, type: 'TEXT', text, replyTo: reply });
+      void touchPresenceIfStale(sessionId || currentUser.activeSessionId || 'web', currentUser.banned);
       scrollToLatest(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send message');
@@ -598,7 +639,7 @@ export const ChatDetailPane: React.FC<{
                 )}
                 <span
                   className={`text-[11px] truncate whitespace-nowrap ${
-                    typingOthers.length > 0 || (!isGroup && !isPendingRequest && isActuallyOnline(peerUser))
+                    typingOthers.length > 0 || peerOnline
                       ? 'text-[#22C55E] font-medium'
                       : 'text-[var(--text-secondary)]'
                   }`}
@@ -611,10 +652,10 @@ export const ChatDetailPane: React.FC<{
                     ? 'typing...'
                     : isGroup
                     ? `${chat?.memberUids.length || 0} members`
-                    : isActuallyOnline(peerUser)
+                    : peerOnline
                     ? 'Online'
-                    : peerUser?.lastSeenAt
-                    ? `Last seen ${formatTimestamp(peerUser.lastSeenAt)}`
+                    : resolvedPeerLastSeenMs > 0
+                    ? `Last seen ${formatLastSeenMs(resolvedPeerLastSeenMs, nowMs)}`
                     : peerUser
                     ? 'Offline'
                     : ''}

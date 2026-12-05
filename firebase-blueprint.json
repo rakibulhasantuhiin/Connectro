@@ -38,6 +38,8 @@
         "discoverable": { "type": "boolean" },
         "followersCount": { "type": "integer" },
         "followingCount": { "type": "integer" },
+        "phoneNumber": { "type": "string" },
+        "phoneHash": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

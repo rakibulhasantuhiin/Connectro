@@ -97,8 +97,14 @@ data class UserProfile(
 ) {
     fun isActuallyOnline(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!online) return false
-        val hb = lastHeartbeatAt?.toDate()?.time ?: return false
-        return (nowMillis - hb) <= 75_000L
+        val hb = (lastHeartbeatAt ?: lastSeenAt)?.toDate()?.time ?: return false
+        return (nowMillis - hb) <= 270_000L
+    }
+
+    fun resolvedLastSeenMs(fallbackRecentMs: Long = 0L): Long {
+        val hb = lastHeartbeatAt?.toDate()?.time ?: 0L
+        val ls = lastSeenAt?.toDate()?.time ?: 0L
+        return maxOf(hb, ls, fallbackRecentMs.coerceAtLeast(0L))
     }
 
     fun isPrivateAccount(): Boolean =

@@ -92,6 +92,8 @@ class ChatListViewModel(
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
     private var prefetchedChatIds = HashSet<String>()
+    private val profileFetchedAt = HashMap<String, Long>()
+    private val profileRefreshTtlMs = 10L * 60L * 1000L
 
     init {
         refreshPrivateStories()
@@ -100,10 +102,15 @@ class ChatListViewModel(
         }
         viewModelScope.launch {
             callHistory.collect { calls ->
+                val now = System.currentTimeMillis()
                 val callPeerIds = calls.flatMap { it.memberUids }.filter { it.isNotBlank() && it != currentUserId }.distinct()
-                val missing = callPeerIds.filter { !_peerProfiles.value.containsKey(it) }
-                if (missing.isNotEmpty()) {
-                    val loaded = userRepo.getUsersByIds(missing)
+                val needed = callPeerIds.filter { uid ->
+                    !_peerProfiles.value.containsKey(uid) ||
+                        (now - (profileFetchedAt[uid] ?: 0L)) > profileRefreshTtlMs
+                }.take(25)
+                if (needed.isNotEmpty()) {
+                    needed.forEach { profileFetchedAt[it] = now }
+                    val loaded = userRepo.getUsersByIds(needed)
                     if (loaded.isNotEmpty()) {
                         val merged = _peerProfiles.value + loaded
                         _peerProfiles.value = merged
@@ -115,10 +122,17 @@ class ChatListViewModel(
         viewModelScope.launch {
             chatsState.collect { state ->
                 if (state is UiState.Success) {
-                    val neededIds = state.data.flatMap { it.memberUids }.distinct()
-                    val missing = neededIds.filter { !_peerProfiles.value.containsKey(it) }
-                    val refreshIds = if (missing.isNotEmpty()) missing else neededIds.take(25)
+                    val now = System.currentTimeMillis()
+                    val neededIds = state.data.flatMap { it.memberUids }
+                        .filter { it.isNotBlank() && it != currentUserId }
+                        .distinct()
+                    val missingOrStale = neededIds.filter { uid ->
+                        !_peerProfiles.value.containsKey(uid) ||
+                            (now - (profileFetchedAt[uid] ?: 0L)) > profileRefreshTtlMs
+                    }
+                    val refreshIds = missingOrStale.take(25)
                     if (refreshIds.isNotEmpty()) {
+                        refreshIds.forEach { profileFetchedAt[it] = now }
                         val loaded = userRepo.getUsersByIds(refreshIds)
                         if (loaded.isNotEmpty()) {
                             val merged = _peerProfiles.value + loaded

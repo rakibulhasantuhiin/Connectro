@@ -58,9 +58,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,6 +83,7 @@ import com.example.ui.components.ErrorBanner
 import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
+import com.example.ui.components.formatLastSeenMillis
 import com.example.ui.components.formatTimestamp
 import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
@@ -132,13 +135,25 @@ fun UserProfileScreen(
     }
 
     LaunchedEffect(targetUid) {
+        socialViewModel.clearFeedback()
         if (!isSelf) socialViewModel.loadUserProfile(targetUid)
     }
 
     val displayedUser: UserProfile? = if (isSelf) currentUser else (selectedState as? UiState.Success)?.data
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(displayedUser?.uid, displayedUser?.lastHeartbeatAt, displayedUser?.lastSeenAt, displayedUser?.online) {
+        nowMs = System.currentTimeMillis()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -208,6 +223,9 @@ fun UserProfileScreen(
 
         val canViewFullProfile = !profile.isPrivateAccount() || isSelf || relStatus == "FOLLOWING"
 
+        val isOnlineNow = canViewFullProfile && profile.isActuallyOnline(nowMs)
+        val lastSeenMs = profile.resolvedLastSeenMs()
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -220,7 +238,7 @@ fun UserProfileScreen(
                 avatarData = profile.avatarData,
                 displayName = profile.displayName,
                 size = 96.dp,
-                isOnline = canViewFullProfile && profile.isActuallyOnline()
+                isOnline = isOnlineNow
             )
             Spacer(Modifier.height(14.dp))
             NameWithBadge(
@@ -259,10 +277,13 @@ fun UserProfileScreen(
                 }
                 if (canViewFullProfile) {
                     Text(
-                        text = if (profile.isActuallyOnline()) "Online now"
-                        else "Last seen ${formatTimestamp(profile.lastSeenAt)}",
+                        text = when {
+                            isOnlineNow -> "Online now"
+                            lastSeenMs > 0L -> "Last seen ${formatLastSeenMillis(lastSeenMs, nowMs)}"
+                            else -> "Offline"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (profile.isActuallyOnline()) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (isOnlineNow) OnlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -535,6 +556,7 @@ fun UserProfileScreen(
                     Text(
                         feedback!!,
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(12.dp)
                     )
                 }
@@ -612,13 +634,16 @@ fun FollowersFollowingScreen(
     var tab by remember { mutableIntStateOf(0) }
     val followersState by socialViewModel.followersList.collectAsStateWithLifecycle()
     val followingState by socialViewModel.followingList.collectAsStateWithLifecycle()
+    val feedback by socialViewModel.feedbackMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(targetUid) {
+        socialViewModel.clearFeedback()
         socialViewModel.loadConnections(targetUid, isPublic)
     }
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -672,6 +697,23 @@ fun FollowersFollowingScreen(
                 }
             }
 
+            if (feedback != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = feedback!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
             when (tab) {
                 0 -> ConnectionsListBody(followersState, onOpenUserProfile)
                 1 -> ConnectionsListBody(followingState, onOpenUserProfile)
@@ -703,7 +745,11 @@ fun FollowersFollowingScreen(
                                             Spacer(Modifier.width(12.dp))
                                             Column {
                                                 Text(req.fromName, style = MaterialTheme.typography.titleSmall)
-                                                Text("@${req.fromUsername}", style = MaterialTheme.typography.bodySmall)
+                                                Text(
+                                                    "@${req.fromUsername}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
                                         }
                                         OutlinedButton(onClick = {
@@ -712,6 +758,7 @@ fun FollowersFollowingScreen(
                                         Spacer(Modifier.width(6.dp))
                                         Button(onClick = {
                                             socialViewModel.respondFollowRequest(req, accept = true, currentUser = currentUser)
+                                            socialViewModel.loadConnections(targetUid, isPublic)
                                         }) { Text("Accept") }
                                     }
                                 }
@@ -776,6 +823,7 @@ fun VerificationRequestScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -886,6 +934,7 @@ fun NotificationsScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {

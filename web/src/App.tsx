@@ -30,15 +30,18 @@ import {
   observeUser,
   prefetchChatMessages,
   searchDiscoverableUsers,
+  seedUsersMemoryCache,
   updatePresence
 } from './services/connectroService';
 import {
   loadCachedChatMembers,
   loadCachedChats,
+  loadCachedDirectory,
   loadCachedUserProfile,
   loadCachedUsers,
   saveCachedChatMembers,
   saveCachedChats,
+  saveCachedDirectory,
   saveCachedUserProfile,
   saveCachedUsers
 } from './services/localCache';
@@ -137,6 +140,17 @@ export function App() {
   }
 
   const sessionIdRef = useRef(`web_${Math.random().toString(36).slice(2, 10)}`);
+  const usersCacheRef = useRef<Record<string, UserProfile>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    usersCacheRef.current = usersCache;
+  }, [usersCache]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Theme application
   useEffect(() => {
@@ -234,6 +248,7 @@ export function App() {
         }
         const cachedUsers = loadCachedUsers(user.uid);
         if (Object.keys(cachedUsers).length > 0) {
+          seedUsersMemoryCache(Object.values(cachedUsers));
           setUsersCache((prev) => ({ ...cachedUsers, ...prev }));
         }
       } else {
@@ -335,16 +350,21 @@ export function App() {
     const uid = userProfile.uid;
     const sessionId = sessionIdRef.current;
 
-    updatePresence(true, sessionId);
+    const presenceOpts = {
+      knownBanned: userProfile.banned,
+      knownActiveSessionId: userProfile.activeSessionId || sessionId
+    };
+
+    updatePresence(true, sessionId, presenceOpts);
     const hb = window.setInterval(() => {
-      if (!document.hidden) updatePresence(true, sessionId);
-    }, 25_000);
+      if (!document.hidden) updatePresence(true, sessionId, presenceOpts);
+    }, 180_000);
 
     const onVis = () => {
-      updatePresence(!document.hidden, sessionId);
+      updatePresence(!document.hidden, sessionId, presenceOpts);
     };
     const onUnload = () => {
-      updatePresence(false, sessionId);
+      updatePresence(false, sessionId, { ...presenceOpts, force: true });
     };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('beforeunload', onUnload);
@@ -361,14 +381,16 @@ export function App() {
         }
       });
       const memberIds = chatList.flatMap((c) => c.memberUids);
-      const missing = memberIds.filter((id) => id && !usersCache[id]);
+      const missing = memberIds.filter((id) => id && !usersCacheRef.current[id]);
       if (missing.length > 0) {
         const fetched = await getUsersByIds(missing);
-        setUsersCache((prev) => {
-          const next = { ...prev, ...fetched };
-          saveCachedUsers(uid, next);
-          return next;
-        });
+        if (Object.keys(fetched).length > 0) {
+          setUsersCache((prev) => {
+            const next = { ...prev, ...fetched };
+            saveCachedUsers(uid, next);
+            return next;
+          });
+        }
       }
     });
 
@@ -381,7 +403,7 @@ export function App() {
     const unsubCallHistory = observeCallHistory(uid, async (calls) => {
       setCallHistory(calls);
       const callPeerIds = calls.flatMap((c) => c.memberUids).filter((id) => id && id !== uid);
-      const missing = callPeerIds.filter((id) => !usersCache[id]);
+      const missing = callPeerIds.filter((id) => !usersCacheRef.current[id]);
       if (missing.length > 0) {
         const fetched = await getUsersByIds(missing);
         if (Object.keys(fetched).length > 0) {
@@ -399,7 +421,7 @@ export function App() {
       clearInterval(hb);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('beforeunload', onUnload);
-      updatePresence(false, sessionId);
+      updatePresence(false, sessionId, { ...presenceOpts, force: true });
       callControllerRef.current?.stopObservingIncoming();
       unsubChats();
       unsubMembers();
@@ -818,7 +840,7 @@ export function App() {
                             avatarData={isGroup ? '' : peer?.avatarData}
                             displayName={title || 'U'}
                             size="md"
-                            isOnline={!isGroup && !isIncomingReq && isActuallyOnline(peer)}
+                            isOnline={!isGroup && !isIncomingReq && isActuallyOnline(peer, nowMs)}
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-start justify-between gap-2">
@@ -914,9 +936,18 @@ export function App() {
                   usersCache={usersCache}
                   chats={chats}
                   callHistory={callHistory}
+                  unreadCount={chatMembers[selectedChatId]?.unreadCount ?? 0}
+                  sessionId={sessionIdRef.current}
                   lowDataMode={lowDataMode}
                   isOnlineNet={isOnlineNet}
                   onBack={() => setSelectedChatId(null)}
+                  onPeerUpdated={(u) => {
+                    setUsersCache((prev) => {
+                      const next = { ...prev, [u.uid]: u };
+                      saveCachedUsers(userProfile.uid, next);
+                      return next;
+                    });
+                  }}
                   onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
                   allStories={allStories}
                   onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
@@ -1123,7 +1154,18 @@ const NewGroupModal: React.FC<{
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    searchDiscoverableUsers('', currentUser.uid).then(setPeople).catch(() => {});
+    const cachedDir = loadCachedDirectory(currentUser.uid);
+    if (cachedDir.users.length > 0) {
+      setPeople(cachedDir.users);
+    }
+    if (!cachedDir.isFresh) {
+      searchDiscoverableUsers('', currentUser.uid)
+        .then((res) => {
+          setPeople(res);
+          saveCachedDirectory(currentUser.uid, res);
+        })
+        .catch(() => {});
+    }
   }, [currentUser.uid]);
 
   return (

@@ -292,7 +292,7 @@ private fun AuthenticatedAppTree(
     val socialViewModel: SocialViewModel = viewModel(
         key = "social_$uid",
         factory = viewModelFactory {
-            initializer { SocialViewModel(userRepo, chatRepo, storyRepo, verifRepo, uid) }
+            initializer { SocialViewModel(userRepo, chatRepo, storyRepo, verifRepo, uid, context.applicationContext) }
         }
     )
     val adminViewModel: AdminViewModel = viewModel(
@@ -641,6 +641,7 @@ private fun ConnectroMainNavHost(
 
             Scaffold(
                 containerColor = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onBackground,
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelNav && !useRail) {

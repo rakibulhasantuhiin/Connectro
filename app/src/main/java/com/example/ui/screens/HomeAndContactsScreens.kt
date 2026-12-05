@@ -34,12 +34,14 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Contacts
 import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
@@ -67,11 +69,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -136,11 +140,19 @@ fun HomeChatListScreen(
 
     var showSearch by remember { mutableStateOf(false) }
     var chatFilterTab by remember { mutableStateOf("ALL") }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -408,6 +420,7 @@ fun HomeChatListScreen(
                                 chat = chat,
                                 currentUid = currentUser.uid,
                                 otherUser = otherUser,
+                                nowMs = nowMs,
                                 title = resolveChatTitle(chat, currentUser.uid, peerProfiles),
                                 unreadCount = unread,
                                 isIncomingRequest = chat.isIncomingRequestFor(currentUser.uid),
@@ -511,6 +524,7 @@ private fun ChatListRow(
     chat: Chat,
     currentUid: String,
     otherUser: UserProfile?,
+    nowMs: Long = System.currentTimeMillis(),
     title: String,
     unreadCount: Long,
     isIncomingRequest: Boolean = false,
@@ -540,7 +554,7 @@ private fun ChatListRow(
                     avatarData = if (isGroup) "" else (otherUser?.avatarData ?: ""),
                     displayName = title.ifBlank { "U" },
                     size = 54.dp,
-                    isOnline = !isGroup && !isIncomingRequest && (otherUser?.isActuallyOnline() == true),
+                    isOnline = !isGroup && !isIncomingRequest && (otherUser?.isActuallyOnline(nowMs) == true),
                     modifier = if (!isGroup) Modifier.clickable(onClick = onOpenProfile) else Modifier
                 )
                 Spacer(Modifier.width(14.dp))
@@ -746,12 +760,41 @@ fun ContactsSearchScreen(
         }
     }
 
+    val phoneContacts by socialViewModel.phoneContacts.collectAsStateWithLifecycle()
+    val phoneContactsSyncing by socialViewModel.phoneContactsSyncing.collectAsStateWithLifecycle()
+    val phoneContactsError by socialViewModel.phoneContactsError.collectAsStateWithLifecycle()
+    val phoneContactsSyncedOnce by socialViewModel.phoneContactsSyncedOnce.collectAsStateWithLifecycle()
+    var hasContactsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.READ_CONTACTS
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasContactsPermission = granted
+        if (granted) {
+            socialViewModel.syncPhoneContacts(context)
+        } else {
+            actionError = "Contacts permission was denied. Enable Contacts access in system settings to find friends by phone number."
+        }
+    }
+
     LaunchedEffect(Unit) {
-        socialViewModel.refreshDiscoverableUsers(force = true)
+        socialViewModel.refreshDiscoverableUsers(force = false)
+    }
+
+    LaunchedEffect(hasContactsPermission) {
+        if (hasContactsPermission) {
+            socialViewModel.syncPhoneContacts(context)
+        }
     }
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -908,120 +951,164 @@ fun ContactsSearchScreen(
 
                 Spacer(Modifier.height(10.dp))
 
+                val filteredPhoneContacts = remember(phoneContacts, query) {
+                    val trimmed = query.trim().lowercase().removePrefix("@")
+                    if (trimmed.isBlank()) {
+                        phoneContacts
+                    } else {
+                        phoneContacts.filter {
+                            it.displayNameLower.contains(trimmed) ||
+                                it.username.contains(trimmed) ||
+                                it.uid.lowercase() == trimmed
+                        }
+                    }
+                }
+                val phoneContactIds = remember(phoneContacts) {
+                    phoneContacts.map { it.uid }.toSet()
+                }
+
                 when (val state = searchResults) {
                     is UiState.Loading -> LoadingView("Loading contacts...")
                     is UiState.Error -> ErrorBanner(state.message, onRetry = { socialViewModel.refreshDiscoverableUsers(force = true) })
                     is UiState.Success -> {
-                        if (state.data.isEmpty()) {
-                            EmptyStateView(
-                                title = "No matching users",
-                                subtitle = "Try another display name, @username, or user ID."
-                            )
-                        } else {
-                            LazyColumn(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                contentPadding = PaddingValues(bottom = 84.dp)
-                            ) {
-                                items(state.data, key = { it.uid }) { person ->
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
-                                            .clickable { onOpenUserProfile(person.uid) }
-                                            .testTag("contact_row_${person.uid}")
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 84.dp)
+                        ) {
+                            item(key = "phone_contacts_sync_card") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.86f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
                                         ) {
-                                            AvatarView(
-                                                avatarData = person.avatarData,
-                                                displayName = person.displayName,
-                                                size = 46.dp,
-                                                isOnline = !person.isPrivateAccount() && person.isActuallyOnline()
+                                            Icon(
+                                                imageVector = Icons.Filled.Contacts,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(20.dp)
                                             )
-                                            Spacer(Modifier.width(12.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                NameWithBadge(
-                                                    name = person.displayName,
-                                                    verified = person.verified,
-                                                    maxLines = 1
-                                                )
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Text(
-                                                        text = "@${person.username}",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    if (person.isPrivateAccount()) {
-                                                        Spacer(Modifier.width(6.dp))
-                                                        Icon(
-                                                            Icons.Filled.Lock,
-                                                            contentDescription = "Private account",
-                                                            modifier = Modifier.size(13.dp),
-                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            Spacer(Modifier.width(6.dp))
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Phone Contacts on Connectro",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = when {
+                                                    !hasContactsPermission -> "Allow Contacts access to see friends who saved their mobile number."
+                                                    phoneContactsSyncing -> "Syncing your phone contacts..."
+                                                    phoneContactsError != null -> phoneContactsError!!
+                                                    phoneContacts.isNotEmpty() -> "${phoneContacts.size} ${if (phoneContacts.size == 1) "friend" else "friends"} found from your contacts"
+                                                    phoneContactsSyncedOnce -> "No saved contacts on Connectro yet. Friends appear once they add their mobile number."
+                                                    else -> "Tap refresh to check your phone contacts."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (phoneContactsError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!hasContactsPermission) {
+                                            Button(
+                                                onClick = {
+                                                    contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.testTag("sync_phone_contacts_button")
                                             ) {
-                                                LiquidGlassIconButton(
-                                                    onClick = { launchCallWithPermissions(person, "", false) },
-                                                    size = 38.dp,
-                                                    accentTint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.testTag("contact_voice_call_${person.uid}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Call,
-                                                        contentDescription = "Voice call ${person.displayName}",
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                LiquidGlassIconButton(
-                                                    onClick = { launchCallWithPermissions(person, "", true) },
-                                                    size = 38.dp,
-                                                    accentTint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.testTag("contact_video_call_${person.uid}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Videocam,
-                                                        contentDescription = "Video call ${person.displayName}",
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                                LiquidGlassIconButton(
-                                                    onClick = {
-                                                        chatListViewModel.startDirectChat(person.uid) { res ->
-                                                            res.onSuccess(onOpenChat)
-                                                                .onFailure { actionError = it.message }
-                                                        }
-                                                    },
-                                                    size = 38.dp,
-                                                    accentTint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.testTag("contact_message_${person.uid}")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.Chat,
-                                                        contentDescription = if (person.isPrivateAccount()) {
-                                                            "Send message request to ${person.displayName}"
-                                                        } else {
-                                                            "Message ${person.displayName}"
-                                                        },
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
+                                                Text("Sync", style = MaterialTheme.typography.labelLarge)
+                                            }
+                                        } else {
+                                            LiquidGlassIconButton(
+                                                onClick = { socialViewModel.syncPhoneContacts(context) },
+                                                size = 38.dp,
+                                                accentTint = MaterialTheme.colorScheme.primary,
+                                                enabled = !phoneContactsSyncing,
+                                                modifier = Modifier.testTag("refresh_phone_contacts_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Refresh,
+                                                    contentDescription = "Refresh phone contacts",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            if (filteredPhoneContacts.isNotEmpty()) {
+                                item(key = "header_phone_contacts") {
+                                    Text(
+                                        text = "From Your Phone Contacts (${filteredPhoneContacts.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
+                                    )
+                                }
+                                items(filteredPhoneContacts, key = { "phone_${it.uid}" }) { person ->
+                                    PersonDirectoryRow(
+                                        person = person,
+                                        inPhoneContacts = true,
+                                        onOpenUserProfile = onOpenUserProfile,
+                                        onVoiceCall = { launchCallWithPermissions(person, "", false) },
+                                        onVideoCall = { launchCallWithPermissions(person, "", true) },
+                                        onMessage = {
+                                            chatListViewModel.startDirectChat(person.uid) { res ->
+                                                res.onSuccess(onOpenChat)
+                                                    .onFailure { actionError = it.message }
+                                            }
+                                        },
+                                        tagPrefix = "phone_contact"
+                                    )
+                                }
+                                item(key = "header_all_people") {
+                                    Text(
+                                        text = "All Connectro Users (${state.data.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 8.dp, bottom = 2.dp, start = 4.dp)
+                                    )
+                                }
+                            }
+
+                            if (state.data.isEmpty() && filteredPhoneContacts.isEmpty()) {
+                                item(key = "empty_people") {
+                                    EmptyStateView(
+                                        title = "No matching users",
+                                        subtitle = "Try another display name, @username, or user ID."
+                                    )
+                                }
+                            } else {
+                                items(state.data, key = { it.uid }) { person ->
+                                    PersonDirectoryRow(
+                                        person = person,
+                                        inPhoneContacts = phoneContactIds.contains(person.uid),
+                                        onOpenUserProfile = onOpenUserProfile,
+                                        onVoiceCall = { launchCallWithPermissions(person, "", false) },
+                                        onVideoCall = { launchCallWithPermissions(person, "", true) },
+                                        onMessage = {
+                                            chatListViewModel.startDirectChat(person.uid) { res ->
+                                                res.onSuccess(onOpenChat)
+                                                    .onFailure { actionError = it.message }
+                                            }
+                                        },
+                                        tagPrefix = "contact"
+                                    )
                                 }
                             }
                         }
@@ -1126,5 +1213,128 @@ fun ContactsSearchScreen(
                 TextButton(onClick = { showGroupDialog = false }) { Text("Cancel") }
             }
         )
+    }
+}
+
+@Composable
+private fun PersonDirectoryRow(
+    person: UserProfile,
+    inPhoneContacts: Boolean,
+    onOpenUserProfile: (String) -> Unit,
+    onVoiceCall: () -> Unit,
+    onVideoCall: () -> Unit,
+    onMessage: () -> Unit,
+    tagPrefix: String = "contact"
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
+            .clickable { onOpenUserProfile(person.uid) }
+            .testTag("${tagPrefix}_row_${person.uid}")
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AvatarView(
+                avatarData = person.avatarData,
+                displayName = person.displayName,
+                size = 46.dp,
+                isOnline = !person.isPrivateAccount() && person.isActuallyOnline()
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                NameWithBadge(
+                    name = person.displayName,
+                    verified = person.verified,
+                    maxLines = 1
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "@${person.username}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (person.isPrivateAccount()) {
+                        Icon(
+                            Icons.Filled.Lock,
+                            contentDescription = "Private account",
+                            modifier = Modifier.size(13.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (inPhoneContacts) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "In Contacts",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                LiquidGlassIconButton(
+                    onClick = onVoiceCall,
+                    size = 38.dp,
+                    accentTint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("${tagPrefix}_voice_call_${person.uid}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Call,
+                        contentDescription = "Voice call ${person.displayName}",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                LiquidGlassIconButton(
+                    onClick = onVideoCall,
+                    size = 38.dp,
+                    accentTint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("${tagPrefix}_video_call_${person.uid}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Videocam,
+                        contentDescription = "Video call ${person.displayName}",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                LiquidGlassIconButton(
+                    onClick = onMessage,
+                    size = 38.dp,
+                    accentTint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("${tagPrefix}_message_${person.uid}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Chat,
+                        contentDescription = if (person.isPrivateAccount()) {
+                            "Send message request to ${person.displayName}"
+                        } else {
+                            "Message ${person.displayName}"
+                        },
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 }

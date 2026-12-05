@@ -286,4 +286,74 @@ class LocalCacheStore(context: Context, uid: String) {
             prefs.edit().putString("msgs_$chatId", arr.toString()).apply()
         } catch (_: Exception) {}
     }
+
+    fun loadDirectoryCache(ttlMs: Long = 15L * 60L * 1000L): Pair<List<UserProfile>, Boolean> {
+        val raw = prefs.getString("directory_users", null) ?: return emptyList<UserProfile>() to false
+        val savedAt = prefs.getLong("directory_saved_at_ms", 0L)
+        val isFresh = savedAt > 0L && (System.currentTimeMillis() - savedAt) < ttlMs
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<UserProfile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val uid = o.optString("uid", "")
+                if (uid.isBlank()) continue
+                list.add(
+                    UserProfile(
+                        id = uid,
+                        uid = uid,
+                        displayName = o.optString("displayName", ""),
+                        displayNameLower = o.optString("displayNameLower", ""),
+                        username = o.optString("username", ""),
+                        bio = o.optString("bio", ""),
+                        avatarData = o.optString("avatarData", ""),
+                        accountPrivacy = o.optString("accountPrivacy", "PUBLIC"),
+                        verified = o.optBoolean("verified", false),
+                        banned = o.optBoolean("banned", false),
+                        online = o.optBoolean("online", false),
+                        lastSeenAt = msToTs(o.optLong("lastSeenAtMs", 0L)),
+                        lastHeartbeatAt = msToTs(o.optLong("lastHeartbeatAtMs", 0L)),
+                        profileCompleted = o.optBoolean("profileCompleted", false),
+                        discoverable = o.optBoolean("discoverable", false),
+                        followersCount = o.optLong("followersCount", 0L),
+                        followingCount = o.optLong("followingCount", 0L)
+                    )
+                )
+            }
+            list to isFresh
+        } catch (_: Exception) {
+            emptyList<UserProfile>() to false
+        }
+    }
+
+    fun saveDirectoryCache(users: List<UserProfile>) {
+        try {
+            val arr = JSONArray()
+            users.take(80).forEach { p ->
+                val o = JSONObject().apply {
+                    put("uid", p.uid)
+                    put("displayName", p.displayName)
+                    put("displayNameLower", p.displayNameLower)
+                    put("username", p.username)
+                    put("bio", p.bio)
+                    put("avatarData", if (p.avatarData.length <= 165_000) p.avatarData else "")
+                    put("accountPrivacy", p.accountPrivacy)
+                    put("verified", p.verified)
+                    put("banned", p.banned)
+                    put("online", p.online)
+                    put("lastSeenAtMs", tsToMs(p.lastSeenAt))
+                    put("lastHeartbeatAtMs", tsToMs(p.lastHeartbeatAt))
+                    put("profileCompleted", p.profileCompleted)
+                    put("discoverable", p.discoverable)
+                    put("followersCount", p.followersCount)
+                    put("followingCount", p.followingCount)
+                }
+                arr.put(o)
+            }
+            prefs.edit()
+                .putString("directory_users", arr.toString())
+                .putLong("directory_saved_at_ms", System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) {}
+    }
 }

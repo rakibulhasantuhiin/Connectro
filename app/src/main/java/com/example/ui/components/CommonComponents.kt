@@ -455,6 +455,24 @@ fun formatTimestamp(ts: Timestamp?): String {
     }
 }
 
+fun formatLastSeenMillis(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (ms <= 0L) return "recently"
+    val date = java.util.Date(ms)
+    val diffMs = (nowMs - ms).coerceAtLeast(0L)
+    if (diffMs < 60_000L) return "just now"
+    if (diffMs < 3_600_000L) return "${diffMs / 60_000L}m ago"
+    val calNow = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+    val calDate = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+    val sameYear = calNow.get(java.util.Calendar.YEAR) == calDate.get(java.util.Calendar.YEAR)
+    val dayDiff = calNow.get(java.util.Calendar.DAY_OF_YEAR) - calDate.get(java.util.Calendar.DAY_OF_YEAR)
+    val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+    return when {
+        sameYear && dayDiff == 0 -> clock
+        sameYear && dayDiff == 1 -> "Yesterday $clock"
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
+    }
+}
+
 fun formatStoryTimestamp(ts: Timestamp?): String {
     val date = ts?.toDate() ?: return "Just now"
     val clock = SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
@@ -591,6 +609,10 @@ fun LiquidGlassIconButton(
             .border(width = 1.dp, color = borderColor, shape = CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
-        content()
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides (accentTint ?: MaterialTheme.colorScheme.onSurface)
+        ) {
+            content()
+        }
     }
 }

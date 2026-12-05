@@ -934,6 +934,325 @@ test("Inbox CALL log messages and chat lastMessageType CALL validation", async (
   );
 });
 
+test("Phone number & phoneHash saving, validation, and contact discovery query", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+  const validHash = "a".repeat(64);
+
+  // Save user with valid phoneNumber + phoneHash
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validUserPayload(ALICE_UID, "alice_phone", "PUBLIC", true),
+      phoneNumber: "+8801712345678",
+      phoneHash: validHash,
+    })
+  );
+
+  // Discoverable contact query by phoneHash works for another signed-in user
+  await assertSucceeds(
+    bobDb.collection("users")
+      .where("discoverable", "==", true)
+      .where("phoneHash", "in", [validHash])
+      .get()
+  );
+
+  // Updating phoneNumber & clearing phoneHash succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      phoneNumber: "",
+      phoneHash: "",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Invalid phoneHash fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      phoneNumber: "+8801712345678",
+      phoneHash: "not_a_sha256",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Oversized phoneNumber (> 30 chars) fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      phoneNumber: "1".repeat(31),
+      phoneHash: validHash,
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+test("Switching Private <-> Public account privacy succeeds without breaking counters", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validUserPayload(ALICE_UID, "alice_priv", "PRIVATE", true),
+      phoneNumber: "+8801700000001",
+      phoneHash: "b".repeat(64),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set(validUserPayload(BOB_UID, "bob_priv", "PUBLIC", true))
+  );
+
+  // Alice switches PRIVATE -> PUBLIC directly
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      accountPrivacy: "PUBLIC",
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Full profile save with same username & phoneNumber while toggling back to PRIVATE succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Alice Updated",
+      displayNameLower: "alice updated",
+      username: "alice_priv",
+      birthDay: 5,
+      birthMonth: 6,
+      birthYear: 1998,
+      bio: "Hello",
+      accountPrivacy: "PRIVATE",
+      profileCompleted: true,
+      discoverable: true,
+      phoneNumber: "+8801700000001",
+      phoneHash: "b".repeat(64),
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Private account follow request -> reject -> re-request -> accept -> unfollow -> re-request lifecycle", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validUserPayload(ALICE_UID, "alice_f", "PRIVATE", true),
+      phoneNumber: "+8801711111111",
+      phoneHash: "c".repeat(64),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set(validUserPayload(BOB_UID, "bob_f", "PRIVATE", true))
+  );
+
+  const reqId = `${ALICE_UID}_${BOB_UID}`;
+
+  // 1. Alice sends follow request to Private Bob
+  await assertSucceeds(
+    aliceDb.collection("followRequests").doc(reqId).set({
+      fromUid: ALICE_UID,
+      toUid: BOB_UID,
+      fromName: "Alice",
+      fromUsername: "alice_f",
+      status: "PENDING",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // 2. Bob rejects request
+  await assertSucceeds(
+    bobDb.collection("followRequests").doc(reqId).update({
+      status: "REJECTED",
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // 3. Alice re-requests Bob cleanly (updates existing REJECTED doc back to PENDING)
+  await assertSucceeds(
+    aliceDb.collection("followRequests").doc(reqId).update({
+      fromName: "Alice",
+      fromUsername: "alice_f",
+      status: "PENDING",
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // 4. Bob accepts request, creates follow doc, and increments both counts (with phoneHash on Alice passing isValidUser!)
+  await assertSucceeds(
+    bobDb.collection("followRequests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("follows").doc(reqId).set({
+      followerId: ALICE_UID,
+      followingId: BOB_UID,
+      createdAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).update({
+      followersCount: 1,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE_UID).update({
+      followingCount: 1,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // 5. Alice cannot accept her own follow request
+  await assertFails(
+    aliceDb.collection("followRequests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Legacy docs with null optional fields or >160KB avatars succeed for profile save, follow acceptance, and seen updates", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(ALICE_UID).set({
+      ...validUserPayload(ALICE_UID, "alice_legacy", "PRIVATE", true),
+      usernameChangedAt: null,
+      avatarData: "a".repeat(200000),
+      lastSeenAt: null,
+      lastHeartbeatAt: null,
+      activeSessionId: null,
+      phoneNumber: null,
+      phoneHash: null,
+    });
+    await db.collection("users").doc(BOB_UID).set({
+      ...validUserPayload(BOB_UID, "bob_legacy", "PRIVATE", true),
+      usernameChangedAt: null,
+      phoneNumber: null,
+      phoneHash: null,
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
+
+  // 1. Alice can save profile + phone + PUBLIC privacy even with null optional fields and large legacy avatar
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      displayName: "Tawakkul Corner",
+      displayNameLower: "tawakkul corner",
+      username: "alice_legacy",
+      birthDay: 5,
+      birthMonth: 5,
+      birthYear: 2006,
+      bio: "",
+      accountPrivacy: "PUBLIC",
+      profileCompleted: true,
+      discoverable: true,
+      phoneNumber: "+8801636505640",
+      phoneHash: "d".repeat(64),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 2. Bob sends follow request with null fromAvatar -> Alice accepts -> follows + counts succeed
+  const reqId = `${BOB_UID}_${ALICE_UID}`;
+  await assertSucceeds(
+    bobDb.collection("followRequests").doc(reqId).set({
+      fromUid: BOB_UID,
+      toUid: ALICE_UID,
+      fromName: "Bob",
+      fromUsername: "bob_legacy",
+      fromAvatar: null,
+      status: "PENDING",
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("followRequests").doc(reqId).update({
+      status: "ACCEPTED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(reqId).set({
+      followerId: BOB_UID,
+      followingId: ALICE_UID,
+      publicFollowingId: ALICE_UID,
+      publicFollowerId: null,
+      createdAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      followersCount: 1,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(BOB_UID).update({
+      followingCount: 1,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // 3. Message with null optional fields can still be marked seen by receiver
+  const chatId = `dm_${ALICE_UID}_${BOB_UID}`;
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      createdBy: ALICE_UID,
+      lastMessageText: "Hi",
+      lastMessageType: "TEXT",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: null,
+      typingUids: [],
+      createdAt: pastDate(2000),
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc("msg_null_1").set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "TEXT",
+      text: "Hello with nulls",
+      mediaData: null,
+      mediaMimeType: null,
+      fileName: null,
+      mediaSizeBytes: null,
+      audioDurationMs: null,
+      waveform: null,
+      replyToMessageId: null,
+      replyToPreview: null,
+      callId: null,
+      callStatus: null,
+      isVideo: null,
+      callDurationSec: null,
+      ringDurationSec: null,
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      deleted: false,
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc("msg_null_1").update({
+      deliveredTo: [ALICE_UID, BOB_UID],
+      seenBy: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+});
+
+
+
 
 
 

@@ -112,6 +112,40 @@ export function saveCachedUsers(uid: string, users: Record<string, UserProfile>)
   safeWrite(`${PREFIX}_users_${uid}`, trimmed);
 }
 
+const DIRECTORY_TTL_MS = 15 * 60 * 1000;
+
+export function loadCachedDirectory(uid: string): { users: UserProfile[]; isFresh: boolean } {
+  try {
+    const raw = localStorage.getItem(`${PREFIX}_dir_${uid}`);
+    if (!raw) return { users: [], isFresh: false };
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      users?: Array<UserProfile & { _lastSeenMs?: number; _lastHeartbeatMs?: number }>;
+    };
+    const arr = Array.isArray(parsed.users) ? parsed.users : [];
+    const users = arr.map((p) => ({
+      ...p,
+      lastSeenAt: reviveTimestamp(p._lastSeenMs || p.lastSeenAt),
+      lastHeartbeatAt: reviveTimestamp(p._lastHeartbeatMs || p.lastHeartbeatAt)
+    }));
+    const savedAt = Number(parsed.savedAt || 0);
+    const isFresh = users.length > 0 && savedAt > 0 && Date.now() - savedAt < DIRECTORY_TTL_MS;
+    return { users, isFresh };
+  } catch {
+    return { users: [], isFresh: false };
+  }
+}
+
+export function saveCachedDirectory(uid: string, users: UserProfile[]): void {
+  const payload = users.slice(0, 80).map((p) => ({
+    ...p,
+    avatarData: p.avatarData && p.avatarData.length <= 165_000 ? p.avatarData : '',
+    _lastSeenMs: serializeTimestamp(p.lastSeenAt),
+    _lastHeartbeatMs: serializeTimestamp(p.lastHeartbeatAt)
+  }));
+  safeWrite(`${PREFIX}_dir_${uid}`, { savedAt: Date.now(), users: payload });
+}
+
 export function loadCachedChats(uid: string): Chat[] {
   try {
     const raw = localStorage.getItem(`${PREFIX}_chats_${uid}`);

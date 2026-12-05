@@ -20,14 +20,16 @@ import {
   getOrCreateDirectChat,
   getRelationshipStatus,
   getUser,
+  observeUser,
   reportUser,
   unfollowUser
 } from '../services/connectroService';
 import {
   type UserProfile,
   formatBirthDate,
-  formatTimestamp,
-  isActuallyOnline
+  formatLastSeenMs,
+  isActuallyOnline,
+  resolveLastSeenMs
 } from '../types/models';
 import { AvatarView, ErrorAlert, LoadingSpinner, NameWithBadge } from './CommonUi';
 
@@ -49,30 +51,43 @@ export const UserProfileModal: React.FC<{
   const [showReport, setShowReport] = useState(false);
   const [reportReason, setReportReason] = useState('Spam or Harassment');
   const [reportDetails, setReportDetails] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const isMe = targetUid === currentUser.uid;
 
   useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  useEffect(() => {
     let active = true;
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const u = await getUser(targetUid);
+    setLoading(true);
+    setError(null);
+    const unsub = observeUser(
+      targetUid,
+      (u) => {
         if (!active) return;
         setProfile(u);
-        if (u && !isMe) {
-          const rel = await getRelationshipStatus(currentUser.uid, targetUid);
-          if (active) setRelationship(rel);
-        }
-      } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : 'Failed to load profile');
-      } finally {
-        if (active) setLoading(false);
+        setNowMs(Date.now());
+        setLoading(false);
+      },
+      (e) => {
+        if (!active) return;
+        setError(e.message || 'Failed to load profile');
+        setLoading(false);
       }
-    })();
+    );
+    if (!isMe) {
+      getRelationshipStatus(currentUser.uid, targetUid)
+        .then((rel) => {
+          if (active) setRelationship(rel);
+        })
+        .catch(() => {});
+    }
     return () => {
       active = false;
+      unsub();
     };
   }, [targetUid, currentUser.uid, isMe]);
 
@@ -91,10 +106,9 @@ export const UserProfileModal: React.FC<{
       } else {
         const res = await followOrRequestUser(currentUser, profile);
         setRelationship(res);
-        if (res === 'FOLLOWING') {
-          setProfile({ ...profile, followersCount: profile.followersCount + 1 });
-        }
       }
+      const fresh = await getUser(profile.uid);
+      if (fresh) setProfile(fresh);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Action failed');
     } finally {
@@ -188,26 +202,30 @@ export const UserProfileModal: React.FC<{
                 avatarData={profile.avatarData}
                 displayName={profile.displayName}
                 size="xl"
-                isOnline={canViewFull && isActuallyOnline(profile)}
+                isOnline={canViewFull && isActuallyOnline(profile, nowMs)}
               />
 
               <h2 className="mt-3 text-xl font-bold text-center max-w-full px-2">
                 <NameWithBadge name={profile.displayName} verified={profile.verified} badgeSize={18} />
               </h2>
               <div className="text-sm text-[var(--text-secondary)]">@{profile.username || 'user'}</div>
-              {canViewFull && (
-                <div
-                  className={`text-xs font-medium mt-1 ${
-                    isActuallyOnline(profile) ? 'text-[#22C55E]' : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {isActuallyOnline(profile)
-                    ? 'Online now'
-                    : profile.lastSeenAt
-                    ? `Last seen ${formatTimestamp(profile.lastSeenAt)}`
-                    : 'Offline'}
-                </div>
-              )}
+              {canViewFull && (() => {
+                const online = isActuallyOnline(profile, nowMs);
+                const lastSeenMs = resolveLastSeenMs(profile);
+                return (
+                  <div
+                    className={`text-xs font-medium mt-1 ${
+                      online ? 'text-[#22C55E]' : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {online
+                      ? 'Online now'
+                      : lastSeenMs > 0
+                      ? `Last seen ${formatLastSeenMs(lastSeenMs, nowMs)}`
+                      : 'Offline'}
+                  </div>
+                );
+              })()}
 
               {canViewFull ? (
                 <>

@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class UserRepository(
     private val db: FirebaseFirestore,
@@ -42,6 +43,19 @@ class UserRepository(
 
     companion object {
         const val ADMIN_EMAIL = "rakibulhasantohin@gmail.com"
+        private const val PROFILE_CACHE_TTL_MS = 10L * 60L * 1000L
+        private val profileMemoryCache = ConcurrentHashMap<String, Pair<UserProfile, Long>>()
+
+        private fun cacheProfile(profile: UserProfile?) {
+            if (profile != null && profile.uid.isNotBlank()) {
+                profileMemoryCache[profile.uid] = profile to System.currentTimeMillis()
+            }
+        }
+
+        private fun getCachedProfile(uid: String): UserProfile? {
+            val (profile, ts) = profileMemoryCache[uid] ?: return null
+            return if (System.currentTimeMillis() - ts < PROFILE_CACHE_TTL_MS) profile else null
+        }
 
         fun hashEmail(email: String): String {
             val normalized = email.trim().lowercase()
@@ -56,6 +70,9 @@ class UserRepository(
             return bytes.joinToString("") { "%02x".format(it) }
         }
     }
+
+    private var lastPresenceWriteMs: Long = 0L
+    private var lastPresenceOnlineState: Boolean? = null
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -205,6 +222,7 @@ class UserRepository(
             .map { snap ->
                 if (!snap.exists()) null
                 else snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?.also { cacheProfile(it) }
             }
             .catch { error ->
                 val firestoreError = generateSequence(error) { it.cause }
@@ -221,6 +239,7 @@ class UserRepository(
         val snap = db.collection("users").document(uid).get().await()
         val profile = if (snap.exists()) {
             snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?.also { cacheProfile(it) }
         } else null
         Result.success(profile)
     } catch (e: CancellationException) {
@@ -353,18 +372,62 @@ class UserRepository(
         }
     }
 
-    suspend fun updatePresence(online: Boolean, sessionId: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+    suspend fun updateAccountPrivacy(privacy: AccountPrivacy): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
         return try {
-            val docRef = db.collection("users").document(uid)
-            val snap = docRef.get().await()
-            if (!snap.exists() || snap.getBoolean("banned") == true) return Result.success(Unit)
-            val activeSession = snap.getString("activeSessionId") ?: ""
-            // Multi-device guard: if going offline from a backgrounded device while another device
-            // holds a fresher active session, do not clobber the active session's online status.
-            if (!online && activeSession.isNotBlank() && activeSession != sessionId) {
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "accountPrivacy" to privacy.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePresence(
+        online: Boolean,
+        sessionId: String,
+        knownBanned: Boolean = false,
+        knownActiveSessionId: String = "",
+        force: Boolean = false
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        if (knownBanned) return Result.success(Unit)
+        val now = System.currentTimeMillis()
+        if (!force && lastPresenceOnlineState == online) {
+            val minGap = if (online) 60_000L else 15_000L
+            if (now - lastPresenceWriteMs < minGap) {
                 return Result.success(Unit)
             }
+        }
+        return try {
+            val docRef = db.collection("users").document(uid)
+            if (!online) {
+                val activeSession = knownActiveSessionId.ifBlank {
+                    val snap = docRef.get().await()
+                    if (!snap.exists() || snap.getBoolean("banned") == true) return Result.success(Unit)
+                    snap.getString("activeSessionId") ?: ""
+                }
+                // Multi-device guard: if going offline from a backgrounded device while another device
+                // holds a fresher active session, do not clobber the active session's online status.
+                if (activeSession.isNotBlank() && activeSession != sessionId) {
+                    return Result.success(Unit)
+                }
+            }
+            lastPresenceWriteMs = now
+            lastPresenceOnlineState = online
             val updates = mutableMapOf<String, Any>(
                 "online" to online,
                 "lastSeenAt" to FieldValue.serverTimestamp(),
@@ -384,23 +447,54 @@ class UserRepository(
         }
     }
 
+    suspend fun touchPresenceIfStale(sessionId: String, knownBanned: Boolean = false) {
+        if (knownBanned) return
+        val now = System.currentTimeMillis()
+        if (lastPresenceOnlineState == true && now - lastPresenceWriteMs < 90_000L) return
+        try {
+            updatePresence(online = true, sessionId = sessionId, knownBanned = false, force = true)
+        } catch (_: Exception) {}
+    }
+
+    suspend fun findUserByExactUsername(rawQuery: String, currentUid: String): UserProfile? {
+        val clean = rawQuery.trim().lowercase().removePrefix("@")
+        if (clean.length < 3 || !clean.matches(Regex("[a-z0-9._]+"))) return null
+        return try {
+            val unameSnap = db.collection("usernames").document(clean).get().await()
+            val ownerUid = unameSnap.getString("uid").orEmpty()
+            if (ownerUid.isBlank() || ownerUid == currentUid) return null
+            val profile = getUser(ownerUid).getOrNull()
+            if (profile != null && !profile.banned && profile.discoverable) profile else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     suspend fun searchDiscoverableUsers(query: String, currentUid: String): Result<List<UserProfile>> = try {
         val trimmed = query.trim().lowercase().removePrefix("@")
         val snap = db.collection("users")
             .whereEqualTo("discoverable", true)
-            .limit(500)
+            .limit(80)
             .get()
             .await()
         val all = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            .onEach { cacheProfile(it) }
             .filter { it.uid != currentUid && !it.banned }
         val filtered = if (trimmed.isBlank()) {
             all.sortedBy { it.displayNameLower }
         } else {
-            all.filter {
+            val matched = all.filter {
                 it.displayNameLower.contains(trimmed) ||
                     it.username.contains(trimmed) ||
                     it.uid.lowercase() == trimmed
             }.sortedBy { it.displayNameLower }
+            if (matched.isNotEmpty()) {
+                matched
+            } else {
+                listOfNotNull(findUserByExactUsername(trimmed, currentUid))
+            }
         }
         Result.success(filtered)
     } catch (e: CancellationException) {
@@ -410,23 +504,39 @@ class UserRepository(
         Result.failure(e)
     }
 
-    suspend fun getUsersByIds(uids: List<String>): Map<String, UserProfile> = coroutineScope {
+    suspend fun getUsersByIds(uids: List<String>, forceRefresh: Boolean = false): Map<String, UserProfile> = coroutineScope {
         val uniqueUids = uids.distinct().filter { it.isNotBlank() }.take(80)
         if (uniqueUids.isEmpty()) return@coroutineScope emptyMap()
-        val entries = uniqueUids.map { uid ->
-            async {
-                try {
-                    val snap = db.collection("users").document(uid).get().await()
-                    val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    if (profile != null) uid to profile else null
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
+        val resolved = LinkedHashMap<String, UserProfile>(uniqueUids.size)
+        val toFetch = ArrayList<String>()
+        for (uid in uniqueUids) {
+            val cached = if (!forceRefresh) getCachedProfile(uid) else null
+            if (cached != null) {
+                resolved[uid] = cached
+            } else {
+                toFetch.add(uid)
             }
-        }.awaitAll()
-        entries.filterNotNull().toMap()
+        }
+        if (toFetch.isNotEmpty()) {
+            val fetched = toFetch.map { uid ->
+                async {
+                    try {
+                        val snap = db.collection("users").document(uid).get().await()
+                        val profile = snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        if (profile != null) {
+                            cacheProfile(profile)
+                            uid to profile
+                        } else null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }.awaitAll()
+            fetched.filterNotNull().forEach { (id, prof) -> resolved[id] = prof }
+        }
+        resolved
     }
 
     suspend fun followOrRequestUser(currentUser: UserProfile, targetUser: UserProfile): Result<String> {
@@ -439,36 +549,73 @@ class UserRepository(
 
         return try {
             val docId = "${uid}_${targetUser.uid}"
-            if (targetUser.isPrivateAccount()) {
+            val currentRef = db.collection("users").document(uid)
+            val targetRef = db.collection("users").document(targetUser.uid)
+            val targetSnap = targetRef.get().await()
+            if (!targetSnap.exists()) return Result.failure(IllegalStateException("User not found."))
+            val currentSnap = currentRef.get().await()
+
+            val targetIsPrivate = targetSnap.getString("accountPrivacy") == AccountPrivacy.PRIVATE.name
+            val currentIsPrivate = currentSnap.getString("accountPrivacy") == AccountPrivacy.PRIVATE.name
+
+            if (targetIsPrivate) {
                 val reqRef = db.collection("followRequests").document(docId)
-                val payload = mutableMapOf<String, Any>(
-                    "fromUid" to uid,
-                    "toUid" to targetUser.uid,
-                    "fromName" to currentUser.displayName.ifBlank { "Connectro User" },
-                    "fromUsername" to currentUser.username,
-                    "status" to "PENDING",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-                if (currentUser.avatarData.isNotBlank()) {
-                    payload["fromAvatar"] = currentUser.avatarData
+                val existingReq = reqRef.get().await()
+                if (existingReq.exists() && existingReq.getString("status") == "PENDING") {
+                    return Result.success("REQUESTED")
                 }
-                reqRef.set(payload).await()
+                val safeName = (currentSnap.getString("displayName") ?: currentUser.displayName)
+                    .trim().ifBlank { "Connectro User" }.take(80)
+                val safeUsername = (currentSnap.getString("username") ?: currentUser.username)
+                    .trim().lowercase().take(30)
+                val safeAvatar = (currentSnap.getString("avatarData") ?: currentUser.avatarData).take(160_000)
+
+                if (existingReq.exists()) {
+                    val updatePayload = mutableMapOf<String, Any>(
+                        "fromName" to safeName,
+                        "fromUsername" to safeUsername,
+                        "status" to "PENDING",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (safeAvatar.isNotBlank()) {
+                        updatePayload["fromAvatar"] = safeAvatar
+                    }
+                    reqRef.update(updatePayload).await()
+                } else {
+                    val payload = mutableMapOf<String, Any>(
+                        "fromUid" to uid,
+                        "toUid" to targetUser.uid,
+                        "fromName" to safeName,
+                        "fromUsername" to safeUsername,
+                        "status" to "PENDING",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (safeAvatar.isNotBlank()) {
+                        payload["fromAvatar"] = safeAvatar
+                    }
+                    reqRef.set(payload).await()
+                }
                 sendNotification(
                     targetUserId = targetUser.uid,
                     actor = currentUser,
                     type = "FOLLOW_REQUEST",
                     title = "Follow Request",
-                    body = "${currentUser.displayName} requested to follow you",
+                    body = "$safeName requested to follow you",
                     targetId = uid
                 )
                 Result.success("REQUESTED")
             } else {
                 val followRef = db.collection("follows").document(docId)
-                val currentRef = db.collection("users").document(uid)
-                val targetRef = db.collection("users").document(targetUser.uid)
+                var becameRequest = false
                 db.runTransaction { tx ->
                     val existing = tx.get(followRef)
+                    val liveTarget = tx.get(targetRef)
+                    val liveCurrent = tx.get(currentRef)
+                    if (liveTarget.getString("accountPrivacy") == AccountPrivacy.PRIVATE.name) {
+                        becameRequest = true
+                        return@runTransaction null
+                    }
                     if (!existing.exists()) {
                         val payload = mutableMapOf<String, Any>(
                             "followerId" to uid,
@@ -476,7 +623,9 @@ class UserRepository(
                             "publicFollowingId" to targetUser.uid,
                             "createdAt" to FieldValue.serverTimestamp()
                         )
-                        if (!currentUser.isPrivateAccount()) {
+                        val liveCurrentIsPublic = liveCurrent.getString("accountPrivacy") == AccountPrivacy.PUBLIC.name ||
+                            (!liveCurrent.exists() && !currentIsPrivate)
+                        if (liveCurrentIsPublic) {
                             payload["publicFollowerId"] = uid
                         }
                         tx.set(followRef, payload)
@@ -497,6 +646,9 @@ class UserRepository(
                     }
                     null
                 }.await()
+                if (becameRequest) {
+                    return followOrRequestUser(currentUser, targetUser.copy(accountPrivacy = AccountPrivacy.PRIVATE.name))
+                }
                 sendNotification(
                     targetUserId = targetUser.uid,
                     actor = currentUser,
@@ -555,6 +707,12 @@ class UserRepository(
                 }
                 null
             }.await()
+            try {
+                val reqRef = db.collection("followRequests").document(docId)
+                if (reqRef.get().await().exists()) {
+                    reqRef.delete().await()
+                }
+            } catch (_: Exception) {}
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -600,6 +758,8 @@ class UserRepository(
             db.runTransaction { tx ->
                 val reqSnap = tx.get(reqRef)
                 if (!reqSnap.exists()) return@runTransaction null
+                if (reqSnap.getString("status") != "PENDING") return@runTransaction null
+                val currentSnap = tx.get(currentRef)
                 val fromSnap = tx.get(fromRef)
                 val followSnap = tx.get(followRef)
                 tx.update(
@@ -615,7 +775,7 @@ class UserRepository(
                         "followingId" to uid,
                         "createdAt" to FieldValue.serverTimestamp()
                     )
-                    if (!currentUser.isPrivateAccount()) {
+                    if (currentSnap.getString("accountPrivacy") == AccountPrivacy.PUBLIC.name) {
                         followPayload["publicFollowingId"] = uid
                     }
                     if (fromSnap.getString("accountPrivacy") == AccountPrivacy.PUBLIC.name) {
@@ -791,7 +951,7 @@ class UserRepository(
     fun observeNotifications(uid: String): Flow<List<AppNotification>> =
         db.collection("notifications")
             .whereEqualTo("userId", uid)
-            .limit(80)
+            .limit(35)
             .snapshots()
             .map { snap ->
                 snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -866,7 +1026,7 @@ class UserRepository(
                 emit(null)
             }
 
-    suspend fun getRegisteredContactsByPhone(context: Context): List<UserProfile> {
+    suspend fun getRegisteredContactsByPhone(context: Context): Result<List<UserProfile>> {
         val phoneHashes = mutableSetOf<String>()
         try {
             val cr = context.contentResolver
@@ -879,33 +1039,50 @@ class UserRepository(
                 val numIdx = it.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
                 while (it.moveToNext()) {
                     if (numIdx >= 0) {
-                        val num = it.getString(numIdx).orEmpty()
-                        val h = hashPhoneNumber(num)
-                        if (h.isNotBlank()) {
-                            phoneHashes.add(h)
+                        val raw = it.getString(numIdx).orEmpty()
+                        val cleaned = raw.replace(Regex("[^0-9+]"), "").trim()
+                        if (cleaned.length >= 5) {
+                            hashPhoneNumber(cleaned).takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                            val digits = cleaned.filter { ch -> ch.isDigit() }
+                            if (digits.length >= 10) {
+                                val last10 = digits.takeLast(10)
+                                hashPhoneNumber(last10).takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                                hashPhoneNumber("0$last10").takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                                hashPhoneNumber("+880$last10").takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                            }
                         }
                     }
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
 
-        if (phoneHashes.isEmpty()) return emptyList()
+        if (phoneHashes.isEmpty()) return Result.success(emptyList())
 
-        val matched = mutableListOf<UserProfile>()
-        val currentUid = auth.currentUser?.uid.orEmpty()
-        val chunks = phoneHashes.chunked(30)
-        for (chunk in chunks) {
-            try {
+        return try {
+            val matched = mutableListOf<UserProfile>()
+            val currentUid = auth.currentUser?.uid.orEmpty()
+            val chunks = phoneHashes.chunked(30)
+            for (chunk in chunks) {
                 val snap = db.collection("users")
+                    .whereEqualTo("discoverable", true)
                     .whereIn("phoneHash", chunk)
                     .get()
                     .await()
                 val users = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .filter { it.uid != currentUid && !it.banned }
                 matched.addAll(users)
-            } catch (_: Exception) {}
+            }
+            Result.success(matched.distinctBy { it.uid }.sortedBy { it.displayNameLower })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, "users")
+            Result.failure(e)
         }
-        return matched.distinctBy { it.uid }
     }
 
     suspend fun deleteAccount(username: String): Result<Unit> {

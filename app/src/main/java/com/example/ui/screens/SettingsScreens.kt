@@ -129,6 +129,7 @@ fun SettingsScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -407,12 +408,15 @@ fun PrivacySettingsScreen(
     onBack: () -> Unit
 ) {
     val blocked by socialViewModel.blockedUsers.collectAsStateWithLifecycle()
+    val profileError by sessionViewModel.profileError.collectAsStateWithLifecycle()
     var isPrivate by remember(currentUser.accountPrivacy) {
         mutableStateOf(currentUser.isPrivateAccount())
     }
+    var savingPrivacy by remember { mutableStateOf(false) }
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {
@@ -454,33 +458,41 @@ fun PrivacySettingsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Private Account", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Require follow approval and restrict stories to approved followers.",
+                            text = if (isPrivate) "Private Account" else "Public Account",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = if (isPrivate) {
+                                "Require follow approval and restrict stories to approved followers."
+                            } else {
+                                "Anyone on Connectro can follow you directly and view public stories."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Switch(
                         checked = isPrivate,
+                        enabled = !savingPrivacy,
                         onCheckedChange = { checked ->
                             isPrivate = checked
-                            sessionViewModel.saveProfile(
-                                displayName = currentUser.displayName,
-                                username = currentUser.username,
-                                oldUsername = currentUser.username,
-                                birthDay = currentUser.birthDay.toInt(),
-                                birthMonth = currentUser.birthMonth.toInt(),
-                                birthYear = currentUser.birthYear.toInt(),
-                                bio = currentUser.bio,
-                                avatarData = currentUser.avatarData,
-                                privacy = if (checked) AccountPrivacy.PRIVATE else AccountPrivacy.PUBLIC,
-                                isBanned = currentUser.banned,
-                                onSuccess = {}
-                            )
+                            savingPrivacy = true
+                            val targetPrivacy = if (checked) AccountPrivacy.PRIVATE else AccountPrivacy.PUBLIC
+                            sessionViewModel.updateAccountPrivacy(targetPrivacy) { result ->
+                                savingPrivacy = false
+                                result.onFailure {
+                                    isPrivate = currentUser.isPrivateAccount()
+                                }
+                            }
                         }
                     )
                 }
+            }
+
+            if (profileError != null) {
+                Spacer(Modifier.height(12.dp))
+                ErrorBanner(message = profileError!!)
             }
 
             Spacer(Modifier.height(22.dp))
@@ -507,7 +519,11 @@ fun PrivacySettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(block.blockedName, style = MaterialTheme.typography.titleSmall)
-                                    Text("@${block.blockedUsername}", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        "@${block.blockedUsername}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 OutlinedButton(onClick = { socialViewModel.unblockUser(block.blockedUid) }) {
                                     Text("Unblock")
@@ -558,6 +574,7 @@ fun CallHistoryScreen(
 
     Scaffold(
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         modifier = Modifier.liquidBackdrop(),
         topBar = {

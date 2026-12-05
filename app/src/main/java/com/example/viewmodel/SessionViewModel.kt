@@ -163,12 +163,28 @@ class SessionViewModel(
         }
     }
 
+    fun updateAccountPrivacy(privacy: AccountPrivacy, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            _profileError.value = null
+            val res = userRepo.updateAccountPrivacy(privacy)
+            res.onFailure { err ->
+                _profileError.value = err.message ?: "Failed to update account privacy"
+            }
+            onResult(res)
+        }
+    }
+
     fun startPresenceHeartbeat() {
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = viewModelScope.launch {
             while (isActive) {
-                userRepo.updatePresence(online = true, sessionId = sessionId)
-                delay(25_000L)
+                val profile = (userState.value as? UiState.Success)?.data
+                userRepo.updatePresence(
+                    online = true,
+                    sessionId = sessionId,
+                    knownBanned = profile?.banned == true
+                )
+                delay(180_000L)
             }
         }
     }
@@ -177,14 +193,27 @@ class SessionViewModel(
         heartbeatJob?.cancel()
         heartbeatJob = null
         viewModelScope.launch {
-            userRepo.updatePresence(online = false, sessionId = sessionId)
+            val profile = (userState.value as? UiState.Success)?.data
+            userRepo.updatePresence(
+                online = false,
+                sessionId = sessionId,
+                knownBanned = profile?.banned == true,
+                knownActiveSessionId = profile?.activeSessionId.orEmpty()
+            )
         }
     }
 
     suspend fun markOfflineBeforeSignOut() {
         heartbeatJob?.cancel()
         heartbeatJob = null
-        userRepo.updatePresence(online = false, sessionId = sessionId)
+        val profile = (userState.value as? UiState.Success)?.data
+        userRepo.updatePresence(
+            online = false,
+            sessionId = sessionId,
+            knownBanned = profile?.banned == true,
+            knownActiveSessionId = profile?.activeSessionId.orEmpty(),
+            force = true
+        )
     }
 
     fun markNotificationRead(id: String) {

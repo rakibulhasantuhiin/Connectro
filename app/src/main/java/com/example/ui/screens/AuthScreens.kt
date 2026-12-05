@@ -379,7 +379,8 @@ fun GoogleSignInScreen(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     text = "Sign in to Connectro",
-                    style = MaterialTheme.typography.headlineMedium
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -433,13 +434,19 @@ fun GoogleSignInScreen(
 
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    HorizontalDivider(modifier = Modifier.weight(1f))
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
                     Text(
                         text = "  OR QUICK GMAIL LOGIN  ",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    HorizontalDivider(modifier = Modifier.weight(1f))
+                    HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+                    )
                 }
                 Spacer(Modifier.height(16.dp))
 
@@ -451,7 +458,8 @@ fun GoogleSignInScreen(
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
                             text = "Already registered? Enter your Gmail",
-                            style = MaterialTheme.typography.titleSmall
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -581,7 +589,7 @@ fun GoogleSignInScreen(
                     Icon(
                         Icons.Filled.VerifiedUser,
                         contentDescription = null,
-                        tint = CobaltPrimary
+                        tint = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -700,7 +708,8 @@ fun ProfileSetupScreen(
         ) {
             Text(
                 text = if (isEditing) "Edit Profile" else "Complete Your Profile",
-                style = MaterialTheme.typography.headlineMedium
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
             )
             Spacer(Modifier.height(4.dp))
             Text(
@@ -740,7 +749,7 @@ fun ProfileSetupScreen(
                         Icon(
                             Icons.Filled.CameraAlt,
                             contentDescription = "Change profile photo",
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -841,7 +850,7 @@ fun ProfileSetupScreen(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(6.dp))
-                Text("Date of Birth", style = MaterialTheme.typography.titleSmall)
+                Text("Date of Birth", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
             }
             Spacer(Modifier.height(8.dp))
             Row(
@@ -937,7 +946,7 @@ fun ProfileSetupScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            Text("Account Privacy", style = MaterialTheme.typography.titleSmall)
+            Text("Account Privacy", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PrivacyChoiceCard(

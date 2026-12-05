@@ -126,6 +126,10 @@ class ChatDetailViewModel(
         }
     )
 
+    private val fetchedMemberAt = HashMap<String, Long>()
+    private var observedPeerUid: String? = null
+    private var peerObserveJob: Job? = null
+
     init {
         if (initialCachedMessages.isEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -138,10 +142,33 @@ class ChatDetailViewModel(
         viewModelScope.launch {
             chatState.collect { chat ->
                 if (chat != null) {
-                    val missing = chat.memberUids.filter { !_memberProfiles.value.containsKey(it) }
-                    val refresh = if (missing.isNotEmpty()) missing else chat.memberUids
-                    if (refresh.isNotEmpty()) {
-                        val loaded = userRepo.getUsersByIds(refresh)
+                    val isGroup = ChatType.safeValueOf(chat.type) == ChatType.GROUP
+                    val peerUid = if (!isGroup) chat.memberUids.firstOrNull { it != currentUserId } else null
+                    if (!peerUid.isNullOrBlank() && peerUid != observedPeerUid) {
+                        observedPeerUid = peerUid
+                        peerObserveJob?.cancel()
+                        peerObserveJob = launch {
+                            userRepo.observeUser(peerUid).collect { livePeer ->
+                                if (livePeer != null) {
+                                    fetchedMemberAt[peerUid] = System.currentTimeMillis()
+                                    val merged = _memberProfiles.value + (peerUid to livePeer)
+                                    _memberProfiles.value = merged
+                                    launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
+                                }
+                            }
+                        }
+                    }
+
+                    val now = System.currentTimeMillis()
+                    val toFetch = chat.memberUids.filter { uid ->
+                        uid != observedPeerUid && (
+                            !_memberProfiles.value.containsKey(uid) ||
+                                (now - (fetchedMemberAt[uid] ?: 0L)) > 10L * 60L * 1000L
+                            )
+                    }
+                    if (toFetch.isNotEmpty()) {
+                        toFetch.forEach { fetchedMemberAt[it] = now }
+                        val loaded = userRepo.getUsersByIds(toFetch)
                         if (loaded.isNotEmpty()) {
                             val merged = _memberProfiles.value + loaded
                             _memberProfiles.value = merged
@@ -153,9 +180,14 @@ class ChatDetailViewModel(
         }
         viewModelScope.launch {
             userChats.collect { chats ->
+                val now = System.currentTimeMillis()
                 val allIds = chats.flatMap { it.memberUids }.distinct()
-                val missing = allIds.filter { !_memberProfiles.value.containsKey(it) }
+                val missing = allIds.filter { uid ->
+                    !_memberProfiles.value.containsKey(uid) &&
+                        (now - (fetchedMemberAt[uid] ?: 0L)) > 10L * 60L * 1000L
+                }
                 if (missing.isNotEmpty()) {
+                    missing.forEach { fetchedMemberAt[it] = now }
                     val loaded = userRepo.getUsersByIds(missing)
                     if (loaded.isNotEmpty()) {
                         val merged = _memberProfiles.value + loaded
@@ -166,9 +198,10 @@ class ChatDetailViewModel(
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
+            val initialUnread = localCache?.loadChatMembers()?.get(chatId)?.unreadCount
             messagesState.collect { state ->
                 if (state is UiState.Success && state.data.isNotEmpty()) {
-                    chatRepo.markChatSeen(chatId, state.data)
+                    chatRepo.markChatSeen(chatId, state.data, initialUnread)
                 }
             }
         }
@@ -206,13 +239,13 @@ class ChatDetailViewModel(
         typingResetJob?.cancel()
         val now = System.currentTimeMillis()
         if (text.isNotBlank()) {
-            if (!typingActiveSent || now - lastTypingSentMs >= 2200L) {
+            if (!typingActiveSent || now - lastTypingSentMs >= 4500L) {
                 typingActiveSent = true
                 lastTypingSentMs = now
                 viewModelScope.launch { chatRepo.setTyping(chatId, true) }
             }
             typingResetJob = viewModelScope.launch {
-                delay(3200L)
+                delay(4000L)
                 typingActiveSent = false
                 chatRepo.setTyping(chatId, false)
             }
@@ -238,6 +271,12 @@ class ChatDetailViewModel(
                 replyTo = _replyTo.value
             ).onSuccess {
                 _replyTo.value = null
+                launch {
+                    userRepo.touchPresenceIfStale(
+                        sessionId = sender.activeSessionId.ifBlank { "android" },
+                        knownBanned = sender.banned
+                    )
+                }
             }.onFailure { err ->
                 _actionError.value = err.message ?: "Failed to send message"
             }

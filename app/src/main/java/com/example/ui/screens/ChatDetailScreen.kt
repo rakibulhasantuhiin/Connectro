@@ -89,6 +89,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -166,6 +167,7 @@ import com.example.ui.components.LiquidGlassIconButton
 import com.example.ui.components.LoadingView
 import com.example.ui.components.NameWithBadge
 import com.example.ui.components.formatDuration
+import com.example.ui.components.formatLastSeenMillis
 import com.example.ui.components.formatTimestamp
 import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
@@ -367,6 +369,21 @@ fun ChatDetailScreen(
         } ?: ""
     }
     val typingOthers = chat?.typingUids?.filter { it != currentUser.uid }.orEmpty()
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(peerUser?.uid, peerUser?.lastHeartbeatAt, peerUser?.lastSeenAt, peerUser?.online) {
+        nowMs = System.currentTimeMillis()
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val peerIsOnline = !isGroup && !isPendingRequest && (peerUser?.isActuallyOnline(nowMs) == true)
+    val peerLastMessageMs = if (!isGroup && chat?.lastMessageSenderId == peerUid) {
+        chat?.lastMessageAt?.toDate()?.time ?: 0L
+    } else 0L
+    val peerLastSeenMs = peerUser?.resolvedLastSeenMs(peerLastMessageMs) ?: 0L
 
     Column(
         modifier = Modifier
@@ -439,7 +456,7 @@ fun ChatDetailScreen(
                                 avatarData = if (isGroup) "" else (peerUser?.avatarData ?: ""),
                                 displayName = headerTitle.ifBlank { "C" },
                                 size = 38.dp,
-                                isOnline = !isGroup && !isPendingRequest && (peerUser?.isActuallyOnline() == true),
+                                isOnline = peerIsOnline,
                                 hasStoryRing = hasActiveStory
                             )
                         }
@@ -506,8 +523,8 @@ fun ChatDetailScreen(
                                         isOutgoingRequest -> "Request Pending"
                                         typingOthers.isNotEmpty() -> "typing..."
                                         isGroup -> "${chat?.memberUids?.size ?: 0} members"
-                                        peerUser?.isActuallyOnline() == true -> "Online"
-                                        peerUser?.lastSeenAt != null -> "Last seen ${formatTimestamp(peerUser.lastSeenAt)}"
+                                        peerIsOnline -> "Online"
+                                        peerLastSeenMs > 0L -> "Last seen ${formatLastSeenMillis(peerLastSeenMs, nowMs)}"
                                         peerUser != null -> "Offline"
                                         else -> ""
                                     },
@@ -515,7 +532,7 @@ fun ChatDetailScreen(
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
-                                    color = if (typingOthers.isNotEmpty() || (!isGroup && !isPendingRequest && peerUser?.isActuallyOnline() == true)) {
+                                    color = if (typingOthers.isNotEmpty() || peerIsOnline) {
                                         OnlineGreen
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant

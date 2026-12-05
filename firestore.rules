@@ -37,19 +37,20 @@ service cloud.firestore {
 
     function isNotBanned() {
       return !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
-             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.banned == false;
+             !('banned' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.banned != true;
     }
 
     function isValidUser(data) {
       return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.displayNameLower is string && data.displayNameLower.size() >= 1 && data.displayNameLower.size() <= 80 &&
-             (data.username == '' || isValidUsername(data.username)) &&
-             (!('usernameChangedAt' in data) || (data.usernameChangedAt is timestamp && data.usernameChangedAt <= request.time)) &&
-             (!('birthDay' in data) || (data.birthDay is int && data.birthDay >= 1 && data.birthDay <= 31)) &&
-             (!('birthMonth' in data) || (data.birthMonth is int && data.birthMonth >= 1 && data.birthMonth <= 12)) &&
-             data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2025 &&
-             data.bio is string && data.bio.size() <= 300 &&
+             (!('username' in data) || data.username == null || data.username == '' || isValidUsername(data.username)) &&
+             (!('usernameChangedAt' in data) || data.usernameChangedAt == null || (data.usernameChangedAt is timestamp && data.usernameChangedAt <= request.time)) &&
+             (!('birthDay' in data) || data.birthDay == null || (data.birthDay is int && data.birthDay >= 1 && data.birthDay <= 31)) &&
+             (!('birthMonth' in data) || data.birthMonth == null || (data.birthMonth is int && data.birthMonth >= 1 && data.birthMonth <= 12)) &&
+             (!('birthYear' in data) || data.birthYear == null || (data.birthYear is int && data.birthYear >= 1900 && data.birthYear <= 2026)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 300)) &&
              data.accountPrivacy in ['PUBLIC', 'PRIVATE'] &&
              data.verified is bool &&
              data.banned is bool &&
@@ -58,12 +59,14 @@ service cloud.firestore {
              data.discoverable is bool &&
              data.followersCount is int && data.followersCount >= 0 &&
              data.followingCount is int && data.followingCount >= 0 &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
-             (!('avatarData' in data) || (data.avatarData is string && data.avatarData.size() <= 160000)) &&
-             (!('lastSeenAt' in data) || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
-             (!('lastHeartbeatAt' in data) || (data.lastHeartbeatAt is timestamp && data.lastHeartbeatAt <= request.time)) &&
-             (!('activeSessionId' in data) || (data.activeSessionId is string && data.activeSessionId.size() <= 64));
+             (!('avatarData' in data) || data.avatarData == null || (data.avatarData is string && data.avatarData.size() <= 550000)) &&
+             (!('lastSeenAt' in data) || data.lastSeenAt == null || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
+             (!('lastHeartbeatAt' in data) || data.lastHeartbeatAt == null || (data.lastHeartbeatAt is timestamp && data.lastHeartbeatAt <= request.time)) &&
+             (!('activeSessionId' in data) || data.activeSessionId == null || (data.activeSessionId is string && data.activeSessionId.size() <= 64)) &&
+             (!('phoneNumber' in data) || data.phoneNumber == null || (data.phoneNumber is string && data.phoneNumber.size() <= 30)) &&
+             (!('phoneHash' in data) || data.phoneHash == null || (data.phoneHash is string && (data.phoneHash == '' || (data.phoneHash.size() == 64 && data.phoneHash.matches('^[a-f0-9]{64}$')))));
     }
 
     function isValidChat(data) {
@@ -79,8 +82,8 @@ service cloud.firestore {
              data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
              data.typingUids is list && data.typingUids.size() <= 50 &&
              (data.typingUids.size() == 0 || data.typingUids[0] is string) &&
-             (!('lastMessageAt' in data) || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('lastMessageAt' in data) || data.lastMessageAt == null || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -92,8 +95,8 @@ service cloud.firestore {
              data.role in ['ADMIN', 'MEMBER'] &&
              data.unreadCount is int && data.unreadCount >= 0 &&
              data.muted is bool &&
-             (!('lastReadAt' in data) || (data.lastReadAt is timestamp && data.lastReadAt <= request.time)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('lastReadAt' in data) || data.lastReadAt == null || (data.lastReadAt is timestamp && data.lastReadAt <= request.time)) &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -105,25 +108,25 @@ service cloud.firestore {
              data.memberUids[0] is string &&
              data.type in ['TEXT', 'VOICE', 'IMAGE', 'FILE', 'CALL'] &&
              data.text is string && data.text.size() <= 4000 &&
-             (!('mediaData' in data) || (data.mediaData is string && data.mediaData.size() <= 820000)) &&
-             (!('mediaMimeType' in data) || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
-             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 200)) &&
-             (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 5242880)) &&
-             (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 300000)) &&
-             (!('waveform' in data) || (data.waveform is list && data.waveform.size() <= 80 && (data.waveform.size() == 0 || data.waveform[0] is int))) &&
-             (!('replyToMessageId' in data) || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
-             (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 300)) &&
-             (!('callId' in data) || (data.callId is string && data.callId.size() <= 128)) &&
-             (!('callStatus' in data) || data.callStatus in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED']) &&
-             (!('isVideo' in data) || data.isVideo is bool) &&
-             (!('callDurationSec' in data) || (data.callDurationSec is int && data.callDurationSec >= 0 && data.callDurationSec <= 86400)) &&
-             (!('ringDurationSec' in data) || (data.ringDurationSec is int && data.ringDurationSec >= 0 && data.ringDurationSec <= 3600)) &&
+             (!('mediaData' in data) || data.mediaData == null || (data.mediaData is string && data.mediaData.size() <= 820000)) &&
+             (!('mediaMimeType' in data) || data.mediaMimeType == null || (data.mediaMimeType is string && data.mediaMimeType.size() <= 120)) &&
+             (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 200)) &&
+             (!('mediaSizeBytes' in data) || data.mediaSizeBytes == null || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 5242880)) &&
+             (!('audioDurationMs' in data) || data.audioDurationMs == null || (data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 300000)) &&
+             (!('waveform' in data) || data.waveform == null || (data.waveform is list && data.waveform.size() <= 80 && (data.waveform.size() == 0 || data.waveform[0] is int))) &&
+             (!('replyToMessageId' in data) || data.replyToMessageId == null || (data.replyToMessageId is string && data.replyToMessageId.size() <= 128)) &&
+             (!('replyToPreview' in data) || data.replyToPreview == null || (data.replyToPreview is string && data.replyToPreview.size() <= 300)) &&
+             (!('callId' in data) || data.callId == null || (data.callId is string && data.callId.size() <= 128)) &&
+             (!('callStatus' in data) || data.callStatus == null || data.callStatus in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED']) &&
+             (!('isVideo' in data) || data.isVideo == null || data.isVideo is bool) &&
+             (!('callDurationSec' in data) || data.callDurationSec == null || (data.callDurationSec is int && data.callDurationSec >= 0 && data.callDurationSec <= 86400)) &&
+             (!('ringDurationSec' in data) || data.ringDurationSec == null || (data.ringDurationSec is int && data.ringDurationSec >= 0 && data.ringDurationSec <= 3600)) &&
              data.deliveredTo is list && data.deliveredTo.size() <= 50 &&
              (data.deliveredTo.size() == 0 || data.deliveredTo[0] is string) &&
              data.seenBy is list && data.seenBy.size() <= 50 &&
              (data.seenBy.size() == 0 || data.seenBy[0] is string) &&
              data.deleted is bool &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -131,7 +134,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
              data.authorUsername is string && data.authorUsername.size() <= 30 &&
-             (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 160000)) &&
+             (!('authorAvatar' in data) || data.authorAvatar == null || (data.authorAvatar is string && data.authorAvatar.size() <= 550000)) &&
              data.authorVerified is bool &&
              data.mediaType in ['IMAGE', 'VIDEO'] &&
              data.mediaData is string && data.mediaData.size() >= 1 && data.mediaData.size() <= 820000 &&
@@ -140,7 +143,7 @@ service cloud.firestore {
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.expiresAt is timestamp &&
              data.expiresAt > request.time &&
-             data.expiresAt <= request.time + duration.value(25, 'h');
+             data.expiresAt <= request.time + duration.value(48, 'h');
     }
 
     function isValidStoryFeedItem(data) {
@@ -156,7 +159,7 @@ service cloud.firestore {
              data.viewerId is string && data.viewerId.size() >= 1 && data.viewerId.size() <= 128 &&
              data.viewerName is string && data.viewerName.size() >= 1 && data.viewerName.size() <= 80 &&
              data.viewerUsername is string && data.viewerUsername.size() <= 30 &&
-             (!('viewerAvatar' in data) || (data.viewerAvatar is string && data.viewerAvatar.size() <= 160000)) &&
+             (!('viewerAvatar' in data) || data.viewerAvatar == null || (data.viewerAvatar is string && data.viewerAvatar.size() <= 550000)) &&
              data.viewedAt is timestamp && data.viewedAt <= request.time;
     }
 
@@ -166,7 +169,7 @@ service cloud.firestore {
              data.reactorUid is string && data.reactorUid.size() >= 1 && data.reactorUid.size() <= 128 &&
              data.reactorName is string && data.reactorName.size() >= 1 && data.reactorName.size() <= 80 &&
              data.reactorUsername is string && data.reactorUsername.size() <= 30 &&
-             (!('reactorAvatar' in data) || (data.reactorAvatar is string && data.reactorAvatar.size() <= 160000)) &&
+             (!('reactorAvatar' in data) || data.reactorAvatar == null || (data.reactorAvatar is string && data.reactorAvatar.size() <= 550000)) &&
              data.reactionType in ['LOVE', 'LIKE', 'WOW', 'HAHA', 'ANGRY'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -176,8 +179,8 @@ service cloud.firestore {
       return data.followerId is string && data.followerId.size() >= 1 && data.followerId.size() <= 128 &&
              data.followingId is string && data.followingId.size() >= 1 && data.followingId.size() <= 128 &&
              data.followerId != data.followingId &&
-             (!('publicFollowingId' in data) || (data.publicFollowingId is string && data.publicFollowingId == data.followingId)) &&
-             (!('publicFollowerId' in data) || (data.publicFollowerId is string && data.publicFollowerId == data.followerId)) &&
+             (!('publicFollowingId' in data) || data.publicFollowingId == null || (data.publicFollowingId is string && data.publicFollowingId == data.followingId)) &&
+             (!('publicFollowerId' in data) || data.publicFollowerId == null || (data.publicFollowerId is string && data.publicFollowerId == data.followerId)) &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -187,7 +190,7 @@ service cloud.firestore {
              data.fromUid != data.toUid &&
              data.fromName is string && data.fromName.size() >= 1 && data.fromName.size() <= 80 &&
              data.fromUsername is string && data.fromUsername.size() <= 30 &&
-             (!('fromAvatar' in data) || (data.fromAvatar is string && data.fromAvatar.size() <= 160000)) &&
+             (!('fromAvatar' in data) || data.fromAvatar == null || (data.fromAvatar is string && data.fromAvatar.size() <= 550000)) &&
              data.status in ['PENDING', 'ACCEPTED', 'REJECTED'] &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -206,13 +209,13 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
              data.username is string && data.username.size() <= 30 &&
-             (!('avatarData' in data) || (data.avatarData is string && data.avatarData.size() <= 160000)) &&
+             (!('avatarData' in data) || data.avatarData == null || (data.avatarData is string && data.avatarData.size() <= 550000)) &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
              data.reason is string && data.reason.size() >= 5 && data.reason.size() <= 500 &&
-             (!('referenceLink' in data) || (data.referenceLink is string && data.referenceLink.size() <= 300)) &&
+             (!('referenceLink' in data) || data.referenceLink == null || (data.referenceLink is string && data.referenceLink.size() <= 300)) &&
              data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
-             (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
-             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             (!('adminNote' in data) || data.adminNote == null || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+             (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -221,13 +224,13 @@ service cloud.firestore {
       return data.reporterUid is string && data.reporterUid.size() >= 1 && data.reporterUid.size() <= 128 &&
              data.reportedUid is string && data.reportedUid.size() >= 1 && data.reportedUid.size() <= 128 &&
              data.reportedUsername is string && data.reportedUsername.size() <= 30 &&
-             (!('chatId' in data) || (data.chatId is string && data.chatId.size() <= 128)) &&
-             (!('messageId' in data) || (data.messageId is string && data.messageId.size() <= 128)) &&
+             (!('chatId' in data) || data.chatId == null || (data.chatId is string && data.chatId.size() <= 128)) &&
+             (!('messageId' in data) || data.messageId == null || (data.messageId is string && data.messageId.size() <= 128)) &&
              data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 100 &&
              data.details is string && data.details.size() <= 500 &&
              data.status in ['OPEN', 'REVIEWED', 'RESOLVED', 'DISMISSED'] &&
-             (!('adminAction' in data) || (data.adminAction is string && data.adminAction.size() <= 200)) &&
-             (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+             (!('adminAction' in data) || data.adminAction == null || (data.adminAction is string && data.adminAction.size() <= 200)) &&
+             (!('reviewedBy' in data) || data.reviewedBy == null || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -236,11 +239,11 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
-             (!('actorAvatar' in data) || (data.actorAvatar is string && data.actorAvatar.size() <= 160000)) &&
+             (!('actorAvatar' in data) || data.actorAvatar == null || (data.actorAvatar is string && data.actorAvatar.size() <= 550000)) &&
              data.type in ['FOLLOW', 'FOLLOW_REQUEST', 'FOLLOW_ACCEPTED', 'MESSAGE', 'VERIFICATION', 'STORY_REACTION', 'SYSTEM'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 300 &&
-             (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
+             (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128)) &&
              data.read is bool &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -296,26 +299,26 @@ service cloud.firestore {
 
     function isValidCall(data) {
       return data.callId is string && data.callId.size() >= 1 && data.callId.size() <= 128 &&
-             (!('chatId' in data) || (data.chatId is string && data.chatId.size() <= 128)) &&
+             (!('chatId' in data) || data.chatId == null || (data.chatId is string && data.chatId.size() <= 128)) &&
              data.callerUid is string && data.callerUid.size() >= 1 && data.callerUid.size() <= 128 &&
              data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 80 &&
-             (!('callerUsername' in data) || (data.callerUsername is string && data.callerUsername.size() <= 30)) &&
-             (!('callerAvatar' in data) || (data.callerAvatar is string && data.callerAvatar.size() <= 160000)) &&
-             (!('callerVerified' in data) || data.callerVerified is bool) &&
+             (!('callerUsername' in data) || data.callerUsername == null || (data.callerUsername is string && data.callerUsername.size() <= 30)) &&
+             (!('callerAvatar' in data) || data.callerAvatar == null || (data.callerAvatar is string && data.callerAvatar.size() <= 550000)) &&
+             (!('callerVerified' in data) || data.callerVerified == null || data.callerVerified is bool) &&
              data.calleeUid is string && data.calleeUid.size() >= 1 && data.calleeUid.size() <= 128 &&
              data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 80 &&
-             (!('calleeUsername' in data) || (data.calleeUsername is string && data.calleeUsername.size() <= 30)) &&
-             (!('calleeAvatar' in data) || (data.calleeAvatar is string && data.calleeAvatar.size() <= 160000)) &&
-             (!('calleeVerified' in data) || data.calleeVerified is bool) &&
+             (!('calleeUsername' in data) || data.calleeUsername == null || (data.calleeUsername is string && data.calleeUsername.size() <= 30)) &&
+             (!('calleeAvatar' in data) || data.calleeAvatar == null || (data.calleeAvatar is string && data.calleeAvatar.size() <= 550000)) &&
+             (!('calleeVerified' in data) || data.calleeVerified == null || data.calleeVerified is bool) &&
              data.callerUid != data.calleeUid &&
              data.memberUids is list && data.memberUids.size() == 2 &&
              data.callerUid in data.memberUids &&
              data.calleeUid in data.memberUids &&
-             (!('isVideo' in data) || data.isVideo is bool) &&
-             (!('durationSec' in data) || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400)) &&
+             (!('isVideo' in data) || data.isVideo == null || data.isVideo is bool) &&
+             (!('durationSec' in data) || data.durationSec == null || (data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400)) &&
              data.status in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'MISSED'] &&
              data.offerSdp is string && data.offerSdp.size() >= 1 && data.offerSdp.size() <= 30000 &&
-             (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 30000)) &&
+             (!('answerSdp' in data) || data.answerSdp == null || (data.answerSdp is string && data.answerSdp.size() <= 30000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -355,33 +358,36 @@ service cloud.firestore {
                        incoming().followersCount == 0 &&
                        incoming().followingCount == 0 &&
                        incoming().keys().hasAll(['uid', 'displayName', 'displayNameLower', 'username', 'birthYear', 'bio', 'accountPrivacy', 'verified', 'banned', 'online', 'profileCompleted', 'discoverable', 'followersCount', 'followingCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'accountPrivacy', 'verified', 'banned', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'followersCount', 'followingCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'accountPrivacy', 'verified', 'banned', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'followersCount', 'followingCount', 'phoneNumber', 'phoneHash', 'createdAt', 'updatedAt']) &&
                        isValidUser(incoming());
       allow update: if isSignedIn() && isValidId(userId) &&
-                       isValidUser(incoming()) &&
                        incoming().uid == existing().uid &&
-                       incoming().createdAt == existing().createdAt && (
-                         isAdmin() ||
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) && (
+                         (isAdmin() && isValidUser(incoming())) ||
                          (request.auth.uid == userId &&
-                          existing().banned == false &&
-                          incoming().verified == existing().verified &&
-                          incoming().banned == existing().banned &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'accountPrivacy', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'updatedAt']) &&
+                          isValidUser(incoming()) &&
+                          (!('banned' in existing()) || existing().banned != true) &&
+                          (!('verified' in existing()) || incoming().verified == existing().verified) &&
+                          (!('banned' in existing()) || incoming().banned == existing().banned) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'accountPrivacy', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'phoneNumber', 'phoneHash', 'updatedAt']) &&
                           (
                             (incoming().username == existing().username &&
-                             !incoming().diff(existing()).affectedKeys().hasAny(['usernameChangedAt'])) ||
+                             (!incoming().diff(existing()).affectedKeys().hasAny(['usernameChangedAt']) || incoming().usernameChangedAt == null)) ||
                             (incoming().username != existing().username &&
                              'usernameChangedAt' in incoming() &&
                              incoming().usernameChangedAt is timestamp &&
                              incoming().usernameChangedAt <= request.time &&
-                             incoming().usernameChangedAt >= request.time - duration.value(5, 'm') &&
-                             (existing().username == '' ||
-                              ('usernameChangedAt' in existing() && request.time >= existing().usernameChangedAt + duration.value(60, 'd')) ||
-                              (!('usernameChangedAt' in existing()) && request.time >= existing().createdAt + duration.value(60, 'd'))))
+                             incoming().usernameChangedAt >= request.time - duration.value(10, 'm') &&
+                             (!('username' in existing()) || existing().username == null || existing().username == '' ||
+                              ('usernameChangedAt' in existing() && existing().usernameChangedAt is timestamp && request.time >= existing().usernameChangedAt + duration.value(60, 'd')) ||
+                              ((!('usernameChangedAt' in existing()) || !(existing().usernameChangedAt is timestamp)) && (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || request.time >= existing().createdAt + duration.value(60, 'd')))))
                           )) ||
-                         (incoming().verified == existing().verified &&
-                          incoming().banned == existing().banned &&
+                         ((!('verified' in existing()) || incoming().verified == existing().verified) &&
+                          (!('banned' in existing()) || incoming().banned == existing().banned) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'followingCount', 'updatedAt']) &&
+                          incoming().followersCount is int && incoming().followersCount >= 0 &&
+                          incoming().followingCount is int && incoming().followingCount >= 0 &&
+                          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                           (incoming().followersCount == existing().followersCount + 1 || incoming().followersCount == existing().followersCount - 1 || incoming().followersCount == existing().followersCount) &&
                           (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1 || incoming().followingCount == existing().followingCount))
                        );
@@ -402,7 +408,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                        incoming().email is string && incoming().email.size() <= 200 &&
                        incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
@@ -434,7 +440,7 @@ service cloud.firestore {
       allow update: if isSignedIn() && isValidId(chatId) && isNotBanned() &&
                        request.auth.uid in existing().memberUids &&
                        incoming().createdBy == existing().createdBy &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                        incoming().type == existing().type &&
                        isValidChat(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'memberUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'typingUids', 'updatedAt']);
@@ -456,7 +462,7 @@ service cloud.firestore {
                          request.auth.uid in existing().memberUids &&
                          incoming().senderId == existing().senderId &&
                          incoming().chatId == existing().chatId &&
-                         incoming().createdAt == existing().createdAt &&
+                         (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                          isValidMessage(incoming()) && (
                            (request.auth.uid == existing().senderId &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'text', 'mediaData', 'deliveredTo', 'seenBy', 'updatedAt'])) ||
@@ -478,7 +484,7 @@ service cloud.firestore {
                        request.auth.uid in existing().memberUids &&
                        incoming().chatId == existing().chatId &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                        isValidChatMember(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['unreadCount', 'lastReadAt', 'muted', 'role', 'memberUids', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(memberId) && (existing().userId == request.auth.uid || isAdmin());
@@ -568,12 +574,13 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['followerId', 'followingId', 'publicFollowingId', 'publicFollowerId', 'createdAt']) &&
                        isValidFollow(incoming()) && (
                          (incoming().followerId == request.auth.uid &&
-                          get(/databases/$(database)/documents/users/$(incoming().followingId)).data.accountPrivacy == 'PUBLIC') ||
+                          (!('accountPrivacy' in get(/databases/$(database)/documents/users/$(incoming().followingId)).data) ||
+                           get(/databases/$(database)/documents/users/$(incoming().followingId)).data.accountPrivacy == 'PUBLIC')) ||
                          (incoming().followingId == request.auth.uid &&
                           exists(/databases/$(database)/documents/followRequests/$(incoming().followerId + '_' + request.auth.uid)))
                        ) &&
-                       (!('publicFollowingId' in incoming()) || get(/databases/$(database)/documents/users/$(incoming().followingId)).data.accountPrivacy == 'PUBLIC') &&
-                       (!('publicFollowerId' in incoming()) || get(/databases/$(database)/documents/users/$(incoming().followerId)).data.accountPrivacy == 'PUBLIC');
+                       (!('publicFollowingId' in incoming()) || incoming().publicFollowingId == null || !('accountPrivacy' in get(/databases/$(database)/documents/users/$(incoming().followingId)).data) || get(/databases/$(database)/documents/users/$(incoming().followingId)).data.accountPrivacy == 'PUBLIC') &&
+                       (!('publicFollowerId' in incoming()) || incoming().publicFollowerId == null || !('accountPrivacy' in get(/databases/$(database)/documents/users/$(incoming().followerId)).data) || get(/databases/$(database)/documents/users/$(incoming().followerId)).data.accountPrivacy == 'PUBLIC');
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(followId) && (existing().followerId == request.auth.uid || existing().followingId == request.auth.uid || isAdmin());
     }
@@ -589,14 +596,18 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['fromUid', 'toUid', 'fromName', 'fromUsername', 'fromAvatar', 'status', 'createdAt', 'updatedAt']) &&
                        isValidFollowRequest(incoming());
       allow update: if isSignedIn() && isValidId(requestId) &&
-                       existing().toUid == request.auth.uid &&
-                       existing().status == 'PENDING' &&
                        incoming().fromUid == existing().fromUid &&
                        incoming().toUid == existing().toUid &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().status in ['ACCEPTED', 'REJECTED'] &&
-                       isValidFollowRequest(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
+                       isValidFollowRequest(incoming()) && (
+                         (existing().toUid == request.auth.uid &&
+                          existing().status == 'PENDING' &&
+                          incoming().status in ['ACCEPTED', 'REJECTED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (existing().fromUid == request.auth.uid &&
+                          incoming().status == 'PENDING' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['fromName', 'fromUsername', 'fromAvatar', 'status', 'updatedAt']))
+                       );
       allow delete: if isSignedIn() && isValidId(requestId) && (existing().fromUid == request.auth.uid || existing().toUid == request.auth.uid);
     }
 
@@ -745,7 +756,7 @@ service cloud.firestore {
                        incoming().callerUid == existing().callerUid &&
                        incoming().calleeUid == existing().calleeUid &&
                        incoming().memberUids == existing().memberUids &&
-                       incoming().createdAt == existing().createdAt &&
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                        isValidCall(incoming()) &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerSdp', 'answerSdp', 'durationSec', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(callId) && (request.auth.uid in existing().memberUids || isAdmin());
