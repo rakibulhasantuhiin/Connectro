@@ -6,6 +6,8 @@ import {
   Camera,
   Check,
   CheckCheck,
+  CheckCircle2,
+  Circle,
   Clock,
   CloudOff,
   Copy,
@@ -24,6 +26,7 @@ import {
   Reply,
   Search,
   Send,
+  Share2,
   Trash2,
   User,
   Users,
@@ -146,7 +149,10 @@ export const ChatDetailPane: React.FC<{
 
   const [selectedMsgActions, setSelectedMsgActions] = useState<Message | null>(null);
   const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
-  const [forwardingChatId, setForwardingChatId] = useState<string | null>(null);
+  const [selectedForwardIds, setSelectedForwardIds] = useState<string[]>([]);
+  const [forwardSearch, setForwardSearch] = useState('');
+  const [forwardNote, setForwardNote] = useState('');
+  const [isForwardSending, setIsForwardSending] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
   const [swipingMsgId, setSwipingMsgId] = useState<string | null>(null);
   const [swipeOffset, setSwipeOffset] = useState<number>(0);
@@ -1558,183 +1564,191 @@ export const ChatDetailPane: React.FC<{
         </div>
       </footer>
 
-      {/* Full-Screen Black Photo Viewer (Desktop & Mobile Responsive) */}
+      {/* Full-Screen Black Photo Viewer (Floating Liquid Glass Bars) */}
       {lightboxMsg && (
         <div
           onClick={() => setLightboxMsg(null)}
           className="fixed inset-0 z-50 bg-black flex flex-col select-none animate-liquid-fade"
         >
-          {/* Top Viewer Bar */}
+          {/* Floating Liquid Glass Top Bar */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-black/85 border-b border-white/10 text-white"
+            className="shrink-0 px-3 sm:px-6 pt-3 pb-1 z-20"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <AvatarView
-                avatarData={
-                  lightboxMsg.senderId === currentUser.uid
-                    ? currentUser.avatarData
-                    : usersCache[lightboxMsg.senderId]?.avatarData || peerUser?.avatarData || ''
-                }
-                displayName={
-                  lightboxMsg.senderId === currentUser.uid
-                    ? currentUser.displayName
-                    : lightboxMsg.senderName || headerTitle || 'Photo'
-                }
-                size="sm"
-              />
-              <div className="min-w-0">
-                <div className="text-sm font-bold truncate">
-                  {lightboxMsg.senderId === currentUser.uid
-                    ? 'You'
-                    : lightboxMsg.senderName || headerTitle || 'Photo'}
-                </div>
-                <div className="text-[11px] text-white/65">
-                  {formatTimestamp(lightboxMsg.createdAt)}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 relative shrink-0">
-              <button
-                type="button"
-                onClick={() => setLightboxZoom((z) => (z > 1 ? 1 : 2))}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition"
-                title={lightboxZoom > 1 ? 'Reset zoom' : 'Zoom in'}
-                aria-label="Toggle zoom"
-              >
-                {lightboxZoom > 1 ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
-              </button>
-
-              <button
-                type="button"
-                disabled={downloadingPhoto}
-                onClick={() => downloadImageMsg(lightboxMsg)}
-                className="px-3.5 sm:px-4 h-9 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] disabled:opacity-60 text-white text-xs font-bold shadow-lg flex items-center gap-1.5 cursor-pointer transition"
-              >
-                <Download size={15} />
-                <span>{downloadingPhoto ? 'Saving...' : 'Download / Save'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const target = lightboxMsg;
-                  setLightboxMsg(null);
-                  setForwardTarget(target);
-                }}
-                className="hidden sm:flex px-3 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold items-center gap-1.5 cursor-pointer transition"
-                title="Forward photo"
-              >
-                <Forward size={15} />
-                <span>Forward</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const target = lightboxMsg;
-                  setLightboxMsg(null);
-                  setReplyTo(target);
-                }}
-                className="hidden sm:flex px-3 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold items-center gap-1.5 cursor-pointer transition"
-                title="Reply to photo"
-              >
-                <Reply size={15} />
-                <span>Reply</span>
-              </button>
-
-              <div className="relative">
+            <div className="max-w-5xl mx-auto flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-slate-900/60 backdrop-blur-xl border border-white/20 text-white shadow-2xl">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setLightboxMenuOpen((v) => !v)}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition"
-                  title="More options"
-                  aria-label="Photo options"
+                  onClick={() => setLightboxMsg(null)}
+                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 border border-white/25 text-white flex items-center justify-center cursor-pointer transition shrink-0"
+                  title="Close (Esc)"
+                  aria-label="Close viewer"
                 >
-                  <MoreVertical size={17} />
+                  <ArrowLeft size={17} />
+                </button>
+                <AvatarView
+                  avatarData={
+                    lightboxMsg.senderId === currentUser.uid
+                      ? currentUser.avatarData
+                      : usersCache[lightboxMsg.senderId]?.avatarData || peerUser?.avatarData || ''
+                  }
+                  displayName={
+                    lightboxMsg.senderId === currentUser.uid
+                      ? currentUser.displayName
+                      : lightboxMsg.senderName || headerTitle || 'Photo'
+                  }
+                  size="sm"
+                />
+                <div className="min-w-0">
+                  <div className="text-sm font-bold truncate">
+                    {lightboxMsg.senderId === currentUser.uid
+                      ? 'You'
+                      : lightboxMsg.senderName || headerTitle || 'Photo'}
+                  </div>
+                  <div className="text-[11px] text-white/70">
+                    {formatTimestamp(lightboxMsg.createdAt)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 relative shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLightboxZoom((z) => (z > 1 ? 1 : 2))}
+                  className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white flex items-center justify-center cursor-pointer transition"
+                  title={lightboxZoom > 1 ? 'Reset zoom' : 'Zoom in'}
+                  aria-label="Toggle zoom"
+                >
+                  {lightboxZoom > 1 ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
                 </button>
 
-                {lightboxMenuOpen && (
-                  <div className="absolute right-0 top-11 w-48 rounded-2xl bg-slate-900/95 border border-white/15 text-white shadow-2xl py-1.5 z-50">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLightboxMenuOpen(false);
-                        downloadImageMsg(lightboxMsg);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Download size={15} />
-                      <span>Save / Download</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = lightboxMsg;
-                        setLightboxMenuOpen(false);
-                        setLightboxMsg(null);
-                        setForwardTarget(target);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Forward size={15} />
-                      <span>Forward</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = lightboxMsg;
-                        setLightboxMenuOpen(false);
-                        setLightboxMsg(null);
-                        setReplyTo(target);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Reply size={15} />
-                      <span>Reply</span>
-                    </button>
-                    {lightboxMsg.senderId === currentUser.uid && !lightboxMsg.deleted && (
+                <button
+                  type="button"
+                  disabled={downloadingPhoto}
+                  onClick={() => downloadImageMsg(lightboxMsg)}
+                  className="px-3 sm:px-4 h-9 rounded-full bg-[#1E6FFF]/85 hover:bg-[#1E6FFF] border border-white/30 disabled:opacity-60 text-white text-xs font-bold shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+                  title="Download / Save"
+                >
+                  <Download size={15} />
+                  <span className="hidden sm:inline">{downloadingPhoto ? 'Saving...' : 'Download / Save'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = lightboxMsg;
+                    setLightboxMsg(null);
+                    setSelectedForwardIds([]);
+                    setForwardSearch('');
+                    setForwardNote('');
+                    setForwardTarget(target);
+                  }}
+                  className="hidden sm:flex px-3 h-9 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-semibold items-center gap-1.5 cursor-pointer transition"
+                  title="Forward photo"
+                >
+                  <Forward size={15} />
+                  <span>Forward</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = lightboxMsg;
+                    setLightboxMsg(null);
+                    setReplyTo(target);
+                  }}
+                  className="hidden sm:flex px-3 h-9 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white text-xs font-semibold items-center gap-1.5 cursor-pointer transition"
+                  title="Reply to photo"
+                >
+                  <Reply size={15} />
+                  <span>Reply</span>
+                </button>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxMenuOpen((v) => !v)}
+                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 border border-white/20 text-white flex items-center justify-center cursor-pointer transition"
+                    title="More options"
+                    aria-label="Photo options"
+                  >
+                    <MoreVertical size={17} />
+                  </button>
+
+                  {lightboxMenuOpen && (
+                    <div className="absolute right-0 top-11 w-48 rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-white/20 text-white shadow-2xl py-1.5 z-50">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLightboxMenuOpen(false);
+                          downloadImageMsg(lightboxMsg);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Download size={15} />
+                        <span>Save / Download</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = lightboxMsg;
+                          setLightboxMenuOpen(false);
+                          setLightboxMsg(null);
+                          setSelectedForwardIds([]);
+                          setForwardSearch('');
+                          setForwardNote('');
+                          setForwardTarget(target);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Forward size={15} />
+                        <span>Forward</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = lightboxMsg;
+                          setLightboxMenuOpen(false);
+                          setLightboxMsg(null);
+                          setReplyTo(target);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Reply size={15} />
+                        <span>Reply</span>
+                      </button>
+                      {lightboxMsg.senderId === currentUser.uid && !lightboxMsg.deleted && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targetId = lightboxMsg.id;
+                            setLightboxMenuOpen(false);
+                            setLightboxMsg(null);
+                            deleteMessage(chatId, targetId);
+                          }}
+                          className="w-full px-3.5 py-2 text-left text-xs font-semibold text-red-400 hover:bg-red-500/15 flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <Trash2 size={15} />
+                          <span>Delete for everyone</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
                           const targetId = lightboxMsg.id;
                           setLightboxMenuOpen(false);
                           setLightboxMsg(null);
-                          deleteMessage(chatId, targetId);
+                          handleDeleteForMe(targetId);
                         }}
                         className="w-full px-3.5 py-2 text-left text-xs font-semibold text-red-400 hover:bg-red-500/15 flex items-center gap-2.5 cursor-pointer"
                       >
                         <Trash2 size={15} />
-                        <span>Delete for everyone</span>
+                        <span>Delete for me</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const targetId = lightboxMsg.id;
-                        setLightboxMenuOpen(false);
-                        setLightboxMsg(null);
-                        handleDeleteForMe(targetId);
-                      }}
-                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-red-400 hover:bg-red-500/15 flex items-center gap-2.5 cursor-pointer"
-                    >
-                      <Trash2 size={15} />
-                      <span>Delete for me</span>
-                    </button>
-                  </div>
-                )}
+                    </div>
+                  )}
+                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setLightboxMsg(null)}
-                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition"
-                title="Close (Esc)"
-                aria-label="Close viewer"
-              >
-                <X size={18} />
-              </button>
             </div>
           </div>
 
@@ -1756,43 +1770,49 @@ export const ChatDetailPane: React.FC<{
             />
           </div>
 
-          {/* Mobile quick action footer */}
+          {/* Floating Liquid Glass Mobile Action Bar (Safely above system nav bar) */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="sm:hidden shrink-0 flex items-center justify-around px-4 py-3 bg-black/90 border-t border-white/10 text-white"
+            className="sm:hidden shrink-0 px-3.5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
           >
-            <button
-              type="button"
-              onClick={() => downloadImageMsg(lightboxMsg)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1E6FFF] text-xs font-bold cursor-pointer"
-            >
-              <Download size={15} />
-              <span>Save</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const target = lightboxMsg;
-                setLightboxMsg(null);
-                setForwardTarget(target);
-              }}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 text-xs font-semibold cursor-pointer"
-            >
-              <Forward size={15} />
-              <span>Forward</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const target = lightboxMsg;
-                setLightboxMsg(null);
-                setReplyTo(target);
-              }}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 text-xs font-semibold cursor-pointer"
-            >
-              <Reply size={15} />
-              <span>Reply</span>
-            </button>
+            <div className="flex items-center gap-2 p-2 rounded-3xl bg-slate-900/65 backdrop-blur-xl border border-white/20 text-white shadow-2xl">
+              <button
+                type="button"
+                disabled={downloadingPhoto}
+                onClick={() => downloadImageMsg(lightboxMsg)}
+                className="flex-[1.2] h-11 flex items-center justify-center gap-1.5 px-4 rounded-2xl bg-gradient-to-r from-[#1E6FFF] to-[#00C2A8] border border-white/30 text-xs font-bold cursor-pointer"
+              >
+                <Download size={15} />
+                <span>{downloadingPhoto ? 'Saving...' : 'Save'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = lightboxMsg;
+                  setLightboxMsg(null);
+                  setSelectedForwardIds([]);
+                  setForwardSearch('');
+                  setForwardNote('');
+                  setForwardTarget(target);
+                }}
+                className="flex-1 h-11 flex items-center justify-center gap-1.5 px-3 rounded-2xl bg-white/15 border border-white/20 text-xs font-semibold cursor-pointer"
+              >
+                <Forward size={15} />
+                <span>Forward</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = lightboxMsg;
+                  setLightboxMsg(null);
+                  setReplyTo(target);
+                }}
+                className="flex-1 h-11 flex items-center justify-center gap-1.5 px-3 rounded-2xl bg-white/15 border border-white/20 text-xs font-semibold cursor-pointer"
+              >
+                <Reply size={15} />
+                <span>Reply</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1941,49 +1961,61 @@ export const ChatDetailPane: React.FC<{
           </form>
         </div>
       )}
-      {/* Compact Message Options Dialog */}
+      {/* Messenger-style Solid Bottom Sheet for Message Actions (No Liquid Glass Transparency) */}
       {selectedMsgActions && (
         <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setSelectedMsgActions(null)}
         >
           <div
-            className="w-full max-w-[295px] liquid-glass-strong rounded-3xl p-3.5 shadow-2xl space-y-2.5 animate-liquid-pop"
+            className="w-full sm:max-w-md bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] rounded-t-3xl sm:rounded-3xl p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Compact 1-line snippet */}
-            <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)]">
-              <div className="text-[11px] font-bold text-[#1E6FFF] truncate">
-                {selectedMsgActions.senderId === currentUser.uid
-                  ? 'You'
-                  : selectedMsgActions.senderName || 'Connectro User'}
+            <div className="w-10 h-1 rounded-full bg-[var(--border-subtle)] mx-auto sm:hidden" />
+
+            {/* Solid preview snippet */}
+            <div className="px-3 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-[#1E6FFF] truncate">
+                  {selectedMsgActions.senderId === currentUser.uid
+                    ? 'You'
+                    : selectedMsgActions.senderName || 'Connectro User'}
+                </div>
+                <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                  {selectedMsgActions.deleted
+                    ? 'Message deleted'
+                    : selectedMsgActions.type === 'IMAGE'
+                    ? 'Photo message'
+                    : selectedMsgActions.type === 'VOICE'
+                    ? 'Voice note'
+                    : selectedMsgActions.type === 'FILE'
+                    ? selectedMsgActions.fileName || 'Attachment'
+                    : selectedMsgActions.text}
+                </div>
               </div>
-              <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
-                {selectedMsgActions.deleted
-                  ? 'Message deleted'
-                  : selectedMsgActions.type === 'IMAGE'
-                  ? 'Photo message'
-                  : selectedMsgActions.type === 'VOICE'
-                  ? 'Voice note'
-                  : selectedMsgActions.type === 'FILE'
-                  ? selectedMsgActions.fileName || 'Attachment'
-                  : selectedMsgActions.text}
-              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedMsgActions(null)}
+                className="w-7 h-7 rounded-full bg-[var(--bg-surface)] flex items-center justify-center cursor-pointer shrink-0"
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
             </div>
 
-            {/* Quick action icon bar: Reply, Forward, Copy */}
+            {/* Messenger-style horizontal quick action bar */}
             {!selectedMsgActions.deleted && (
-              <div className="flex items-center justify-around py-0.5">
+              <div className="flex items-center justify-around py-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setReplyTo(selectedMsgActions);
                     setSelectedMsgActions(null);
                   }}
-                  className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                  className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
                 >
-                  <span className="w-9 h-9 rounded-full bg-[#1E6FFF]/15 text-[#1E6FFF] group-hover:bg-[#1E6FFF]/25 flex items-center justify-center transition">
-                    <Reply size={17} />
+                  <span className="w-11 h-11 rounded-full bg-[#1E6FFF]/15 text-[#1E6FFF] group-hover:bg-[#1E6FFF]/25 flex items-center justify-center transition">
+                    <Reply size={19} />
                   </span>
                   <span>Reply</span>
                 </button>
@@ -1993,15 +2025,35 @@ export const ChatDetailPane: React.FC<{
                   onClick={() => {
                     const target = selectedMsgActions;
                     setSelectedMsgActions(null);
+                    setSelectedForwardIds([]);
+                    setForwardSearch('');
+                    setForwardNote('');
                     setForwardTarget(target);
                   }}
-                  className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                  className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
                 >
-                  <span className="w-9 h-9 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 group-hover:bg-cyan-500/25 flex items-center justify-center transition">
-                    <Forward size={17} />
+                  <span className="w-11 h-11 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 group-hover:bg-cyan-500/25 flex items-center justify-center transition">
+                    <Forward size={19} />
                   </span>
                   <span>Forward</span>
                 </button>
+
+                {selectedMsgActions.type === 'IMAGE' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedMsgActions;
+                      setSelectedMsgActions(null);
+                      downloadImageMsg(target);
+                    }}
+                    className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
+                  >
+                    <span className="w-11 h-11 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500/25 flex items-center justify-center transition">
+                      <Download size={19} />
+                    </span>
+                    <span>Save</span>
+                  </button>
+                )}
 
                 {(selectedMsgActions.text || selectedMsgActions.fileName) && (
                   <button
@@ -2013,29 +2065,12 @@ export const ChatDetailPane: React.FC<{
                       showToast('Message text copied');
                       setSelectedMsgActions(null);
                     }}
-                    className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
+                    className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
                   >
-                    <span className="w-9 h-9 rounded-full bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] flex items-center justify-center transition">
-                      <Copy size={17} />
+                    <span className="w-11 h-11 rounded-full bg-[var(--bg-surface-variant)] text-[var(--text-primary)] flex items-center justify-center transition">
+                      <Copy size={18} />
                     </span>
                     <span>Copy</span>
-                  </button>
-                )}
-
-                {selectedMsgActions.type === 'IMAGE' && !selectedMsgActions.deleted && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = selectedMsgActions;
-                      setSelectedMsgActions(null);
-                      downloadImageMsg(target);
-                    }}
-                    className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
-                  >
-                    <span className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500/25 flex items-center justify-center transition">
-                      <Download size={17} />
-                    </span>
-                    <span>Save</span>
                   </button>
                 )}
               </div>
@@ -2043,10 +2078,10 @@ export const ChatDetailPane: React.FC<{
 
             <div className="h-px bg-[var(--border-subtle)]" />
 
-            {/* Compact Delete Message section */}
-            <div className="space-y-0.5">
-              <div className="px-2 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                Delete Message
+            {/* Solid bottom action rows */}
+            <div className="space-y-1.5">
+              <div className="px-1 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Manage Message
               </div>
 
               {selectedMsgActions.senderId === currentUser.uid && !selectedMsgActions.deleted && (
@@ -2056,20 +2091,20 @@ export const ChatDetailPane: React.FC<{
                     deleteMessage(chatId, selectedMsgActions.id);
                     setSelectedMsgActions(null);
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-red-500/10 text-left transition text-red-500 cursor-pointer"
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-red-500/12 hover:bg-red-500/20 text-left transition text-red-500 cursor-pointer"
                 >
-                  <Trash2 size={15} className="shrink-0" />
-                  <span className="text-xs font-semibold">Delete for everyone</span>
+                  <Trash2 size={17} className="shrink-0" />
+                  <span className="text-sm font-semibold">Delete for everyone</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => handleDeleteForMe(selectedMsgActions.id)}
-                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-red-500/10 text-left transition text-red-500 cursor-pointer"
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)] hover:opacity-90 text-left transition text-red-500 cursor-pointer"
               >
-                <Trash2 size={15} className="shrink-0" />
-                <span className="text-xs font-semibold">Delete for me</span>
+                <Trash2 size={17} className="shrink-0" />
+                <span className="text-sm font-semibold">Delete for me</span>
               </button>
 
               {selectedMsgActions.senderId !== currentUser.uid && (
@@ -2079,135 +2114,249 @@ export const ChatDetailPane: React.FC<{
                     setReportTarget(selectedMsgActions);
                     setSelectedMsgActions(null);
                   }}
-                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-surface-variant)] text-left transition cursor-pointer"
+                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)] hover:opacity-90 text-left transition cursor-pointer"
                 >
-                  <Flag size={15} className="shrink-0 text-[var(--text-secondary)]" />
-                  <span className="text-xs font-semibold">Report message</span>
+                  <Flag size={17} className="shrink-0 text-red-500" />
+                  <span className="text-sm font-semibold text-red-500">Report message</span>
                 </button>
               )}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setSelectedMsgActions(null)}
-              className="w-full py-1.5 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-[var(--bg-surface-variant)] transition cursor-pointer"
-            >
-              Close
-            </button>
           </div>
         </div>
       )}
 
-      {/* In-App Forward to Chat Modal */}
+      {/* Dedicated Full-Page Forward Screen */}
       {forwardTarget && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setForwardTarget(null)}
-        >
-          <div
-            className="w-full max-w-xs liquid-glass-strong rounded-3xl p-4 shadow-2xl space-y-3 animate-liquid-pop"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-bold text-sm">Forward to...</h3>
+        <div className="fixed inset-0 z-50 bg-[var(--bg-primary)] flex flex-col">
+          {/* Header */}
+          <div className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3">
+            <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setForwardTarget(null)}
+                  className="w-9 h-9 rounded-full bg-[var(--bg-surface-variant)] flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label="Back"
+                >
+                  <ArrowLeft size={18} />
+                </button>
+                <div className="min-w-0">
+                  <h3 className="font-bold text-base truncate">Forward Message</h3>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    {selectedForwardIds.length === 0
+                      ? 'Select one or more recipients'
+                      : `${selectedForwardIds.length} selected`}
+                  </p>
+                </div>
+              </div>
               <button
                 type="button"
-                onClick={() => setForwardTarget(null)}
-                className="w-7 h-7 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                onClick={() => {
+                  const shareText = forwardTarget.text || forwardTarget.fileName || '';
+                  if (navigator.share && shareText) {
+                    navigator.share({ text: shareText }).catch(() => {});
+                  } else if (shareText) {
+                    navigator.clipboard.writeText(shareText);
+                    showToast('Copied for sharing');
+                  }
+                  setForwardTarget(null);
+                }}
+                className="px-3 py-1.5 rounded-full bg-[var(--bg-surface-variant)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <X size={15} />
+                <Share2 size={14} />
+                <span>Share</span>
               </button>
             </div>
+          </div>
 
-            {chats.length === 0 ? (
-              <p className="text-xs text-[var(--text-secondary)] py-3 text-center">
-                No conversations available.
-              </p>
-            ) : (
-              <div className="max-h-60 overflow-y-auto space-y-1">
-                {chats.map((targetChat) => {
-                  const isGrp = targetChat.type === 'GROUP';
-                  const pUid = targetChat.memberUids.find((u) => u !== currentUser.uid) || '';
-                  const pUser = pUid ? usersCache[pUid] : undefined;
-                  const cTitle = isGrp
-                    ? targetChat.title || 'Group Chat'
-                    : pUser?.displayName || (pUser?.username ? `@${pUser.username}` : 'User');
-                  const busy = forwardingChatId === targetChat.id;
-
-                  return (
-                    <button
-                      key={targetChat.id}
-                      type="button"
-                      disabled={Boolean(forwardingChatId)}
-                      onClick={async () => {
-                        setForwardingChatId(targetChat.id);
-                        try {
-                          await sendMessage({
-                            chat: targetChat,
-                            sender: currentUser,
-                            type: forwardTarget.type,
-                            text: forwardTarget.text,
-                            mediaData: forwardTarget.mediaData,
-                            mediaMimeType: forwardTarget.mediaMimeType,
-                            fileName: forwardTarget.fileName,
-                            mediaSizeBytes: forwardTarget.mediaSizeBytes,
-                            audioDurationMs: forwardTarget.audioDurationMs,
-                            waveform: forwardTarget.waveform
-                          });
-                          setForwardTarget(null);
-                          showToast(`Forwarded to ${cTitle}`);
-                        } catch (err) {
-                          setError(err instanceof Error ? err.message : 'Failed to forward message');
-                        } finally {
-                          setForwardingChatId(null);
-                        }
-                      }}
-                      className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-[var(--bg-surface-variant)] text-left transition cursor-pointer disabled:opacity-60"
-                    >
-                      <AvatarView
-                        avatarData={isGrp ? '' : pUser?.avatarData}
-                        displayName={cTitle}
-                        size="sm"
-                        isOnline={!isGrp && isActuallyOnline(pUser)}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <NameWithBadge
-                          name={cTitle}
-                          verified={!isGrp && pUser?.verified}
-                          className="text-xs font-semibold block"
-                          badgeSize={12}
-                        />
-                        <div className="text-[11px] text-[var(--text-secondary)]">
-                          {busy
-                            ? 'Sending...'
-                            : isGrp
-                            ? `${targetChat.memberUids.length} members`
-                            : `@${pUser?.username || 'user'}`}
-                        </div>
-                      </div>
-                      <Forward size={15} className="text-[#1E6FFF] shrink-0" />
-                    </button>
-                  );
-                })}
+          {/* Body: Preview, Search, Recipient List */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+            <div className="max-w-2xl mx-auto space-y-3">
+              {/* Preview card */}
+              <div className="p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-3">
+                {forwardTarget.type === 'IMAGE' ? (
+                  <img
+                    src={resolveImageSrc(forwardTarget)}
+                    alt="Forward preview"
+                    className="w-11 h-11 rounded-xl object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-xl bg-[#1E6FFF]/15 text-[#1E6FFF] flex items-center justify-center shrink-0">
+                    <Forward size={18} />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-bold text-[#1E6FFF]">
+                    Forwarding {forwardTarget.type === 'IMAGE' ? 'Photo' : forwardTarget.type === 'VOICE' ? 'Voice note' : forwardTarget.type === 'FILE' ? 'File' : 'Message'}
+                  </div>
+                  <div className="text-xs text-[var(--text-secondary)] truncate">
+                    {forwardTarget.type === 'IMAGE'
+                      ? 'Photo attachment'
+                      : forwardTarget.type === 'FILE'
+                      ? forwardTarget.fileName || 'Attachment'
+                      : forwardTarget.text}
+                  </div>
+                </div>
               </div>
-            )}
 
-            <button
-              type="button"
-              onClick={() => {
-                const shareText = forwardTarget.text || forwardTarget.fileName || '';
-                if (navigator.share && shareText) {
-                  navigator.share({ text: shareText }).catch(() => {});
-                } else if (shareText) {
-                  navigator.clipboard.writeText(shareText);
-                  showToast('Copied for sharing');
+              {/* Search */}
+              <div className="relative">
+                <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
+                <input
+                  type="text"
+                  value={forwardSearch}
+                  onChange={(e) => setForwardSearch(e.target.value)}
+                  placeholder="Search people or groups..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm outline-none focus:border-[#1E6FFF]"
+                />
+              </div>
+
+              {/* Multi-select recipients */}
+              {(() => {
+                const q = forwardSearch.trim().toLowerCase();
+                const visibleChats = q
+                  ? chats.filter((c) => {
+                      const isGrp = c.type === 'GROUP';
+                      const pUid = c.memberUids.find((u) => u !== currentUser.uid) || '';
+                      const pUser = pUid ? usersCache[pUid] : undefined;
+                      const label = isGrp ? c.title : pUser?.displayName || '';
+                      const handle = pUser?.username || '';
+                      return label.toLowerCase().includes(q) || handle.toLowerCase().includes(q);
+                    })
+                  : chats;
+
+                if (visibleChats.length === 0) {
+                  return (
+                    <p className="text-sm text-[var(--text-secondary)] py-8 text-center">
+                      No conversations found.
+                    </p>
+                  );
                 }
-                setForwardTarget(null);
-              }}
-              className="w-full py-2 rounded-xl border border-[var(--border-subtle)] text-xs font-semibold hover:bg-[var(--bg-surface-variant)] transition cursor-pointer"
-            >
-              Share externally
-            </button>
+
+                return (
+                  <div className="space-y-2">
+                    {visibleChats.map((targetChat) => {
+                      const isGrp = targetChat.type === 'GROUP';
+                      const pUid = targetChat.memberUids.find((u) => u !== currentUser.uid) || '';
+                      const pUser = pUid ? usersCache[pUid] : undefined;
+                      const cTitle = isGrp
+                        ? targetChat.title || 'Group Chat'
+                        : pUser?.displayName || (pUser?.username ? `@${pUser.username}` : 'User');
+                      const selected = selectedForwardIds.includes(targetChat.id);
+
+                      return (
+                        <button
+                          key={targetChat.id}
+                          type="button"
+                          disabled={isForwardSending}
+                          onClick={() => {
+                            setSelectedForwardIds((prev) =>
+                              prev.includes(targetChat.id)
+                                ? prev.filter((id) => id !== targetChat.id)
+                                : [...prev, targetChat.id]
+                            );
+                          }}
+                          className={`w-full flex items-center gap-3 p-3 rounded-2xl border text-left transition cursor-pointer ${
+                            selected
+                              ? 'bg-[#1E6FFF]/10 border-[#1E6FFF]'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:bg-[var(--bg-surface-variant)]'
+                          }`}
+                        >
+                          <AvatarView
+                            avatarData={isGrp ? '' : pUser?.avatarData}
+                            displayName={cTitle}
+                            size="sm"
+                            isOnline={!isGrp && isActuallyOnline(pUser)}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <NameWithBadge
+                              name={cTitle}
+                              verified={!isGrp && pUser?.verified}
+                              className="text-sm font-semibold block"
+                              badgeSize={13}
+                            />
+                            <div className="text-xs text-[var(--text-secondary)]">
+                              {isGrp ? `${targetChat.memberUids.length} members` : `@${pUser?.username || 'user'}`}
+                            </div>
+                          </div>
+                          {selected ? (
+                            <CheckCircle2 size={21} className="text-[#1E6FFF] shrink-0" />
+                          ) : (
+                            <Circle size={21} className="text-[var(--text-secondary)] shrink-0" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* Footer: Optional custom message + Send */}
+          <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 py-3 pb-[max(0.9rem,env(safe-area-inset-bottom))]">
+            <div className="max-w-2xl mx-auto space-y-2.5">
+              <textarea
+                rows={2}
+                value={forwardNote}
+                onChange={(e) => setForwardNote(e.target.value)}
+                placeholder="Write a message to include (optional)..."
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-[var(--bg-primary)] border border-[var(--border-subtle)] text-sm outline-none focus:border-[#1E6FFF] resize-none"
+              />
+              <button
+                type="button"
+                disabled={selectedForwardIds.length === 0 || isForwardSending}
+                onClick={async () => {
+                  const targets = chats.filter((c) => selectedForwardIds.includes(c.id));
+                  if (targets.length === 0) return;
+                  setIsForwardSending(true);
+                  const trimmedNote = forwardNote.trim();
+                  try {
+                    for (const targetChat of targets) {
+                      await sendMessage({
+                        chat: targetChat,
+                        sender: currentUser,
+                        type: forwardTarget.type,
+                        text: forwardTarget.text,
+                        mediaData: forwardTarget.mediaData,
+                        mediaMimeType: forwardTarget.mediaMimeType,
+                        fileName: forwardTarget.fileName,
+                        mediaSizeBytes: forwardTarget.mediaSizeBytes,
+                        audioDurationMs: forwardTarget.audioDurationMs,
+                        waveform: forwardTarget.waveform
+                      });
+                      if (trimmedNote) {
+                        await sendMessage({
+                          chat: targetChat,
+                          sender: currentUser,
+                          type: 'TEXT',
+                          text: trimmedNote
+                        });
+                      }
+                    }
+                    const suffix = targets.length === 1 ? '1 chat' : `${targets.length} chats`;
+                    setForwardTarget(null);
+                    setSelectedForwardIds([]);
+                    setForwardNote('');
+                    showToast(`Forwarded to ${suffix}`);
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : 'Failed to forward message');
+                  } finally {
+                    setIsForwardSending(false);
+                  }
+                }}
+                className="w-full py-3 rounded-2xl bg-[#1E6FFF] hover:bg-[#1558D6] disabled:opacity-50 text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <Send size={16} />
+                <span>
+                  {isForwardSending
+                    ? 'Forwarding...'
+                    : selectedForwardIds.length === 0
+                    ? 'Select recipients to forward'
+                    : `Forward to ${selectedForwardIds.length}`}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

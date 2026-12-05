@@ -416,6 +416,63 @@ class ChatDetailViewModel(
         }
     }
 
+    fun forwardMessageToTargets(
+        targetChats: List<Chat>,
+        sender: UserProfile,
+        sourceMessage: Message,
+        customMessage: String = "",
+        onComplete: (Result<Int>) -> Unit = {}
+    ) {
+        if (sourceMessage.deleted) {
+            onComplete(Result.failure(IllegalStateException("Cannot forward a deleted message")))
+            return
+        }
+        if (targetChats.isEmpty()) {
+            onComplete(Result.failure(IllegalArgumentException("Select at least one conversation")))
+            return
+        }
+        viewModelScope.launch {
+            val type = MessageType.safeValueOf(sourceMessage.type)
+            val trimmedNote = customMessage.trim()
+            var sentCount = 0
+            var firstError: Throwable? = null
+            for (targetChat in targetChats) {
+                val res = chatRepo.sendMessage(
+                    chat = targetChat,
+                    sender = sender,
+                    type = type,
+                    text = sourceMessage.text,
+                    mediaData = sourceMessage.mediaData,
+                    mediaMimeType = sourceMessage.mediaMimeType,
+                    fileName = sourceMessage.fileName,
+                    mediaSizeBytes = sourceMessage.mediaSizeBytes,
+                    audioDurationMs = sourceMessage.audioDurationMs,
+                    waveform = sourceMessage.waveform
+                )
+                if (res.isSuccess) {
+                    sentCount++
+                    if (trimmedNote.isNotEmpty()) {
+                        chatRepo.sendMessage(
+                            chat = targetChat,
+                            sender = sender,
+                            type = MessageType.TEXT,
+                            text = trimmedNote
+                        )
+                    }
+                } else if (firstError == null) {
+                    firstError = res.exceptionOrNull()
+                }
+            }
+            if (sentCount > 0) {
+                onComplete(Result.success(sentCount))
+            } else {
+                val err = firstError ?: IllegalStateException("Failed to forward message")
+                _actionError.value = err.message ?: "Failed to forward message"
+                onComplete(Result.failure(err))
+            }
+        }
+    }
+
     fun blockUser(target: UserProfile, onBlocked: () -> Unit) {
         viewModelScope.launch {
             userRepo.blockUser(target)
