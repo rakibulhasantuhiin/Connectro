@@ -327,11 +327,11 @@ private fun AuthenticatedAppTree(
 
     LaunchedEffect(uid, profileReady, backgroundNotificationsEnabled) {
         if (profileReady) {
+            ConnectroLiveSyncManager.start(context, uid)
             if (backgroundNotificationsEnabled) {
                 ConnectroSyncService.start(context, uid)
             } else {
                 ConnectroSyncService.stop(context)
-                ConnectroLiveSyncManager.stop()
                 try {
                     NotificationManagerCompat.from(context).cancel(ConnectroNotificationManager.SYNC_NOTIFICATION_ID)
                 } catch (_: Exception) {}
@@ -347,11 +347,11 @@ private fun AuthenticatedAppTree(
                     ConnectroCallManager.onAppForegroundChanged(true, context)
                     sessionViewModel.startPresenceHeartbeat()
                     if (profileReady) {
+                        ConnectroLiveSyncManager.start(context, uid)
                         if (backgroundNotificationsEnabled) {
                             ConnectroSyncService.start(context, uid)
                         } else {
                             ConnectroSyncService.stop(context)
-                            ConnectroLiveSyncManager.stop()
                         }
                     }
                 }
@@ -592,6 +592,9 @@ private fun ConnectroMainNavHost(
             }
             action.tab == "notifications" -> {
                 navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS)
+            }
+            action.tab == "contacts" -> {
+                navigateToTab(navController, ConnectroRoutes.CONTACTS)
             }
             !action.userUid.isNullOrBlank() -> {
                 navController.navigate(ConnectroRoutes.userProfile(action.userUid)) {

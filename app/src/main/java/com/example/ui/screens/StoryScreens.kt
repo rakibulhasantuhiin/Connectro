@@ -7,9 +7,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -88,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -138,8 +142,10 @@ import com.example.model.UserProfile
 import com.example.ui.components.AvatarView
 import com.example.ui.components.ErrorBanner
 import com.example.ui.components.NameWithBadge
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.components.formatStoryTimestamp
 import com.example.ui.components.formatTimestamp
 import com.example.ui.theme.CobaltPrimary
@@ -149,7 +155,10 @@ import com.example.viewmodel.SocialViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 private val STORY_TEXT_COLORS = listOf(
     Color.White,
@@ -1118,7 +1127,29 @@ fun StoriesViewerScreen(
     var isSendingReply by remember { mutableStateOf(false) }
     var replyError by remember(currentStory.id) { mutableStateOf<String?>(null) }
     var sentReplyChatId by remember(currentStory.id) { mutableStateOf<String?>(null) }
-    var floatingBurstEmoji by remember(currentStory.id) { mutableStateOf<String?>(null) }
+    val floatingReactions = remember(currentStory.id) { mutableStateListOf<FloatingStoryReaction>() }
+
+    fun spawnFloatingEmojiBurst(emoji: String, slotIdx: Int) {
+        val totalSlots = StoryReactionType.entries.size.coerceAtLeast(1)
+        val slotFrac = (slotIdx + 0.5f) / totalSlots.toFloat()
+        val batch = (0 until 4).map { idx ->
+            FloatingStoryReaction(
+                id = "${System.nanoTime()}_${UUID.randomUUID().toString().take(6)}_$idx",
+                emoji = emoji,
+                slotFraction = (slotFrac + Random.nextFloat() * 0.08f - 0.04f).coerceIn(0.10f, 0.90f),
+                driftDp = Random.nextFloat() * 34f - 17f,
+                riseDp = 250f + Random.nextFloat() * 170f,
+                sizeSp = if (idx == 0) 30f else 21f + Random.nextFloat() * 9f,
+                tiltDeg = Random.nextFloat() * 24f - 12f,
+                durationMs = 1150 + Random.nextInt(450),
+                delayMs = idx * 75
+            )
+        }
+        if (floatingReactions.size > 28) {
+            floatingReactions.removeRange(0, floatingReactions.size - 24)
+        }
+        floatingReactions.addAll(batch)
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var isResumed by remember {
@@ -1133,13 +1164,6 @@ fun StoriesViewerScreen(
     }
 
     var isHoldingPause by remember { mutableStateOf(false) }
-
-    LaunchedEffect(floatingBurstEmoji) {
-        if (floatingBurstEmoji != null) {
-            delay(1300)
-            floatingBurstEmoji = null
-        }
-    }
 
     LaunchedEffect(currentStory.id) {
         socialViewModel.recordStoryView(currentStory, currentUser)
@@ -1356,24 +1380,24 @@ fun StoriesViewerScreen(
                 }
             }
 
-            // Floating Reaction Burst
-            if (floatingBurstEmoji != null) {
-                Box(
+            // Facebook-style Floating Upward Emoji Animations Overlay
+            if (floatingReactions.isNotEmpty()) {
+                BoxWithConstraints(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 175.dp)
+                        .fillMaxSize()
+                        .padding(bottom = 128.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.22f),
-                        border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.50f)),
-                        shadowElevation = 12.dp
-                    ) {
-                        Text(
-                            text = floatingBurstEmoji.orEmpty(),
-                            fontSize = 44.sp,
-                            modifier = Modifier.padding(18.dp)
-                        )
+                    val containerWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
+                    floatingReactions.forEach { particle ->
+                        key(particle.id) {
+                            FloatingReactionParticle(
+                                particle = particle,
+                                containerWidthPx = containerWidthPx,
+                                onFinished = {
+                                    floatingReactions.removeAll { it.id == particle.id }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -1504,74 +1528,65 @@ fun StoriesViewerScreen(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // 5 Liquid Glass Story Reactions: Love, Like, Wow, Haha, Angry
+                            // 5 Compact Facebook-style Circular Story Reactions
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.SpaceEvenly,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                StoryReactionType.entries.forEach { reactionType ->
+                                StoryReactionType.entries.forEachIndexed { slotIdx, reactionType ->
                                     val selected = myReaction == reactionType
                                     val animatedScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.14f else 1f,
+                                        targetValue = if (selected) 1.18f else 1f,
                                         animationSpec = spring(
                                             dampingRatio = Spring.DampingRatioMediumBouncy,
                                             stiffness = Spring.StiffnessMedium
                                         ),
                                         label = "reaction_scale_${reactionType.name}"
                                     )
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    Box(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(18.dp))
+                                            .minimumInteractiveComponentSize()
+                                            .size(48.dp)
+                                            .clip(CircleShape)
                                             .clickable {
-                                                socialViewModel.reactToStory(currentStory, currentUser, reactionType) { result ->
-                                                    if (result != null) {
-                                                        floatingBurstEmoji = result.emoji
-                                                    }
-                                                }
+                                                spawnFloatingEmojiBurst(reactionType.emoji, slotIdx)
+                                                socialViewModel.reactToStory(currentStory, currentUser, reactionType)
                                             }
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            .testTag("story_reaction_${reactionType.name.lowercase()}")
+                                            .testTag("story_reaction_${reactionType.name.lowercase()}"),
+                                        contentAlignment = Alignment.Center
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(46.dp)
+                                                .size(36.dp)
                                                 .scale(animatedScale)
                                                 .clip(CircleShape)
                                                 .background(
                                                     if (selected) {
                                                         Brush.linearGradient(
                                                             listOf(
-                                                                CobaltPrimary.copy(alpha = 0.72f),
-                                                                CyanPulse.copy(alpha = 0.60f)
+                                                                CobaltPrimary.copy(alpha = 0.80f),
+                                                                CyanPulse.copy(alpha = 0.68f)
                                                             )
                                                         )
                                                     } else {
                                                         Brush.linearGradient(
                                                             listOf(
                                                                 Color.White.copy(alpha = 0.22f),
-                                                                Color.White.copy(alpha = 0.08f)
+                                                                Color.White.copy(alpha = 0.10f)
                                                             )
                                                         )
                                                     }
                                                 )
                                                 .border(
-                                                    width = if (selected) 1.6.dp else 1.dp,
-                                                    color = if (selected) CyanPulse else Color.White.copy(alpha = 0.34f),
+                                                    width = if (selected) 1.5.dp else 1.dp,
+                                                    color = if (selected) CyanPulse else Color.White.copy(alpha = 0.30f),
                                                     shape = CircleShape
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Text(text = reactionType.emoji, fontSize = 21.sp)
+                                            Text(text = reactionType.emoji, fontSize = 18.sp)
                                         }
-                                        Spacer(Modifier.height(3.dp))
-                                        Text(
-                                            text = reactionType.label,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) CyanPulse else Color.White.copy(alpha = 0.78f)
-                                        )
                                     }
                                 }
                             }
@@ -1800,5 +1815,80 @@ fun StoriesViewerScreen(
                 }
             }
         }
+    }
+}
+
+private data class FloatingStoryReaction(
+    val id: String,
+    val emoji: String,
+    val slotFraction: Float,
+    val driftDp: Float,
+    val riseDp: Float,
+    val sizeSp: Float,
+    val tiltDeg: Float,
+    val durationMs: Int,
+    val delayMs: Int
+)
+
+@Composable
+private fun FloatingReactionParticle(
+    particle: FloatingStoryReaction,
+    containerWidthPx: Float,
+    onFinished: () -> Unit
+) {
+    val density = LocalDensity.current
+    val progress = remember(particle.id) { Animatable(0f) }
+    val latestOnFinished by rememberUpdatedState(onFinished)
+
+    LaunchedEffect(particle.id) {
+        if (particle.delayMs > 0) {
+            delay(particle.delayMs.toLong())
+        }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = particle.durationMs,
+                easing = FastOutSlowInEasing
+            )
+        )
+        latestOnFinished()
+    }
+
+    val p = progress.value
+    val risePx = with(density) { particle.riseDp.dp.toPx() }
+    val driftPx = with(density) { particle.driftDp.dp.toPx() }
+    val halfEmojiPx = with(density) { (particle.sizeSp * 0.6f).sp.toPx() }
+    val baseX = (containerWidthPx * particle.slotFraction - halfEmojiPx).coerceAtLeast(0f)
+    val swayX = sin(p * PI.toFloat() * 2f) * driftPx
+
+    val particleScale = when {
+        p < 0.16f -> 0.4f + (p / 0.16f) * 0.85f
+        p < 0.35f -> 1.25f - ((p - 0.16f) / 0.19f) * 0.25f
+        else -> 1f - ((p - 0.35f) / 0.65f) * 0.22f
+    }
+    val particleAlpha = when {
+        p < 0.12f -> p / 0.12f
+        p > 0.65f -> ((1f - p) / 0.35f).coerceIn(0f, 1f)
+        else -> 1f
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize(),
+        contentAlignment = Alignment.BottomStart
+    ) {
+        Text(
+            text = particle.emoji,
+            fontSize = particle.sizeSp.sp,
+            modifier = Modifier
+                .graphicsLayer {
+                    translationX = baseX + swayX
+                    translationY = -risePx * p
+                    scaleX = particleScale
+                    scaleY = particleScale
+                    alpha = particleAlpha
+                    rotationZ = sin(p * PI.toFloat()) * particle.tiltDeg
+                }
+        )
     }
 }

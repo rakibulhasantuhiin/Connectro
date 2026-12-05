@@ -975,51 +975,44 @@ fun ContactsSearchScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 84.dp)
                         ) {
-                            item(key = "phone_contacts_sync_card") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.86f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            if (!hasContactsPermission) {
+                                item(key = "phone_contacts_sync_card") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.86f)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
+                                        Row(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Contacts,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Phone Contacts on Connectro",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = when {
-                                                    !hasContactsPermission -> "Allow Contacts access to see friends who saved their mobile number."
-                                                    phoneContactsSyncing -> "Syncing your phone contacts..."
-                                                    phoneContactsError != null -> phoneContactsError!!
-                                                    phoneContacts.isNotEmpty() -> "${phoneContacts.size} ${if (phoneContacts.size == 1) "friend" else "friends"} found from your contacts"
-                                                    phoneContactsSyncedOnce -> "No saved contacts on Connectro yet. Friends appear once they add their mobile number."
-                                                    else -> "Tap refresh to check your phone contacts."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = if (phoneContactsError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (!hasContactsPermission) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Contacts,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Phone Contacts on Connectro",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = "Allow Contacts access once to automatically discover friends when they join.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                             Button(
                                                 onClick = {
                                                     contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
@@ -1027,25 +1020,14 @@ fun ContactsSearchScreen(
                                                 shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier.testTag("sync_phone_contacts_button")
                                             ) {
-                                                Text("Sync", style = MaterialTheme.typography.labelLarge)
-                                            }
-                                        } else {
-                                            LiquidGlassIconButton(
-                                                onClick = { socialViewModel.syncPhoneContacts(context) },
-                                                size = 38.dp,
-                                                accentTint = MaterialTheme.colorScheme.primary,
-                                                enabled = !phoneContactsSyncing,
-                                                modifier = Modifier.testTag("refresh_phone_contacts_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Refresh,
-                                                    contentDescription = "Refresh phone contacts",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
+                                                Text("Allow", style = MaterialTheme.typography.labelLarge)
                                             }
                                         }
                                     }
+                                }
+                            } else if (phoneContactsError != null) {
+                                item(key = "phone_contacts_error") {
+                                    ErrorBanner(phoneContactsError!!)
                                 }
                             }
 

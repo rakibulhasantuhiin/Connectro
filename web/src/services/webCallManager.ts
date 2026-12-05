@@ -141,13 +141,14 @@ export class WebCallController {
           }
         }
         if (call.calleeUid !== myUid || call.status !== 'RINGING') continue;
-        const createdMs = tsToMillis(call.createdAt) || Date.now();
-        if (Date.now() - createdMs > 55_000) continue;
+        const createdMs = tsToMillis(call.createdAt) || tsToMillis(call.updatedAt) || Date.now();
+        if (Date.now() - createdMs > 75_000) continue;
         if (this.handledCalls.has(call.callId) || this.cancelledCalls.has(call.callId)) continue;
         if (this.state && (this.state.status === 'RINGING' || this.state.status === 'ACCEPTED')) continue;
 
         this.handledCalls.add(call.callId);
-        const isVideo = /\bm=video\b/i.test(call.offerSdp || '');
+        const isVideo =
+          typeof call.isVideo === 'boolean' ? call.isVideo : /\bm=video\b/i.test(call.offerSdp || '');
         this.emit({
           callId: call.callId,
           chatId: call.chatId || '',

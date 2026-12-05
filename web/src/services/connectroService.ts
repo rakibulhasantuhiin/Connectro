@@ -43,7 +43,10 @@ import {
   type RtcRelayConfig,
   type Story,
   type StoryMediaType,
+  type StoryReaction,
+  type StoryReactionType,
   type StoryView,
+  STORY_REACTION_ITEMS,
   type UserProfile,
   type UserReport,
   type VerificationRequest,
@@ -1374,6 +1377,87 @@ export async function getStoryViewers(storyId: string): Promise<StoryView[]> {
     .map((d) => docToModel<StoryView>(d))
     .filter((v) => v.storyId === storyId)
     .sort((a, b) => tsToMillis(b.viewedAt) - tsToMillis(a.viewedAt));
+}
+
+export async function getMyStoryReaction(storyId: string): Promise<StoryReactionType | null> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !storyId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'storyReactions', `${storyId}_${uid}`));
+    if (!snap.exists()) return null;
+    const raw = String(snap.data()?.reactionType || '');
+    const found = STORY_REACTION_ITEMS.find((r) => r.type === raw);
+    return found ? found.type : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function reactToStory(
+  story: Story,
+  reactor: UserProfile,
+  reactionType: StoryReactionType
+): Promise<StoryReactionType> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Not signed in');
+  if (!story.id || !story.userId) throw new Error('Invalid story.');
+  const docId = `${story.id}_${uid}`;
+  const ref = doc(db, 'storyReactions', docId);
+  const existing = await getDoc(ref);
+  let shouldNotify = false;
+
+  if (existing.exists()) {
+    const currentType = String(existing.data()?.reactionType || '');
+    if (currentType === reactionType) {
+      return reactionType;
+    }
+    const updates: Record<string, unknown> = {
+      reactorName: (reactor.displayName || 'Connectro User').slice(0, 80),
+      reactorUsername: (reactor.username || '').slice(0, 30),
+      reactionType,
+      updatedAt: serverTimestamp()
+    };
+    if (reactor.avatarData) updates.reactorAvatar = reactor.avatarData.slice(0, 160_000);
+    await updateDoc(ref, updates);
+    shouldNotify = true;
+  } else {
+    const payload: Record<string, unknown> = {
+      storyId: story.id,
+      storyOwnerId: story.userId,
+      reactorUid: uid,
+      reactorName: (reactor.displayName || 'Connectro User').slice(0, 80),
+      reactorUsername: (reactor.username || '').slice(0, 30),
+      reactionType,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    if (reactor.avatarData) payload.reactorAvatar = reactor.avatarData.slice(0, 160_000);
+    await setDoc(ref, payload);
+    shouldNotify = true;
+  }
+
+  if (shouldNotify && story.userId !== uid) {
+    const item = STORY_REACTION_ITEMS.find((r) => r.type === reactionType);
+    await sendNotification(
+      story.userId,
+      reactor,
+      'STORY_REACTION',
+      `${reactor.displayName || 'Someone'} reacted ${item?.emoji || '❤️'}`,
+      `Reacted ${item?.label || ''} to your story`,
+      uid
+    );
+  }
+  return reactionType;
+}
+
+export async function getStoryReactions(storyId: string): Promise<StoryReaction[]> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) return [];
+  const snap = await getDocs(query(collection(db, 'storyReactions'), where('storyOwnerId', '==', uid), limit(200)));
+  return snap.docs
+    .map((d) => docToModel<StoryReaction>(d))
+    .filter((r) => r.storyId === storyId)
+    .sort((a, b) => tsToMillis(b.updatedAt) - tsToMillis(a.updatedAt));
 }
 
 export async function deleteStory(storyId: string): Promise<void> {

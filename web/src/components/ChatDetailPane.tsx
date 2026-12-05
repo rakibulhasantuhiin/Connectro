@@ -3,11 +3,13 @@ import {
   ArrowLeft,
   Ban,
   BookOpen,
+  Camera,
   Check,
   CheckCheck,
   Clock,
   CloudOff,
   Copy,
+  Download,
   FileText,
   Flag,
   Forward,
@@ -16,7 +18,6 @@ import {
   Lock,
   Mic,
   MoreVertical,
-  Paperclip,
   Phone,
   PhoneMissed,
   PhoneOff,
@@ -28,7 +29,9 @@ import {
   Users,
   Video,
   X,
-  Zap
+  Zap,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 import {
   acceptMessageRequest,
@@ -48,8 +51,7 @@ import {
 import { loadCachedMessages, saveCachedMessages } from '../services/localCache';
 import {
   WebVoiceRecorder,
-  compressImageToDataUri,
-  encodeAttachmentFile
+  compressImageToDataUri
 } from '../services/mediaUtils';
 import {
   type Chat,
@@ -134,7 +136,10 @@ export const ChatDetailPane: React.FC<{
   const [reportTarget, setReportTarget] = useState<Message | null>(null);
   const [reportReason, setReportReason] = useState('Spam or Harassment');
   const [reportDetails, setReportDetails] = useState('');
-  const [lightboxImg, setLightboxImg] = useState<string | null>(null);
+  const [lightboxMsg, setLightboxMsg] = useState<Message | null>(null);
+  const [lightboxZoom, setLightboxZoom] = useState<number>(1);
+  const [lightboxMenuOpen, setLightboxMenuOpen] = useState<boolean>(false);
+  const [downloadingPhoto, setDownloadingPhoto] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [livePeerUser, setLivePeerUser] = useState<UserProfile | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -178,7 +183,21 @@ export const ChatDetailPane: React.FC<{
     }
     setSelectedMsgActions(null);
     setForwardTarget(null);
+    setLightboxMsg(null);
   }, [chatId]);
+
+  useEffect(() => {
+    setLightboxZoom(1);
+    setLightboxMenuOpen(false);
+    if (!lightboxMsg) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxMsg(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxMsg?.id]);
 
   const handleDeleteForMe = (messageId: string) => {
     setDeletedForMeIds((prev) => {
@@ -424,31 +443,6 @@ export const ChatDetailPane: React.FC<{
     }
   };
 
-  const handlePickFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !chat) return;
-    setError(null);
-    try {
-      const encoded = await encodeAttachmentFile(file);
-      await sendMessage({
-        chat,
-        sender: currentUser,
-        type: 'FILE',
-        text: '',
-        mediaData: encoded.dataUri,
-        mediaMimeType: encoded.mimeType,
-        fileName: encoded.fileName,
-        mediaSizeBytes: encoded.sizeBytes,
-        replyTo
-      });
-      setReplyTo(null);
-      scrollToLatest(true);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to attach file');
-    }
-  };
-
   const startRecorder = async (mode: 'HOLD' | 'TAP') => {
     setError(null);
     if (!recorderRef.current) recorderRef.current = new WebVoiceRecorder();
@@ -555,6 +549,70 @@ export const ChatDetailPane: React.FC<{
       setOlderMessages((prev) => [...prev, ...more]);
     } finally {
       setLoadingOlder(false);
+    }
+  };
+
+  const resolveImageSrc = (msg: Message): string => {
+    const raw = msg.mediaData || '';
+    if (!raw) return '';
+    if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) {
+      return raw;
+    }
+    return `data:${msg.mediaMimeType || 'image/jpeg'};base64,${raw}`;
+  };
+
+  const downloadImageMsg = async (msg: Message) => {
+    const src = resolveImageSrc(msg);
+    if (!src || downloadingPhoto) return;
+    const ext =
+      src.includes('image/png') || src.toLowerCase().includes('.png')
+        ? 'png'
+        : src.includes('image/webp') || src.toLowerCase().includes('.webp')
+        ? 'webp'
+        : 'jpg';
+    const rawName = (msg.fileName || '').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const filename = rawName
+      ? rawName.includes('.')
+        ? rawName
+        : `${rawName}.${ext}`
+      : `connectro_photo_${Date.now()}.${ext}`;
+
+    setDownloadingPhoto(true);
+    try {
+      if (src.startsWith('data:')) {
+        const a = document.createElement('a');
+        a.href = src;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        showToast('Photo saved');
+        return;
+      }
+      const res = await fetch(src, { mode: 'cors' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+      showToast('Photo downloaded');
+    } catch {
+      const a = document.createElement('a');
+      a.href = src;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      showToast('Opened photo for saving');
+    } finally {
+      setDownloadingPhoto(false);
     }
   };
 
@@ -1051,185 +1109,214 @@ export const ChatDetailPane: React.FC<{
                       </button>
                     </div>
 
-                    <div
-                      onClick={() => {
-                        if (didSwipeRef.current) {
-                          didSwipeRef.current = false;
-                          return;
-                        }
-                        setSelectedMsgActions(msg);
-                      }}
-                      className={`px-3.5 py-2.5 shadow-sm cursor-pointer select-text transition-transform duration-150 active:scale-[0.98] ${
-                        isFreshMsg ? 'animate-messenger-pop' : ''
-                      } ${
-                        isMine
-                          ? 'bg-gradient-to-br from-[#1E6FFF]/90 to-[#00C2A8]/82 text-white rounded-2xl rounded-br-xs border border-white/35 shadow-[0_4px_14px_rgba(30,111,255,0.20)]'
-                          : 'liquid-glass-bubble text-[var(--text-primary)] rounded-2xl rounded-bl-xs'
-                      }`}
-                    >
-                      {msg.replyToPreview && !msg.deleted && (
-                        <div
-                          className={`text-[11px] px-2.5 py-1 rounded-lg mb-1.5 line-clamp-2 ${
-                            isMine ? 'bg-black/20 text-white/85' : 'bg-black/5 dark:bg-white/10 text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {msg.replyToPreview}
-                        </div>
-                      )}
-
-                      {msg.deleted ? (
-                        <span className="text-sm italic opacity-75">Message deleted</span>
-                      ) : msg.type === 'IMAGE' ? (
-                        <img
-                          src={
-                            msg.mediaData.startsWith('http') || msg.mediaData.startsWith('data:')
-                              ? msg.mediaData
-                              : `data:image/jpeg;base64,${msg.mediaData}`
-                          }
-                          alt="Photo message"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!didSwipeRef.current) setLightboxImg(msg.mediaData);
-                          }}
-                          className="max-h-64 rounded-xl object-cover cursor-pointer hover:opacity-95"
-                        />
-                      ) : msg.type === 'VOICE' ? (
-                        <AudioWaveformPlayer
-                          mediaData={msg.mediaData}
-                          durationMs={msg.audioDurationMs}
-                          waveform={msg.waveform}
-                          isMine={isMine}
-                        />
-                      ) : msg.type === 'FILE' ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            if (!didSwipeRef.current) downloadFileMsg(msg);
-                          }}
-                          className="flex items-center gap-2.5 text-left cursor-pointer"
-                        >
-                          <FileText size={20} className="shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold truncate max-w-[190px]">
-                              {msg.fileName || 'Attachment'}
-                            </div>
-                            <div className="text-[11px] opacity-75">
-                              {Math.max(1, Math.round((msg.mediaSizeBytes || 1024) / 1024))} KB &bull; Click to save
-                            </div>
-                          </div>
-                        </button>
-                      ) : msg.type === 'CALL' ? (
-                        (() => {
-                          const isVideoCall = Boolean(msg.isVideo);
-                          const cStatus = msg.callStatus || 'ENDED';
-                          const talkSec = msg.callDurationSec ?? 0;
-                          const ringSec = msg.ringDurationSec ?? 0;
-                          const isMissedOrDeclined = cStatus === 'MISSED' || cStatus === 'DECLINED';
-                          const isCanceled = cStatus === 'ENDED' && talkSec === 0;
-                          const callTitle =
-                            cStatus === 'MISSED'
-                              ? `Missed ${isVideoCall ? 'video' : 'voice'} call`
-                              : cStatus === 'DECLINED'
-                              ? `${isVideoCall ? 'Video' : 'Voice'} call declined`
-                              : talkSec > 0
-                              ? `${isVideoCall ? 'Video' : 'Voice'} call`
-                              : `${isVideoCall ? 'Video' : 'Voice'} call canceled`;
-                          const callDetail =
-                            cStatus === 'MISSED'
-                              ? ringSec > 0
-                                ? `No answer • ${formatCallDurationShort(ringSec)}`
-                                : 'No answer'
-                              : cStatus === 'DECLINED'
-                              ? ringSec > 0
-                                ? `Declined after ${formatCallDurationShort(ringSec)}`
-                                : 'Call declined'
-                              : talkSec > 0
-                              ? `Talked ${formatCallDurationShort(talkSec)}`
-                              : ringSec > 0
-                              ? `Cut after ${formatCallDurationShort(ringSec)}`
-                              : 'Canceled';
-
-                          return (
-                            <div className="flex items-center gap-3 min-w-[205px] max-w-[270px]">
-                              <div
-                                className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
-                                  isMine
-                                    ? isMissedOrDeclined
-                                      ? 'bg-red-500/30 text-white'
-                                      : 'bg-white/20 text-white'
-                                    : isMissedOrDeclined
-                                    ? 'bg-red-500/15 text-red-500'
-                                    : 'bg-[#1E6FFF]/12 text-[#1E6FFF]'
-                                }`}
-                              >
-                                {isMissedOrDeclined ? (
-                                  <PhoneMissed size={17} />
-                                ) : isCanceled ? (
-                                  <PhoneOff size={17} />
-                                ) : isVideoCall ? (
-                                  <Video size={17} />
-                                ) : (
-                                  <Phone size={17} />
-                                )}
-                              </div>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-xs font-bold leading-snug">{callTitle}</div>
-                                <div
-                                  className={`text-[11px] leading-tight mt-0.5 ${
-                                    isMine
-                                      ? 'text-white/85'
-                                      : isMissedOrDeclined
-                                      ? 'text-red-500 font-medium'
-                                      : 'text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  {callDetail}
-                                </div>
-                              </div>
-                              {!isGroup && peerUser && !isPendingRequest && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onStartCall(peerUser, chatId, isVideoCall);
-                                  }}
-                                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition active:scale-95 ${
-                                    isMine
-                                      ? 'bg-white/22 hover:bg-white/32 text-white'
-                                      : 'bg-[#1E6FFF] hover:bg-[#1558D6] text-white'
-                                  }`}
-                                >
-                                  Call
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()
-                      ) : (
-                        <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
-                          {msg.text}
-                        </p>
-                      )}
-
+                    {msg.type === 'IMAGE' && !msg.deleted ? (
                       <div
-                        className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
-                          isMine ? 'text-white/75' : 'text-[var(--text-secondary)]'
+                        className={`max-w-[270px] sm:max-w-[310px] ${
+                          isFreshMsg ? 'animate-messenger-pop' : ''
                         }`}
                       >
-                        <span>{formatTimestamp(msg.createdAt)}</span>
-                        {isMine &&
-                          (msg.isPendingSync ? (
-                            <Clock size={12} />
-                          ) : !isSeen ? (
-                            isDelivered ? (
-                              <CheckCheck size={13} />
-                            ) : (
-                              <Check size={13} />
-                            )
-                          ) : null)}
+                        {msg.replyToPreview && (
+                          <div className="text-[11px] px-2.5 py-1 rounded-xl mb-1 line-clamp-2 bg-black/15 dark:bg-white/10 text-[var(--text-secondary)]">
+                            {msg.replyToPreview}
+                          </div>
+                        )}
+                        <div className="relative rounded-2xl overflow-hidden shadow-md border border-white/15 bg-black/10 group/photo">
+                          <img
+                            src={resolveImageSrc(msg)}
+                            alt="Photo message"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLightboxMsg(msg);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setSelectedMsgActions(msg);
+                            }}
+                            className="w-full max-h-72 object-cover cursor-pointer transition duration-200 hover:brightness-95 block"
+                          />
+                          <div className="pointer-events-none absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white text-[10px] flex items-center gap-1 shadow">
+                            <span>{formatTimestamp(msg.createdAt)}</span>
+                            {isMine &&
+                              (msg.isPendingSync ? (
+                                <Clock size={11} />
+                              ) : !isSeen ? (
+                                isDelivered ? (
+                                  <CheckCheck size={12} />
+                                ) : (
+                                  <Check size={12} />
+                                )
+                              ) : null)}
+                          </div>
+                        </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div
+                        onClick={() => {
+                          if (didSwipeRef.current) {
+                            didSwipeRef.current = false;
+                            return;
+                          }
+                          setSelectedMsgActions(msg);
+                        }}
+                        className={`px-3.5 py-2.5 shadow-sm cursor-pointer select-text transition-transform duration-150 active:scale-[0.98] ${
+                          isFreshMsg ? 'animate-messenger-pop' : ''
+                        } ${
+                          isMine
+                            ? 'bg-gradient-to-br from-[#1E6FFF]/90 to-[#00C2A8]/82 text-white rounded-2xl rounded-br-xs border border-white/35 shadow-[0_4px_14px_rgba(30,111,255,0.20)]'
+                            : 'liquid-glass-bubble text-[var(--text-primary)] rounded-2xl rounded-bl-xs'
+                        }`}
+                      >
+                        {msg.replyToPreview && !msg.deleted && (
+                          <div
+                            className={`text-[11px] px-2.5 py-1 rounded-lg mb-1.5 line-clamp-2 ${
+                              isMine ? 'bg-black/20 text-white/85' : 'bg-black/5 dark:bg-white/10 text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {msg.replyToPreview}
+                          </div>
+                        )}
+
+                        {msg.deleted ? (
+                          <span className="text-sm italic opacity-75">Message deleted</span>
+                        ) : msg.type === 'VOICE' ? (
+                          <AudioWaveformPlayer
+                            mediaData={msg.mediaData}
+                            durationMs={msg.audioDurationMs}
+                            waveform={msg.waveform}
+                            isMine={isMine}
+                          />
+                        ) : msg.type === 'FILE' ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (!didSwipeRef.current) downloadFileMsg(msg);
+                            }}
+                            className="flex items-center gap-2.5 text-left cursor-pointer"
+                          >
+                            <FileText size={20} className="shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold truncate max-w-[190px]">
+                                {msg.fileName || 'Attachment'}
+                              </div>
+                              <div className="text-[11px] opacity-75">
+                                {Math.max(1, Math.round((msg.mediaSizeBytes || 1024) / 1024))} KB &bull; Click to save
+                              </div>
+                            </div>
+                          </button>
+                        ) : msg.type === 'CALL' ? (
+                          (() => {
+                            const isVideoCall = Boolean(msg.isVideo);
+                            const cStatus = msg.callStatus || 'ENDED';
+                            const talkSec = msg.callDurationSec ?? 0;
+                            const ringSec = msg.ringDurationSec ?? 0;
+                            const isMissedOrDeclined = cStatus === 'MISSED' || cStatus === 'DECLINED';
+                            const isCanceled = cStatus === 'ENDED' && talkSec === 0;
+                            const callTitle =
+                              cStatus === 'MISSED'
+                                ? `Missed ${isVideoCall ? 'video' : 'voice'} call`
+                                : cStatus === 'DECLINED'
+                                ? `${isVideoCall ? 'Video' : 'Voice'} call declined`
+                                : talkSec > 0
+                                ? `${isVideoCall ? 'Video' : 'Voice'} call`
+                                : `${isVideoCall ? 'Video' : 'Voice'} call canceled`;
+                            const callDetail =
+                              cStatus === 'MISSED'
+                                ? ringSec > 0
+                                  ? `No answer • ${formatCallDurationShort(ringSec)}`
+                                  : 'No answer'
+                                : cStatus === 'DECLINED'
+                                ? ringSec > 0
+                                  ? `Declined after ${formatCallDurationShort(ringSec)}`
+                                  : 'Call declined'
+                                : talkSec > 0
+                                ? `Talked ${formatCallDurationShort(talkSec)}`
+                                : ringSec > 0
+                                ? `Cut after ${formatCallDurationShort(ringSec)}`
+                                : 'Canceled';
+
+                            return (
+                              <div className="flex items-center gap-3 min-w-[205px] max-w-[270px]">
+                                <div
+                                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                                    isMine
+                                      ? isMissedOrDeclined
+                                        ? 'bg-red-500/30 text-white'
+                                        : 'bg-white/20 text-white'
+                                      : isMissedOrDeclined
+                                      ? 'bg-red-500/15 text-red-500'
+                                      : 'bg-[#1E6FFF]/12 text-[#1E6FFF]'
+                                  }`}
+                                >
+                                  {isMissedOrDeclined ? (
+                                    <PhoneMissed size={17} />
+                                  ) : isCanceled ? (
+                                    <PhoneOff size={17} />
+                                  ) : isVideoCall ? (
+                                    <Video size={17} />
+                                  ) : (
+                                    <Phone size={17} />
+                                  )}
+                                </div>
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-xs font-bold leading-snug">{callTitle}</div>
+                                  <div
+                                    className={`text-[11px] leading-tight mt-0.5 ${
+                                      isMine
+                                        ? 'text-white/85'
+                                        : isMissedOrDeclined
+                                        ? 'text-red-500 font-medium'
+                                        : 'text-[var(--text-secondary)]'
+                                    }`}
+                                  >
+                                    {callDetail}
+                                  </div>
+                                </div>
+                                {!isGroup && peerUser && !isPendingRequest && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onStartCall(peerUser, chatId, isVideoCall);
+                                    }}
+                                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition active:scale-95 ${
+                                      isMine
+                                        ? 'bg-white/22 hover:bg-white/32 text-white'
+                                        : 'bg-[#1E6FFF] hover:bg-[#1558D6] text-white'
+                                    }`}
+                                  >
+                                    Call
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()
+                        ) : (
+                          <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
+                            {msg.text}
+                          </p>
+                        )}
+
+                        <div
+                          className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
+                            isMine ? 'text-white/75' : 'text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          <span>{formatTimestamp(msg.createdAt)}</span>
+                          {isMine &&
+                            (msg.isPendingSync ? (
+                              <Clock size={12} />
+                            ) : !isSeen ? (
+                              isDelivered ? (
+                                <CheckCheck size={13} />
+                              ) : (
+                                <Check size={13} />
+                              )
+                            ) : null)}
+                        </div>
+                      </div>
+                    )}
 
                     {!isMine && !msg.deleted && (
                       <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition">
@@ -1404,18 +1491,24 @@ export const ChatDetailPane: React.FC<{
             ) : (
               <>
                 <label
-                  title="Send photo"
+                  title="Take photo"
+                  className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
+                >
+                  <Camera size={18} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
+                    onChange={handlePickImage}
+                  />
+                </label>
+                <label
+                  title="Send photo from gallery"
                   className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
                 >
                   <ImageIcon size={18} />
                   <input type="file" accept="image/*" className="hidden" onChange={handlePickImage} />
-                </label>
-                <label
-                  title="Attach file"
-                  className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[var(--text-secondary)] cursor-pointer shrink-0"
-                >
-                  <Paperclip size={18} />
-                  <input type="file" className="hidden" onChange={handlePickFile} />
                 </label>
                 <input
                   type="text"
@@ -1465,45 +1558,242 @@ export const ChatDetailPane: React.FC<{
         </div>
       </footer>
 
-      {/* Image Lightbox / Fullscreen Viewer */}
-      {lightboxImg && (
+      {/* Full-Screen Black Photo Viewer (Desktop & Mobile Responsive) */}
+      {lightboxMsg && (
         <div
-          onClick={() => setLightboxImg(null)}
-          className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex flex-col items-center justify-center p-4 animate-liquid-fade"
+          onClick={() => setLightboxMsg(null)}
+          className="fixed inset-0 z-50 bg-black flex flex-col select-none animate-liquid-fade"
         >
-          <div className="absolute top-4 right-4 flex items-center gap-3 z-10">
-            <a
-              href={
-                lightboxImg.startsWith('http') || lightboxImg.startsWith('data:')
-                  ? lightboxImg
-                  : `data:image/jpeg;base64,${lightboxImg}`
-              }
-              download={`connectro_photo_${Date.now()}.jpg`}
-              onClick={(e) => e.stopPropagation()}
-              className="px-4 py-2 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] text-white text-xs font-bold shadow-lg flex items-center gap-2 cursor-pointer transition"
-            >
-              <span>Download / Save</span>
-            </a>
+          {/* Top Viewer Bar */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3 bg-black/85 border-b border-white/10 text-white"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <AvatarView
+                avatarData={
+                  lightboxMsg.senderId === currentUser.uid
+                    ? currentUser.avatarData
+                    : usersCache[lightboxMsg.senderId]?.avatarData || peerUser?.avatarData || ''
+                }
+                displayName={
+                  lightboxMsg.senderId === currentUser.uid
+                    ? currentUser.displayName
+                    : lightboxMsg.senderName || headerTitle || 'Photo'
+                }
+                size="sm"
+              />
+              <div className="min-w-0">
+                <div className="text-sm font-bold truncate">
+                  {lightboxMsg.senderId === currentUser.uid
+                    ? 'You'
+                    : lightboxMsg.senderName || headerTitle || 'Photo'}
+                </div>
+                <div className="text-[11px] text-white/65">
+                  {formatTimestamp(lightboxMsg.createdAt)}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setLightboxZoom((z) => (z > 1 ? 1 : 2))}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition"
+                title={lightboxZoom > 1 ? 'Reset zoom' : 'Zoom in'}
+                aria-label="Toggle zoom"
+              >
+                {lightboxZoom > 1 ? <ZoomOut size={17} /> : <ZoomIn size={17} />}
+              </button>
+
+              <button
+                type="button"
+                disabled={downloadingPhoto}
+                onClick={() => downloadImageMsg(lightboxMsg)}
+                className="px-3.5 sm:px-4 h-9 rounded-full bg-[#1E6FFF] hover:bg-[#1558D6] disabled:opacity-60 text-white text-xs font-bold shadow-lg flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Download size={15} />
+                <span>{downloadingPhoto ? 'Saving...' : 'Download / Save'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = lightboxMsg;
+                  setLightboxMsg(null);
+                  setForwardTarget(target);
+                }}
+                className="hidden sm:flex px-3 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold items-center gap-1.5 cursor-pointer transition"
+                title="Forward photo"
+              >
+                <Forward size={15} />
+                <span>Forward</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = lightboxMsg;
+                  setLightboxMsg(null);
+                  setReplyTo(target);
+                }}
+                className="hidden sm:flex px-3 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold items-center gap-1.5 cursor-pointer transition"
+                title="Reply to photo"
+              >
+                <Reply size={15} />
+                <span>Reply</span>
+              </button>
+
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setLightboxMenuOpen((v) => !v)}
+                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer transition"
+                  title="More options"
+                  aria-label="Photo options"
+                >
+                  <MoreVertical size={17} />
+                </button>
+
+                {lightboxMenuOpen && (
+                  <div className="absolute right-0 top-11 w-48 rounded-2xl bg-slate-900/95 border border-white/15 text-white shadow-2xl py-1.5 z-50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLightboxMenuOpen(false);
+                        downloadImageMsg(lightboxMsg);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Download size={15} />
+                      <span>Save / Download</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = lightboxMsg;
+                        setLightboxMenuOpen(false);
+                        setLightboxMsg(null);
+                        setForwardTarget(target);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Forward size={15} />
+                      <span>Forward</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = lightboxMsg;
+                        setLightboxMenuOpen(false);
+                        setLightboxMsg(null);
+                        setReplyTo(target);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold hover:bg-white/10 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Reply size={15} />
+                      <span>Reply</span>
+                    </button>
+                    {lightboxMsg.senderId === currentUser.uid && !lightboxMsg.deleted && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId = lightboxMsg.id;
+                          setLightboxMenuOpen(false);
+                          setLightboxMsg(null);
+                          deleteMessage(chatId, targetId);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs font-semibold text-red-400 hover:bg-red-500/15 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Trash2 size={15} />
+                        <span>Delete for everyone</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = lightboxMsg.id;
+                        setLightboxMenuOpen(false);
+                        setLightboxMsg(null);
+                        handleDeleteForMe(targetId);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-red-400 hover:bg-red-500/15 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Trash2 size={15} />
+                      <span>Delete for me</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setLightboxMsg(null)}
+                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer transition"
+                title="Close (Esc)"
+                aria-label="Close viewer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+
+          {/* Full-page centered photo stage */}
+          <div className="flex-1 min-h-0 flex items-center justify-center overflow-auto p-2 sm:p-8">
+            <img
+              src={resolveImageSrc(lightboxMsg)}
+              alt="Full resolution photo"
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxMenuOpen(false);
+                setLightboxZoom((z) => (z > 1 ? 1 : 1.75));
+              }}
+              style={{
+                transform: `scale(${lightboxZoom})`,
+                transformOrigin: 'center center'
+              }}
+              className="max-w-full max-h-full object-contain rounded-lg shadow-2xl transition-transform duration-200 cursor-zoom-in"
+            />
+          </div>
+
+          {/* Mobile quick action footer */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="sm:hidden shrink-0 flex items-center justify-around px-4 py-3 bg-black/90 border-t border-white/10 text-white"
+          >
             <button
               type="button"
-              onClick={() => setLightboxImg(null)}
-              className="w-10 h-10 rounded-full liquid-glass-icon bg-white/20 text-white flex items-center justify-center cursor-pointer shadow-lg"
-              title="Close"
-              aria-label="Close viewer"
+              onClick={() => downloadImageMsg(lightboxMsg)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#1E6FFF] text-xs font-bold cursor-pointer"
             >
-              <X size={20} />
+              <Download size={15} />
+              <span>Save</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = lightboxMsg;
+                setLightboxMsg(null);
+                setForwardTarget(target);
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 text-xs font-semibold cursor-pointer"
+            >
+              <Forward size={15} />
+              <span>Forward</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const target = lightboxMsg;
+                setLightboxMsg(null);
+                setReplyTo(target);
+              }}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/15 text-xs font-semibold cursor-pointer"
+            >
+              <Reply size={15} />
+              <span>Reply</span>
             </button>
           </div>
-          <img
-            src={
-              lightboxImg.startsWith('http') || lightboxImg.startsWith('data:')
-                ? lightboxImg
-                : `data:image/jpeg;base64,${lightboxImg}`
-            }
-            alt="Full resolution photo"
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-full max-h-[85vh] rounded-2xl object-contain shadow-2xl"
-          />
         </div>
       )}
 
@@ -1733,21 +2023,20 @@ export const ChatDetailPane: React.FC<{
                 )}
 
                 {selectedMsgActions.type === 'IMAGE' && !selectedMsgActions.deleted && (
-                  <a
-                    href={
-                      selectedMsgActions.mediaData.startsWith('http') || selectedMsgActions.mediaData.startsWith('data:')
-                        ? selectedMsgActions.mediaData
-                        : `data:image/jpeg;base64,${selectedMsgActions.mediaData}`
-                    }
-                    download={`connectro_photo_${Date.now()}.jpg`}
-                    onClick={() => setSelectedMsgActions(null)}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedMsgActions;
+                      setSelectedMsgActions(null);
+                      downloadImageMsg(target);
+                    }}
                     className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
                   >
                     <span className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500/25 flex items-center justify-center transition">
-                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                      <Download size={17} />
                     </span>
                     <span>Save</span>
-                  </a>
+                  </button>
                 )}
               </div>
             )}

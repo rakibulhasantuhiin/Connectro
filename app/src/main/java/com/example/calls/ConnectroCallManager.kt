@@ -323,8 +323,11 @@ object ConnectroCallManager {
         if (call.callId.isBlank() || call.calleeUid != currentUserId) return
         if (CallStatus.safeValueOf(call.status) != CallStatus.RINGING) return
 
-        val createdMs = call.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-        if (System.currentTimeMillis() - createdMs > 55_000L) return
+        val createdMs = maxOf(
+            call.createdAt?.toDate()?.time ?: 0L,
+            call.updatedAt?.toDate()?.time ?: 0L
+        ).let { if (it > 0L) it else System.currentTimeMillis() }
+        if (System.currentTimeMillis() - createdMs > 75_000L) return
 
         if (cancelledCallIds.contains(call.callId)) return
         val current = _activeCall.value
@@ -336,7 +339,7 @@ object ConnectroCallManager {
         val appContext = context.applicationContext
         appContextRef = appContext
         val showBannerOnlyInApp = _isAppInForeground.value && !isDeviceLockedOrScreenOff(appContext)
-        val isVideo = call.offerSdp.contains("m=video", ignoreCase = true)
+        val isVideo = call.resolvedIsVideo()
 
         synchronized(candidateLock) {
             seenCandidateIds.clear()
@@ -370,10 +373,10 @@ object ConnectroCallManager {
             startRingtoneAndVibration(appContext)
         } else {
             acquireBriefWakeLock(appContext)
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            val fgsStarted = CallForegroundService.startIncoming(appContext)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !fgsStarted) {
                 startRingtoneAndVibration(appContext)
             }
-            CallForegroundService.startIncoming(appContext)
             openCallActivity(appContext)
         }
     }

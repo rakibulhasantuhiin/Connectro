@@ -259,8 +259,7 @@ class StoryRepository(
             if (existing.exists()) {
                 val currentType = StoryReactionType.safeValueOf(existing.getString("reactionType"))
                 if (currentType == reactionType) {
-                    ref.delete().await()
-                    return Result.success(null)
+                    return Result.success(reactionType)
                 }
                 val updates = mutableMapOf<String, Any>(
                     "reactorName" to reactor.displayName.ifBlank { "Connectro User" }.take(80),

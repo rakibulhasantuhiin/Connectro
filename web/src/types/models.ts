@@ -120,6 +120,29 @@ export interface StoryView {
   viewedAt?: Timestamp | null;
 }
 
+export type StoryReactionType = 'LOVE' | 'LIKE' | 'WOW' | 'HAHA' | 'ANGRY';
+
+export interface StoryReaction {
+  id: string;
+  storyId: string;
+  storyOwnerId: string;
+  reactorUid: string;
+  reactorName: string;
+  reactorUsername: string;
+  reactorAvatar: string;
+  reactionType: StoryReactionType;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export const STORY_REACTION_ITEMS: Array<{ type: StoryReactionType; emoji: string; label: string }> = [
+  { type: 'LOVE', emoji: '❤️', label: 'Love' },
+  { type: 'LIKE', emoji: '👍', label: 'Like' },
+  { type: 'WOW', emoji: '😮', label: 'Wow' },
+  { type: 'HAHA', emoji: '😂', label: 'Haha' },
+  { type: 'ANGRY', emoji: '😡', label: 'Angry' }
+];
+
 export interface FollowRequest {
   id: string;
   fromUid: string;

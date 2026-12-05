@@ -15,7 +15,10 @@ import {
 import {
   createStory,
   deleteStory,
+  getMyStoryReaction,
+  getStoryReactions,
   getStoryViewers,
+  reactToStory,
   recordStoryView
 } from '../services/connectroService';
 import {
@@ -28,7 +31,10 @@ import {
 import {
   type Story,
   type StoryMediaType,
+  type StoryReaction,
+  type StoryReactionType,
   type StoryView,
+  STORY_REACTION_ITEMS,
   type UserProfile,
   formatStoryTimestamp,
   formatTimestamp
@@ -560,6 +566,17 @@ export const CreateStoryStudioModal: React.FC<{
   );
 };
 
+interface FloatingWebReaction {
+  id: string;
+  emoji: string;
+  leftPct: number;
+  driftPx: number;
+  tiltDeg: number;
+  durationSec: number;
+  delayMs: number;
+  sizePx: number;
+}
+
 export const StoryViewerModal: React.FC<{
   stories: Story[];
   currentUser: UserProfile;
@@ -568,18 +585,37 @@ export const StoryViewerModal: React.FC<{
   const [index, setIndex] = useState(0);
   const [progressPct, setProgressPct] = useState(0);
   const [holdingPause, setHoldingPause] = useState(false);
-  const [viewers, setViewers] = useState<StoryView[] | null>(null);
+  const [showActivityModal, setShowActivityModal] = useState(false);
+  const [activityTab, setActivityTab] = useState<'REACTIONS' | 'VIEWERS'>('REACTIONS');
+  const [viewers, setViewers] = useState<StoryView[]>([]);
+  const [storyReactions, setStoryReactions] = useState<StoryReaction[]>([]);
+  const [myReaction, setMyReaction] = useState<StoryReactionType | null>(null);
+  const [floatingReactions, setFloatingReactions] = useState<FloatingWebReaction[]>([]);
   const story = stories[index];
   const elapsedRef = useRef(0);
 
   useEffect(() => {
     if (!story) return;
     recordStoryView(story, currentUser);
+    if (story.userId === currentUser.uid) {
+      Promise.all([getStoryReactions(story.id), getStoryViewers(story.id)])
+        .then(([reacs, views]) => {
+          setStoryReactions(reacs);
+          setViewers(views);
+        })
+        .catch(() => {});
+    } else {
+      setMyReaction(null);
+      getMyStoryReaction(story.id)
+        .then((res) => setMyReaction(res))
+        .catch(() => {});
+    }
   }, [story, currentUser]);
 
   useEffect(() => {
     elapsedRef.current = 0;
     setProgressPct(0);
+    setFloatingReactions([]);
   }, [story?.id]);
 
   useEffect(() => {
@@ -591,7 +627,7 @@ export const StoryViewerModal: React.FC<{
     const tick = (now: number) => {
       const dt = Math.min(100, Math.max(0, now - lastTs));
       lastTs = now;
-      if (!viewers && !holdingPause) {
+      if (!showActivityModal && !holdingPause) {
         elapsedRef.current += dt;
         const pct = Math.min(100, (elapsedRef.current / totalMs) * 100);
         setProgressPct(pct);
@@ -606,14 +642,40 @@ export const StoryViewerModal: React.FC<{
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [index, stories.length, story, viewers, holdingPause, onClose]);
+  }, [index, stories.length, story, showActivityModal, holdingPause, onClose]);
+
+  const spawnFloatingEmojiBurst = (emoji: string, slotIdx: number) => {
+    const baseLeft = 22 + ((slotIdx + 0.5) / STORY_REACTION_ITEMS.length) * 56;
+    const spawned: FloatingWebReaction[] = [0, 1, 2, 3].map((idx) => ({
+      id: `fr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${idx}`,
+      emoji,
+      leftPct: Math.max(10, Math.min(90, baseLeft + (Math.random() * 10 - 5))),
+      driftPx: Math.round(Math.random() * 44 - 22),
+      tiltDeg: Math.round(Math.random() * 24 - 12),
+      durationSec: 1.2 + Math.random() * 0.45,
+      delayMs: idx * 75,
+      sizePx: idx === 0 ? 30 : Math.round(21 + Math.random() * 10)
+    }));
+    setFloatingReactions((prev) => [...prev.slice(-28), ...spawned]);
+    spawned.forEach((item) => {
+      window.setTimeout(() => {
+        setFloatingReactions((prev) => prev.filter((p) => p.id !== item.id));
+      }, Math.round(item.durationSec * 1000) + item.delayMs + 150);
+    });
+  };
+
+  const handleTapReaction = (reactionType: StoryReactionType, emoji: string, slotIdx: number) => {
+    setMyReaction(reactionType);
+    spawnFloatingEmojiBurst(emoji, slotIdx);
+    reactToStory(story, currentUser, reactionType).catch(() => {});
+  };
 
   if (!story) return null;
   const isMine = story.userId === currentUser.uid;
 
   return (
     <div className="fixed inset-0 z-50 bg-black text-white flex flex-col">
-      {/* Clean Top Bar ABOVE the story media frame (no name overlay over photo) */}
+      {/* Clean Top Bar ABOVE the story media frame */}
       <div className="p-3 space-y-2.5 bg-black z-10 shrink-0">
         <div className="flex gap-1">
           {stories.map((s, idx) => (
@@ -631,8 +693,13 @@ export const StoryViewerModal: React.FC<{
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <AvatarView avatarData={story.authorAvatar} displayName={story.authorName} size="sm" />
-            <div className="text-xs font-medium text-white/85">
-              {formatStoryTimestamp(story.createdAt)}
+            <div>
+              <div className="text-xs font-semibold flex items-center gap-1">
+                <NameWithBadge name={story.authorName} verified={story.authorVerified} />
+              </div>
+              <div className="text-[11px] font-medium text-white/75">
+                {formatStoryTimestamp(story.createdAt)}
+              </div>
             </div>
           </div>
 
@@ -642,13 +709,21 @@ export const StoryViewerModal: React.FC<{
                 <button
                   type="button"
                   onClick={async () => {
-                    const list = await getStoryViewers(story.id);
-                    setViewers(list);
+                    setActivityTab(storyReactions.length > 0 ? 'REACTIONS' : 'VIEWERS');
+                    setShowActivityModal(true);
+                    const [reacs, views] = await Promise.all([
+                      getStoryReactions(story.id),
+                      getStoryViewers(story.id)
+                    ]);
+                    setStoryReactions(reacs);
+                    setViewers(views);
                   }}
-                  className="px-3 py-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                  className="px-3 py-1.5 rounded-full bg-white/15 backdrop-blur-md border border-white/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition hover:bg-white/25"
                 >
                   <Eye size={14} />
-                  <span>Viewers</span>
+                  <span>
+                    {viewers.length} • {storyReactions.length} Reactions
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -656,7 +731,7 @@ export const StoryViewerModal: React.FC<{
                     await deleteStory(story.id);
                     onClose();
                   }}
-                  className="w-9 h-9 rounded-full bg-red-500/25 backdrop-blur-md border border-red-400/35 text-red-300 flex items-center justify-center cursor-pointer transition"
+                  className="w-9 h-9 rounded-full bg-red-500/25 backdrop-blur-md border border-red-400/35 text-red-300 flex items-center justify-center cursor-pointer transition hover:bg-red-500/40"
                 >
                   <Trash2 size={16} />
                 </button>
@@ -665,7 +740,7 @@ export const StoryViewerModal: React.FC<{
             <button
               type="button"
               onClick={onClose}
-              className="w-9 h-9 rounded-full bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center cursor-pointer transition"
+              className="w-9 h-9 rounded-full bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center cursor-pointer transition hover:bg-white/25"
             >
               <X size={18} />
             </button>
@@ -697,7 +772,7 @@ export const StoryViewerModal: React.FC<{
           <button
             type="button"
             onClick={() => setIndex((i) => i - 1)}
-            className="absolute left-3 w-10 h-10 rounded-full bg-black/45 flex items-center justify-center cursor-pointer"
+            className="absolute left-3 w-10 h-10 rounded-full bg-black/45 flex items-center justify-center cursor-pointer z-20"
           >
             <ChevronLeft size={22} />
           </button>
@@ -706,39 +781,155 @@ export const StoryViewerModal: React.FC<{
           <button
             type="button"
             onClick={() => setIndex((i) => i + 1)}
-            className="absolute right-3 w-10 h-10 rounded-full bg-black/45 flex items-center justify-center cursor-pointer"
+            className="absolute right-3 w-10 h-10 rounded-full bg-black/45 flex items-center justify-center cursor-pointer z-20"
           >
             <ChevronRight size={22} />
           </button>
         )}
+
+        {/* Facebook-style floating upward emoji particles */}
+        <div className="pointer-events-none absolute inset-0 overflow-hidden z-30">
+          {floatingReactions.map((item) => (
+            <span
+              key={item.id}
+              className="absolute bottom-20 animate-story-reaction select-none drop-shadow-lg"
+              style={
+                {
+                  left: `${item.leftPct}%`,
+                  fontSize: `${item.sizePx}px`,
+                  animationDelay: `${item.delayMs}ms`,
+                  '--drift-x': `${item.driftPx}px`,
+                  '--tilt-deg': `${item.tiltDeg}deg`,
+                  '--float-dur': `${item.durationSec}s`
+                } as React.CSSProperties
+              }
+            >
+              {item.emoji}
+            </span>
+          ))}
+        </div>
+
+        {/* Bottom Caption + Compact Facebook-style Liquid Glass Reaction Bar */}
+        <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-4 pt-6 pb-4 flex flex-col items-center gap-3">
+          {story.caption && <div className="text-center text-sm text-white/95 max-w-lg">{story.caption}</div>}
+
+          {!isMine && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/12 backdrop-blur-xl border border-white/25 shadow-xl"
+            >
+              {STORY_REACTION_ITEMS.map((item, idx) => {
+                const selected = myReaction === item.type;
+                return (
+                  <button
+                    key={item.type}
+                    type="button"
+                    aria-label={`React ${item.label}`}
+                    title={item.label}
+                    onClick={() => handleTapReaction(item.type, item.emoji, idx)}
+                    className={`w-9 h-9 rounded-full flex items-center justify-center text-lg cursor-pointer transition-transform duration-150 active:scale-90 hover:scale-125 ${
+                      selected
+                        ? 'bg-gradient-to-tr from-[#1E6FFF]/75 to-[#00C2A8]/70 ring-2 ring-[#38BDF8] scale-115 shadow-md'
+                        : 'bg-white/15 hover:bg-white/25'
+                    }`}
+                  >
+                    <span>{item.emoji}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
-      {story.caption && (
-        <div className="p-4 text-center bg-gradient-to-t from-black/85 to-transparent text-sm">
-          {story.caption}
-        </div>
-      )}
-
-      {viewers && (
+      {showActivityModal && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#121A2B] border border-white/15 rounded-3xl p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h4 className="font-bold">Story Viewers ({viewers.length})</h4>
-              <button type="button" onClick={() => setViewers(null)} className="cursor-pointer">
+              <h4 className="font-bold">Story Activity</h4>
+              <button type="button" onClick={() => setShowActivityModal(false)} className="cursor-pointer">
                 <X size={18} />
               </button>
             </div>
-            {viewers.length === 0 ? (
-              <p className="text-xs text-white/60">No views yet.</p>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActivityTab('REACTIONS')}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                  activityTab === 'REACTIONS'
+                    ? 'bg-[#1E6FFF] text-white'
+                    : 'bg-white/10 text-white/75 hover:bg-white/15'
+                }`}
+              >
+                Reactions ({storyReactions.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setActivityTab('VIEWERS')}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                  activityTab === 'VIEWERS'
+                    ? 'bg-[#1E6FFF] text-white'
+                    : 'bg-white/10 text-white/75 hover:bg-white/15'
+                }`}
+              >
+                Viewers ({viewers.length})
+              </button>
+            </div>
+
+            {activityTab === 'REACTIONS' ? (
+              <>
+                {storyReactions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {STORY_REACTION_ITEMS.map((item) => {
+                      const cnt = storyReactions.filter((r) => r.reactionType === item.type).length;
+                      if (cnt === 0) return null;
+                      return (
+                        <span
+                          key={item.type}
+                          className="px-2.5 py-1 rounded-full bg-[#1E6FFF]/25 border border-[#38BDF8]/35 text-xs font-bold"
+                        >
+                          {item.emoji} {cnt}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                {storyReactions.length === 0 ? (
+                  <p className="text-xs text-white/60 py-2">No reactions yet.</p>
+                ) : (
+                  <div className="max-h-60 overflow-y-auto space-y-2">
+                    {storyReactions.map((r) => {
+                      const emoji =
+                        STORY_REACTION_ITEMS.find((it) => it.type === r.reactionType)?.emoji || '❤️';
+                      return (
+                        <div key={r.id} className="flex items-center gap-2.5 p-2 rounded-xl bg-white/5">
+                          <AvatarView avatarData={r.reactorAvatar} displayName={r.reactorName} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold truncate">{r.reactorName}</div>
+                            <div className="text-[11px] text-white/60 truncate">@{r.reactorUsername}</div>
+                          </div>
+                          <span className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center text-base">
+                            {emoji}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            ) : viewers.length === 0 ? (
+              <p className="text-xs text-white/60 py-2">No views yet.</p>
             ) : (
               <div className="max-h-60 overflow-y-auto space-y-2">
                 {viewers.map((v) => (
                   <div key={v.id} className="flex items-center gap-2.5 p-2 rounded-xl bg-white/5">
                     <AvatarView avatarData={v.viewerAvatar} displayName={v.viewerName} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold">{v.viewerName}</div>
-                      <div className="text-[11px] text-white/60">@{v.viewerUsername}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold truncate">{v.viewerName}</div>
+                      <div className="text-[11px] text-white/60 truncate">@{v.viewerUsername}</div>
                     </div>
+                    <span className="text-[11px] text-white/50">{formatTimestamp(v.viewedAt)}</span>
                   </div>
                 ))}
               </div>

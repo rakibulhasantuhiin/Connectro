@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -11,8 +12,11 @@ import android.graphics.Typeface
 import android.media.ExifInterface
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.Layout
 import android.text.StaticLayout
@@ -36,6 +40,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class EncodedMedia(
     val dataUriOrBase64: String,
@@ -485,6 +491,130 @@ object MediaUtils {
         } catch (e: Exception) {
             Log.e(TAG, "Failed writing temp file", e)
             null
+        }
+    }
+
+    suspend fun resolveMediaBytes(
+        mediaData: String,
+        fallbackMimeType: String = "application/octet-stream"
+    ): Result<Pair<ByteArray, String>> = withContext(Dispatchers.IO) {
+        try {
+            if (mediaData.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("Media data is empty."))
+            }
+            if (mediaData.startsWith("http://") || mediaData.startsWith("https://")) {
+                val conn = (URL(mediaData).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    instanceFollowRedirects = true
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    return@withContext Result.failure(IllegalStateException("Download failed (HTTP $code)"))
+                }
+                val contentType = conn.contentType?.substringBefore(';')?.trim()
+                    ?.takeIf { it.isNotBlank() } ?: fallbackMimeType
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (bytes.isEmpty()) {
+                    return@withContext Result.failure(IllegalStateException("Downloaded file is empty."))
+                }
+                return@withContext Result.success(bytes to contentType)
+            }
+
+            val mime = if (mediaData.startsWith("data:")) {
+                mediaData.substringAfter("data:").substringBefore(';').substringBefore(',').trim()
+                    .takeIf { it.contains('/') } ?: fallbackMimeType
+            } else {
+                fallbackMimeType
+            }
+            val rawB64 = mediaData.substringAfter("base64,", mediaData)
+            val bytes = Base64.decode(rawB64, Base64.DEFAULT)
+            if (bytes.isEmpty()) {
+                return@withContext Result.failure(IllegalStateException("Decoded media is empty."))
+            }
+            Result.success(bytes to mime)
+        } catch (e: Exception) {
+            Log.e(TAG, "resolveMediaBytes failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveImageToGallery(
+        context: Context,
+        mediaData: String,
+        preferredFileName: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val resolved = resolveMediaBytes(mediaData, fallbackMimeType = "image/jpeg")
+            val (bytes, detectedMime) = resolved.getOrElse { return@withContext Result.failure(it) }
+
+            val mimeType = when {
+                detectedMime.equals("image/png", ignoreCase = true) ||
+                    mediaData.contains("image/png", ignoreCase = true) ||
+                    mediaData.lowercase().contains(".png") -> "image/png"
+                detectedMime.equals("image/webp", ignoreCase = true) ||
+                    mediaData.contains("image/webp", ignoreCase = true) ||
+                    mediaData.lowercase().contains(".webp") -> "image/webp"
+                else -> "image/jpeg"
+            }
+            val ext = when (mimeType) {
+                "image/png" -> ".png"
+                "image/webp" -> ".webp"
+                else -> ".jpg"
+            }
+            val cleanBase = preferredFileName
+                .substringBeforeLast('.')
+                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                .takeIf { it.isNotBlank() } ?: "Connectro_${System.currentTimeMillis()}"
+            val fileName = "$cleanBase$ext"
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Connectro")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return@withContext Result.failure(IllegalStateException("Could not create MediaStore entry."))
+                try {
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("Unable to open gallery output stream.")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {}
+                    return@withContext Result.failure(e)
+                }
+                Result.success(fileName)
+            } else {
+                @Suppress("DEPRECATION")
+                val picturesDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "Connectro"
+                )
+                val targetDir = if (picturesDir.exists() || picturesDir.mkdirs()) {
+                    picturesDir
+                } else {
+                    File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "Connectro").apply { mkdirs() }
+                }
+                val outFile = File(targetDir, fileName)
+                FileOutputStream(outFile).use { it.write(bytes) }
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(outFile.absolutePath),
+                    arrayOf(mimeType),
+                    null
+                )
+                Result.success(fileName)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "saveImageToGallery failed", e)
+            Result.failure(e)
         }
     }
 }

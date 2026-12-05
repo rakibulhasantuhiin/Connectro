@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import com.example.notifications.ConnectroLiveSyncManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -642,7 +643,14 @@ fun ProfileSetupScreen(
     }
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { _ -> }
+    ) { granted ->
+        if (granted) {
+            val targetUid = existingProfile?.uid ?: firebaseUser?.uid.orEmpty()
+            if (targetUid.isNotBlank()) {
+                ConnectroLiveSyncManager.refreshContactWatchers(context, targetUid)
+            }
+        }
+    }
     var avatarData by rememberSaveable(existingProfile?.uid) {
         mutableStateOf(
             existingProfile?.avatarData?.ifBlank { firebaseUser?.photoUrl?.toString() ?: "" }
@@ -991,6 +999,11 @@ fun ProfileSetupScreen(
                         ) == PackageManager.PERMISSION_GRANTED
                         if (!hasContactsPerm) {
                             contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+                        } else {
+                            val targetUid = existingProfile?.uid ?: firebaseUser?.uid.orEmpty()
+                            if (targetUid.isNotBlank()) {
+                                ConnectroLiveSyncManager.refreshContactWatchers(context, targetUid)
+                            }
                         }
                     }
                     sessionViewModel.saveProfile(

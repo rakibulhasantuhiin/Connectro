@@ -1,15 +1,19 @@
 package com.example.notifications
 
+import android.Manifest
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import com.example.BuildConfig
 import com.example.calls.ConnectroCallManager
+import com.example.data.ContactSyncStore
 import com.example.data.FirestoreProvider
 import com.example.data.UserRepository
 import com.example.model.AppNotification
@@ -52,6 +56,7 @@ object ConnectroLiveSyncManager {
     private var notificationsListener: ListenerRegistration? = null
     private var releaseListener: ListenerRegistration? = null
     private var callsListener: ListenerRegistration? = null
+    private val contactWatchListeners = mutableListOf<ListenerRegistration>()
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val profileCache = ConcurrentHashMap<String, UserProfile>()
@@ -59,6 +64,9 @@ object ConnectroLiveSyncManager {
 
     private val _availableUpdate = MutableStateFlow<AppReleaseInfo?>(null)
     val availableUpdate: StateFlow<AppReleaseInfo?> = _availableUpdate.asStateFlow()
+
+    private val _phoneContactsRefreshSignal = MutableStateFlow(0L)
+    val phoneContactsRefreshSignal: StateFlow<Long> = _phoneContactsRefreshSignal.asStateFlow()
 
     @Synchronized
     fun start(context: Context, uid: String) {
@@ -182,10 +190,15 @@ object ConnectroLiveSyncManager {
             }
         callsListener = db.collection("calls")
             .whereArrayContains("memberUids", uid)
-            .limit(30)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) return@addSnapshotListener
                 val calls = snap.toObjects(VoiceCall::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending {
+                        maxOf(
+                            it.createdAt?.toDate()?.time ?: 0L,
+                            it.updatedAt?.toDate()?.time ?: 0L
+                        )
+                    }
                 for (call in calls) {
                     ConnectroCallManager.onCallSnapshotUpdated(appContext, call, uid)
                     if (call.calleeUid == uid && CallStatus.safeValueOf(call.status) == CallStatus.RINGING) {
@@ -194,6 +207,60 @@ object ConnectroLiveSyncManager {
                     }
                 }
             }
+
+        refreshContactWatchers(appContext, uid)
+    }
+
+    fun refreshContactWatchers(context: Context, uid: String) {
+        if (uid.isBlank()) return
+        val appContext = context.applicationContext
+        val hasContactsPerm = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasContactsPerm) return
+
+        scope.launch {
+            val db = FirestoreProvider.getInstance(appContext)
+            val userRepo = UserRepository(db)
+            val store = ContactSyncStore(appContext, uid)
+            val extracted = try {
+                userRepo.extractPhoneHashesFromDevice(appContext)
+            } catch (_: Exception) {
+                store.getSavedHashes()
+            }
+            if (extracted.isEmpty() || currentUid != uid) return@launch
+
+            val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(contactWatchListeners) {
+                contactWatchListeners.forEach { it.remove() }
+                contactWatchListeners.clear()
+                extracted.chunked(30).take(10).forEach { chunk ->
+                    val reg = db.collection("users")
+                        .whereEqualTo("discoverable", true)
+                        .whereIn("phoneHash", chunk)
+                        .addSnapshotListener { snap, err ->
+                            if (err != null || snap == null) return@addSnapshotListener
+                            val matched = snap.toObjects(
+                                UserProfile::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            ).filter { it.uid != uid && !it.banned && extracted.contains(it.phoneHash) }
+                            val newlyJoined = store.markSeededAndGetNewMatches(matched)
+                            if (matched.isNotEmpty() || newlyJoined.isNotEmpty()) {
+                                _phoneContactsRefreshSignal.value = System.currentTimeMillis()
+                            }
+                            for (contact in newlyJoined) {
+                                val eventKey = "contact_joined_${contact.uid}"
+                                if (markKeyIfNew(prefs, eventKey)) {
+                                    acquireSyncWakeLock(appContext)
+                                    ConnectroNotificationManager.showContactJoinedNotification(appContext, contact)
+                                }
+                            }
+                        }
+                    contactWatchListeners.add(reg)
+                }
+            }
+        }
     }
 
     @Synchronized
@@ -207,6 +274,10 @@ object ConnectroLiveSyncManager {
         releaseListener = null
         callsListener?.remove()
         callsListener = null
+        synchronized(contactWatchListeners) {
+            contactWatchListeners.forEach { it.remove() }
+            contactWatchListeners.clear()
+        }
         currentUid = null
         _availableUpdate.value = null
         profileCache.clear()

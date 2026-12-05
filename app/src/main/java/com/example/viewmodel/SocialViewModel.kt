@@ -1,6 +1,9 @@
 package com.example.viewmodel
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
@@ -17,6 +20,7 @@ import com.example.model.StoryView
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.VerificationRequest
+import com.example.notifications.ConnectroLiveSyncManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -101,6 +105,22 @@ class SocialViewModel(
         if (!isFresh) {
             refreshDiscoverableUsers(force = false)
         }
+        if (appContext != null) {
+            val appCtx = appContext.applicationContext
+            viewModelScope.launch {
+                ConnectroLiveSyncManager.phoneContactsRefreshSignal.collect { signal ->
+                    if (signal > 0L) {
+                        val hasPerm = ContextCompat.checkSelfPermission(
+                            appCtx,
+                            Manifest.permission.READ_CONTACTS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasPerm) {
+                            syncPhoneContacts(appCtx)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun syncPhoneContacts(context: android.content.Context) {
@@ -111,6 +131,7 @@ class SocialViewModel(
                 .onSuccess { list ->
                     _phoneContacts.value = list
                     _phoneContactsSyncedOnce.value = true
+                    ConnectroLiveSyncManager.refreshContactWatchers(context, currentUserId)
                 }
                 .onFailure { err ->
                     _phoneContactsError.value = err.message ?: "Unable to sync phone contacts"
@@ -313,7 +334,7 @@ class SocialViewModel(
         onComplete: (StoryReactionType?) -> Unit = {}
     ) {
         val previous = _myStoryReaction.value
-        _myStoryReaction.value = if (previous == reactionType) null else reactionType
+        _myStoryReaction.value = reactionType
         viewModelScope.launch {
             storyRepo.reactToStory(story, reactor, reactionType)
                 .onSuccess { resultType ->

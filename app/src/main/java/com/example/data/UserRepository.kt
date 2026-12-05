@@ -1026,45 +1026,59 @@ class UserRepository(
                 emit(null)
             }
 
-    suspend fun getRegisteredContactsByPhone(context: Context): Result<List<UserProfile>> {
+    fun extractPhoneHashesFromDevice(context: Context): Set<String> {
         val phoneHashes = mutableSetOf<String>()
-        try {
-            val cr = context.contentResolver
-            val cursor = cr.query(
-                android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
-                null, null, null
-            )
-            cursor?.use {
-                val numIdx = it.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
-                while (it.moveToNext()) {
-                    if (numIdx >= 0) {
-                        val raw = it.getString(numIdx).orEmpty()
-                        val cleaned = raw.replace(Regex("[^0-9+]"), "").trim()
-                        if (cleaned.length >= 5) {
-                            hashPhoneNumber(cleaned).takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
-                            val digits = cleaned.filter { ch -> ch.isDigit() }
-                            if (digits.length >= 10) {
-                                val last10 = digits.takeLast(10)
-                                hashPhoneNumber(last10).takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
-                                hashPhoneNumber("0$last10").takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
-                                hashPhoneNumber("+880$last10").takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
-                            }
+        val cr = context.contentResolver
+        val cursor = cr.query(
+            android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+            null, null, null
+        )
+        cursor?.use {
+            val numIdx = it.getColumnIndex(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (it.moveToNext()) {
+                if (numIdx >= 0) {
+                    val raw = it.getString(numIdx).orEmpty()
+                    val cleaned = raw.replace(Regex("[^0-9+]"), "").trim()
+                    if (cleaned.length >= 5) {
+                        hashPhoneNumber(cleaned).takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                        val digits = cleaned.filter { ch -> ch.isDigit() }
+                        if (digits.length >= 10) {
+                            val last10 = digits.takeLast(10)
+                            hashPhoneNumber(last10).takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                            hashPhoneNumber("0$last10").takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
+                            hashPhoneNumber("+880$last10").takeIf { h -> h.isNotBlank() }?.let { h -> phoneHashes.add(h) }
                         }
                     }
                 }
             }
+        }
+        val uid = auth.currentUser?.uid.orEmpty()
+        if (uid.isNotBlank() && phoneHashes.isNotEmpty()) {
+            ContactSyncStore(context, uid).saveExtractedHashes(phoneHashes)
+        }
+        return phoneHashes
+    }
+
+    suspend fun getRegisteredContactsByPhone(context: Context): Result<List<UserProfile>> {
+        val phoneHashes = try {
+            extractPhoneHashesFromDevice(context)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return Result.failure(e)
         }
 
-        if (phoneHashes.isEmpty()) return Result.success(emptyList())
+        val currentUid = auth.currentUser?.uid.orEmpty()
+        if (phoneHashes.isEmpty()) {
+            if (currentUid.isNotBlank()) {
+                ContactSyncStore(context, currentUid).markSeededAndGetNewMatches(emptyList())
+            }
+            return Result.success(emptyList())
+        }
 
         return try {
             val matched = mutableListOf<UserProfile>()
-            val currentUid = auth.currentUser?.uid.orEmpty()
             val chunks = phoneHashes.chunked(30)
             for (chunk in chunks) {
                 val snap = db.collection("users")
@@ -1076,7 +1090,11 @@ class UserRepository(
                     .filter { it.uid != currentUid && !it.banned }
                 matched.addAll(users)
             }
-            Result.success(matched.distinctBy { it.uid }.sortedBy { it.displayNameLower })
+            val deduped = matched.distinctBy { it.uid }.sortedBy { it.displayNameLower }
+            if (currentUid.isNotBlank()) {
+                ContactSyncStore(context, currentUid).markSeededAndGetNewMatches(deduped)
+            }
+            Result.success(deduped)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

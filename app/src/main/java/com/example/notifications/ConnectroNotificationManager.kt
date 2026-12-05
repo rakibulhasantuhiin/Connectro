@@ -27,6 +27,7 @@ import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.AppReleaseInfo
+import com.example.model.UserProfile
 import java.util.concurrent.ConcurrentHashMap
 
 object ConnectroNotificationManager {
@@ -397,6 +398,48 @@ object ConnectroNotificationManager {
         )
 
         val avatarBmp = decodeCircularAvatar(actorAvatarBase64, actorName)
+        val builder = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+
+        if (avatarBmp != null) {
+            builder.setLargeIcon(avatarBmp)
+        }
+
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
+        } catch (_: SecurityException) {}
+    }
+
+    fun showContactJoinedNotification(context: Context, contact: UserProfile) {
+        if (!hasNotificationPermission(context) || contact.uid.isBlank()) return
+        ensureChannels(context)
+
+        val notifId = 60_000 + (contact.uid.hashCode() and 0x7FFF)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_OPEN_TAB, "contacts")
+            putExtra(EXTRA_OPEN_USER_UID, contact.uid)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val name = contact.displayName.ifBlank { "@${contact.username}" }.ifBlank { "Your contact" }
+        val title = "$name joined Connectro"
+        val body = "From your phone contacts — tap to view and add in People."
+        val avatarBmp = decodeCircularAvatar(contact.avatarData, name)
+
         val builder = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(title)
