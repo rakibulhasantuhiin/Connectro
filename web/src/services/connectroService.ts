@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   documentId,
   getDoc,
@@ -1217,6 +1218,21 @@ export async function deleteMessage(chatId: string, messageId: string): Promise<
     deleted: true,
     text: 'Message deleted',
     mediaData: '',
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function toggleMessageReaction(
+  chatId: string,
+  messageId: string,
+  currentReactions: Record<string, string> | undefined,
+  emoji: string
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !emoji) return;
+  const existing = currentReactions?.[uid];
+  await updateDoc(doc(db, 'chats', chatId, 'messages', messageId), {
+    [`reactions.${uid}`]: existing === emoji ? deleteField() : emoji,
     updatedAt: serverTimestamp()
   });
 }

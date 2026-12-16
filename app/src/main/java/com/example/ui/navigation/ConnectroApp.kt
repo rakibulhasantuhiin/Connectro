@@ -724,32 +724,28 @@ private fun ConnectroMainNavHost(
                         navController = navController,
                         startDestination = ConnectroRoutes.CHATS,
                         enterTransition = {
-                            fadeIn(animationSpec = tween(260, easing = liquidEase)) +
-                                slideInHorizontally(animationSpec = tween(280, easing = liquidEase)) { it / 5 } +
-                                scaleIn(initialScale = 0.96f, animationSpec = tween(280, easing = liquidEase))
+                            fadeIn(animationSpec = tween(140, easing = liquidEase)) +
+                                slideInHorizontally(animationSpec = tween(160, easing = liquidEase)) { it / 10 }
                         },
                         exitTransition = {
-                            fadeOut(animationSpec = tween(200, easing = liquidEase)) +
-                                slideOutHorizontally(animationSpec = tween(240, easing = liquidEase)) { -it / 12 } +
-                                scaleOut(targetScale = 0.97f, animationSpec = tween(240, easing = liquidEase))
+                            fadeOut(animationSpec = tween(120, easing = liquidEase)) +
+                                slideOutHorizontally(animationSpec = tween(140, easing = liquidEase)) { -it / 14 }
                         },
                         popEnterTransition = {
-                            fadeIn(animationSpec = tween(240, easing = liquidEase)) +
-                                slideInHorizontally(animationSpec = tween(260, easing = liquidEase)) { -it / 10 } +
-                                scaleIn(initialScale = 0.97f, animationSpec = tween(260, easing = liquidEase))
+                            fadeIn(animationSpec = tween(140, easing = liquidEase)) +
+                                slideInHorizontally(animationSpec = tween(150, easing = liquidEase)) { -it / 12 }
                         },
                         popExitTransition = {
-                            fadeOut(animationSpec = tween(220, easing = liquidEase)) +
-                                slideOutHorizontally(animationSpec = tween(260, easing = liquidEase)) { it / 4 } +
-                                scaleOut(targetScale = 0.95f, animationSpec = tween(240, easing = liquidEase))
+                            fadeOut(animationSpec = tween(120, easing = liquidEase)) +
+                                slideOutHorizontally(animationSpec = tween(150, easing = liquidEase)) { it / 8 }
                         }
                     ) {
                         composable(
                             route = ConnectroRoutes.CHATS,
-                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
                         ) {
                             HomeChatListScreen(
                                 currentUser = currentUser,
@@ -791,10 +787,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.CONTACTS,
-                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
                         ) {
                             ContactsSearchScreen(
                                 currentUser = currentUser,
@@ -811,10 +807,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.NOTIFICATIONS,
-                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
                         ) {
                             NotificationsScreen(
                                 sessionViewModel = sessionViewModel,
@@ -834,10 +830,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.MY_PROFILE,
-                            enterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(220, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(180, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
                         ) {
                             UserProfileScreen(
                                 targetUid = currentUser.uid,

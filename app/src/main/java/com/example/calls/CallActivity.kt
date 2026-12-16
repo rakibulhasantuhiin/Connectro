@@ -449,11 +449,14 @@ private fun WebRtcVideoSurface(
 private class WebRtcTextureView(
     context: Context,
     private val eglContext: EglBase.Context?,
-    private var isMirrored: Boolean
+    private var isMirrored: Boolean,
+    private var onFirstFrameRendered: (() -> Unit)? = null
 ) : TextureView(context), TextureView.SurfaceTextureListener, VideoSink {
 
     private val eglRenderer = EglRenderer("WebRtcTextureView")
     private var isInitialized = false
+    @Volatile
+    private var hasReportedFirstFrame = false
 
     init {
         surfaceTextureListener = this
@@ -465,6 +468,14 @@ private class WebRtcTextureView(
                 isInitialized = true
             } catch (_: Exception) {}
         }
+    }
+
+    fun updateOnFirstFrame(cb: (() -> Unit)?) {
+        onFirstFrameRendered = cb
+    }
+
+    fun resetFirstFrameFlag() {
+        hasReportedFirstFrame = false
     }
 
     fun setMirror(mirror: Boolean) {
@@ -514,6 +525,10 @@ private class WebRtcTextureView(
         if (isInitialized) {
             try {
                 eglRenderer.onFrame(frame)
+                if (!hasReportedFirstFrame) {
+                    hasReportedFirstFrame = true
+                    post { onFirstFrameRendered?.invoke() }
+                }
             } catch (_: Exception) {}
         }
     }
@@ -534,14 +549,17 @@ private fun WebRtcTextureSurface(
     eglContext: EglBase.Context?,
     mirror: Boolean,
     cornerRadiusDp: Dp = 0.dp,
+    onFirstFrameRendered: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cornerRadiusPx = with(LocalDensity.current) { cornerRadiusDp.toPx() }
     val viewRef = remember(eglContext) { mutableStateOf<WebRtcTextureView?>(null) }
+    val latestOnFirstFrame by androidx.compose.runtime.rememberUpdatedState(onFirstFrameRendered)
 
     DisposableEffect(videoTrack, viewRef.value) {
         val view = viewRef.value
         if (view != null && videoTrack != null) {
+            view.resetFirstFrameFlag()
             try {
                 videoTrack.addSink(view)
             } catch (_: Exception) {}
@@ -565,7 +583,9 @@ private fun WebRtcTextureSurface(
     if (eglContext != null) {
         AndroidView(
             factory = { ctx ->
-                WebRtcTextureView(ctx, eglContext, mirror).apply {
+                WebRtcTextureView(ctx, eglContext, mirror) {
+                    latestOnFirstFrame?.invoke()
+                }.apply {
                     if (cornerRadiusPx > 0f) {
                         outlineProvider = object : ViewOutlineProvider() {
                             override fun getOutline(view: View, outline: Outline) {
@@ -580,6 +600,7 @@ private fun WebRtcTextureSurface(
                 }
             },
             update = { view ->
+                view.updateOnFirstFrame { latestOnFirstFrame?.invoke() }
                 view.setMirror(mirror)
                 if (cornerRadiusPx > 0f) {
                     view.outlineProvider = object : ViewOutlineProvider() {
@@ -614,11 +635,10 @@ private fun PiPCallCard(
         contentAlignment = Alignment.Center
     ) {
         if (state.isVideo && remoteVideoTrack != null && eglContext != null) {
-            WebRtcVideoSurface(
+            WebRtcTextureSurface(
                 videoTrack = remoteVideoTrack,
                 eglContext = eglContext,
                 mirror = false,
-                isOverlay = false,
                 modifier = Modifier.fillMaxSize()
             )
             Box(
@@ -728,29 +748,37 @@ private fun FullScreenCallView(
         label = "pulse2"
     )
 
-    var hasFirstRemoteFrame by remember(state.callId, remoteVideoTrack) { mutableStateOf(false) }
+    var hasFirstRemoteFrame by remember(state.callId) { mutableStateOf(false) }
+    LaunchedEffect(remoteVideoTrack) {
+        if (remoteVideoTrack == null) {
+            hasFirstRemoteFrame = false
+        }
+    }
     val hasRemoteVideo = state.isVideo && remoteVideoTrack != null && eglContext != null && hasFirstRemoteFrame
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF040B1A), CobaltDark, Color(0xFF0B1C40), Color(0xFF050A14))
-                )
-            )
+            .background(Color(0xFF040B1A))
     ) {
-        // Always mount the base remote SurfaceViewRenderer FIRST (isOverlay = false) so Z-order never jumps above the local PiP SurfaceViewRenderer
         if (state.isVideo && eglContext != null) {
-            WebRtcVideoSurface(
+            WebRtcTextureSurface(
                 videoTrack = remoteVideoTrack,
                 eglContext = eglContext,
                 mirror = false,
-                isOverlay = false,
                 onFirstFrameRendered = { hasFirstRemoteFrame = true },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (!hasRemoteVideo) {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(if (hasRemoteVideo) 1f else 0f)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF040B1A), CobaltDark, Color(0xFF0B1C40), Color(0xFF050A14))
+                        )
+                    )
             )
         }
         if (hasRemoteVideo) {

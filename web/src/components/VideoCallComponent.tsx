@@ -217,6 +217,9 @@ export const VideoCallComponent: React.FC<{
               autoPlay
               playsInline
               muted
+              onLoadedData={(e) => {
+                e.currentTarget.play().catch(() => {});
+              }}
               className="w-full h-full object-cover"
             />
             {!call.hasRemoteVideo && (

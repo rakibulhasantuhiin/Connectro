@@ -83,6 +83,7 @@ export interface Message {
   replyToPreview: string;
   deliveredTo: string[];
   seenBy: string[];
+  reactions?: Record<string, string>;
   deleted: boolean;
   callId?: string;
   callStatus?: CallStatus;
@@ -93,6 +94,16 @@ export interface Message {
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
+
+export const MESSENGER_REACTIONS: ReadonlyArray<{ emoji: string; label: string }> = [
+  { emoji: '❤️', label: 'Love' },
+  { emoji: '👍', label: 'Like' },
+  { emoji: '🥰', label: 'Care' },
+  { emoji: '😂', label: 'Haha' },
+  { emoji: '😮', label: 'Wow' },
+  { emoji: '😢', label: 'Sad' },
+  { emoji: '😡', label: 'Angry' }
+];
 
 export interface Story {
   id: string;
@@ -280,6 +291,7 @@ export interface VoiceCall {
   status: CallStatus;
   offerSdp: string;
   answerSdp: string;
+  iceRestartNonce?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }

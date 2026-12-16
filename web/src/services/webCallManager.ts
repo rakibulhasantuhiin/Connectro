@@ -81,6 +81,9 @@ export class WebCallController {
   private statsInitialTimeoutId: number | null = null;
   private prevInboundLost = 0;
   private prevInboundReceived = 0;
+  private callDocCreatedOnServer = false;
+  private pendingOutgoingCandidates: RTCIceCandidateInit[] = [];
+  private lastHandledRestartNonce = '';
 
   constructor(onStateChange: (s: WebCallState | null) => void) {
     this.onStateChange = onStateChange;
@@ -288,6 +291,7 @@ export class WebCallController {
       if (targetUser.avatarData) payload.calleeAvatar = targetUser.avatarData.slice(0, 160_000);
 
       await setDoc(doc(db, 'calls', callId), payload);
+      this.flushPendingOutgoingCandidates(callId, currentUser.uid);
       if (this.cancelledCalls.has(callId) || this.state?.callId !== callId) {
         updateDoc(doc(db, 'calls', callId), {
           status: 'ENDED',
@@ -320,6 +324,8 @@ export class WebCallController {
     if (this.ringTimeoutId) clearTimeout(this.ringTimeoutId);
 
     this.unlockRemoteAudioElement();
+    this.callDocCreatedOnServer = true;
+    this.pendingOutgoingCandidates = [];
     this.emit({ ...s, status: 'ACCEPTED', isMinimized: false, errorMessage: null });
 
     try {
@@ -724,6 +730,15 @@ export class WebCallController {
               });
             }
           };
+          track.onended = () => {
+            if (this.state) {
+              this.emit({
+                ...this.state,
+                hasRemoteVideo: existingTracks.some((t) => t.kind === 'video' && t.readyState === 'live'),
+                streamRevision: this.state.streamRevision + 1
+              });
+            }
+          };
         }
       }
 
@@ -751,14 +766,16 @@ export class WebCallController {
 
     pc.onicecandidate = (event) => {
       if (!event.candidate || this.cancelledCalls.has(callId)) return;
-      const candId = `ice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      setDoc(doc(db, 'calls', callId, 'candidates', candId), {
-        senderUid: myUid,
+      const init: RTCIceCandidateInit = {
         sdpMid: (event.candidate.sdpMid || '0').slice(0, 64),
         sdpMLineIndex: Math.min(32, Math.max(0, event.candidate.sdpMLineIndex ?? 0)),
-        candidate: event.candidate.candidate.slice(0, 2000),
-        createdAt: serverTimestamp()
-      }).catch(() => {});
+        candidate: event.candidate.candidate.slice(0, 2000)
+      };
+      if (!this.callDocCreatedOnServer && !this.state?.isIncoming) {
+        this.pendingOutgoingCandidates.push(init);
+        return;
+      }
+      this.writeOutgoingCandidate(callId, myUid, init);
     };
 
     pc.oniceconnectionstatechange = () => {
@@ -846,6 +863,26 @@ export class WebCallController {
     }, 3_200);
   }
 
+  private writeOutgoingCandidate(callId: string, myUid: string, init: RTCIceCandidateInit): void {
+    const candId = `ice_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    setDoc(doc(db, 'calls', callId, 'candidates', candId), {
+      senderUid: myUid,
+      sdpMid: String(init.sdpMid || '0').slice(0, 64),
+      sdpMLineIndex: Math.min(32, Math.max(0, Number(init.sdpMLineIndex ?? 0))),
+      candidate: String(init.candidate || '').slice(0, 2000),
+      createdAt: serverTimestamp()
+    }).catch(() => {});
+  }
+
+  private flushPendingOutgoingCandidates(callId: string, myUid: string): void {
+    this.callDocCreatedOnServer = true;
+    const queued = [...this.pendingOutgoingCandidates];
+    this.pendingOutgoingCandidates = [];
+    for (const c of queued) {
+      this.writeOutgoingCandidate(callId, myUid, c);
+    }
+  }
+
   private registerNetworkWatcher(callId: string): void {
     this.networkWatchCleanup?.();
     if (typeof window === 'undefined') return;
@@ -856,7 +893,6 @@ export class WebCallController {
           this.state &&
           this.state.callId === callId &&
           this.state.status === 'ACCEPTED' &&
-          !this.state.isIncoming &&
           !this.cancelledCalls.has(callId)
         ) {
           this.emit({ ...this.state, errorMessage: 'Network switched, reconnecting...' });
@@ -884,7 +920,6 @@ export class WebCallController {
       !this.state ||
       this.state.callId !== callId ||
       this.state.status !== 'ACCEPTED' ||
-      this.state.isIncoming ||
       this.cancelledCalls.has(callId)
     ) {
       return;
@@ -897,6 +932,17 @@ export class WebCallController {
     if (!this.hasTurnRelay) {
       invalidateIceCache();
     }
+
+    if (this.state.isIncoming) {
+      try {
+        await updateDoc(doc(db, 'calls', callId), {
+          iceRestartNonce: `req_${Date.now()}`,
+          updatedAt: serverTimestamp()
+        });
+      } catch {}
+      return;
+    }
+
     try {
       const offer = await this.pc.createOffer({
         iceRestart: true,
@@ -948,6 +994,9 @@ export class WebCallController {
           } catch {
             this.lastAppliedAnswerSdp = '';
           }
+        } else if (!isIncoming && call.iceRestartNonce && call.iceRestartNonce !== this.lastHandledRestartNonce && this.pc) {
+          this.lastHandledRestartNonce = call.iceRestartNonce;
+          void this.triggerIceRestart(callId);
         } else if (isIncoming && call.offerSdp && call.offerSdp !== this.lastAppliedOfferSdp && this.pc) {
           // Caller initiated ICE restart renegotiation -> update remote offer and publish new answer
           this.lastAppliedOfferSdp = call.offerSdp;
@@ -1356,6 +1405,9 @@ export class WebCallController {
     this.lastIceRestartMs = 0;
     this.lastAppliedOfferSdp = '';
     this.lastAppliedAnswerSdp = '';
+    this.lastHandledRestartNonce = '';
+    this.callDocCreatedOnServer = false;
+    this.pendingOutgoingCandidates = [];
     this.hasTurnRelay = false;
     this.stopRingtone();
     this.stopOutgoingTone();

@@ -126,6 +126,7 @@ class WebRtcAudioClient(
     private var previousSpeakerOn: Boolean = false
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
     private var lastRemoteVideoTrackId: String? = null
+    private var lastRemoteVideoTrackRef: VideoTrack? = null
     private var lastAppliedAnswerSdp: String? = null
 
     private var disconnectRestartRunnable: Runnable? = null
@@ -244,7 +245,8 @@ class WebRtcAudioClient(
     private fun handleRemoteVideoTrack(track: VideoTrack?) {
         if (!isVideo || closed || track == null) return
         val id = try { track.id() } catch (_: Exception) { "" }
-        if (id.isNotBlank() && id == lastRemoteVideoTrackId) return
+        if (track === lastRemoteVideoTrackRef && id.isNotBlank() && id == lastRemoteVideoTrackId) return
+        lastRemoteVideoTrackRef = track
         lastRemoteVideoTrackId = id
         try {
             track.setEnabled(true)
@@ -314,7 +316,7 @@ class WebRtcAudioClient(
         val egl = eglBase
         if (isVideo && egl != null) {
             factoryBuilder
-                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, false))
+                .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(egl.eglBaseContext))
         }
         val factory = factoryBuilder.createPeerConnectionFactory()

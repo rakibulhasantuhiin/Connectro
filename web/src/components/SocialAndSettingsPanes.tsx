@@ -428,7 +428,7 @@ export const PeoplePane: React.FC<{
                     {phoneMatches.map((u) => (
                       <div
                         key={`phone_${u.uid}`}
-                        className="p-3 rounded-2xl bg-[var(--bg-surface-variant)]/50 border border-[#1E6FFF]/30 flex items-center gap-3"
+                        className="p-3.5 rounded-2xl liquid-glass border border-[#1E6FFF]/30 flex items-center gap-3 hover:border-[#1E6FFF]/50 transition"
                       >
                         <AvatarView
                           avatarData={u.avatarData}
@@ -449,28 +449,68 @@ export const PeoplePane: React.FC<{
                             className="font-bold text-sm block"
                             badgeSize={14}
                           />
-                          <div className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1.5">
-                            <span>@{u.username}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-[#1E6FFF]/14 text-[#1E6FFF] text-[10px] font-semibold">
+                          <div className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">@{u.username}</span>
+                            {u.accountPrivacy === 'PRIVATE' && <Lock size={11} className="shrink-0" />}
+                            <span className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-[#1E6FFF]/14 text-[#1E6FFF] text-[10px] font-semibold">
                               In Contacts
                             </span>
                           </div>
                         </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const chatId = await getOrCreateDirectChat(u.uid);
-                              onOpenChat(chatId);
-                            } catch (e) {
-                              setError(e instanceof Error ? e.message : 'Cannot start chat');
-                            }
-                          }}
-                          className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer transition"
-                          title="Message"
-                        >
-                          <MessageCircle size={16} />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onStartCall && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const chatId = await getOrCreateDirectChat(u.uid);
+                                    onStartCall(u, chatId, false);
+                                  } catch (e) {
+                                    setError(e instanceof Error ? e.message : 'Cannot start voice call');
+                                  }
+                                }}
+                                className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                                title="Voice Call"
+                                aria-label={`Voice call ${u.displayName}`}
+                              >
+                                <Phone size={16} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const chatId = await getOrCreateDirectChat(u.uid);
+                                    onStartCall(u, chatId, true);
+                                  } catch (e) {
+                                    setError(e instanceof Error ? e.message : 'Cannot start video call');
+                                  }
+                                }}
+                                className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                                title="Video Call"
+                                aria-label={`Video call ${u.displayName}`}
+                              >
+                                <Video size={16} />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const chatId = await getOrCreateDirectChat(u.uid);
+                                onOpenChat(chatId);
+                              } catch (e) {
+                                setError(e instanceof Error ? e.message : 'Cannot start chat');
+                              }
+                            }}
+                            className="w-9 h-9 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] hover:bg-[#1E6FFF]/20 flex items-center justify-center cursor-pointer transition"
+                            title={u.accountPrivacy === 'PRIVATE' ? 'Message Request' : 'Message'}
+                            aria-label={`Message ${u.displayName}`}
+                          >
+                            <MessageCircle size={16} />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -510,11 +550,11 @@ export const PeoplePane: React.FC<{
                         className="font-bold text-sm block"
                         badgeSize={14}
                       />
-                      <div className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-1.5">
-                        <span>@{u.username} &bull; {u.followersCount} followers</span>
+                      <div className="text-xs text-[var(--text-secondary)] flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">@{u.username} &bull; {u.followersCount} followers</span>
                         {u.accountPrivacy === 'PRIVATE' && <Lock size={11} className="shrink-0" />}
                         {phoneMatchIds.has(u.uid) && (
-                          <span className="px-1.5 py-0.5 rounded bg-[#1E6FFF]/14 text-[#1E6FFF] text-[10px] font-semibold">
+                          <span className="shrink-0 whitespace-nowrap px-1.5 py-0.5 rounded bg-[#1E6FFF]/14 text-[#1E6FFF] text-[10px] font-semibold">
                             In Contacts
                           </span>
                         )}

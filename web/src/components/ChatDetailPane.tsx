@@ -27,6 +27,7 @@ import {
   Search,
   Send,
   Share2,
+  SmilePlus,
   Trash2,
   User,
   Users,
@@ -49,6 +50,7 @@ import {
   reportUser,
   sendMessage,
   setTyping,
+  toggleMessageReaction,
   touchPresenceIfStale
 } from '../services/connectroService';
 import { loadCachedMessages, saveCachedMessages } from '../services/localCache';
@@ -58,6 +60,7 @@ import {
 } from '../services/mediaUtils';
 import {
   type Chat,
+  MESSENGER_REACTIONS,
   type Message,
   type Story,
   type UserProfile,
@@ -148,6 +151,7 @@ export const ChatDetailPane: React.FC<{
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [selectedMsgActions, setSelectedMsgActions] = useState<Message | null>(null);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
   const [forwardTarget, setForwardTarget] = useState<Message | null>(null);
   const [selectedForwardIds, setSelectedForwardIds] = useState<string[]>([]);
   const [forwardSearch, setForwardSearch] = useState('');
@@ -1087,8 +1091,27 @@ export const ChatDetailPane: React.FC<{
                       </div>
                     )}
 
-                    {/* Quick action buttons on hover */}
-                    <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition">
+                    {/* Quick action buttons */}
+                    <div
+                      className={`flex items-center gap-0.5 transition ${
+                        reactionPickerMsgId === msg.id
+                          ? 'opacity-100'
+                          : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100'
+                      }`}
+                    >
+                      {!msg.deleted && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReactionPickerMsgId((cur) => (cur === msg.id ? null : msg.id));
+                          }}
+                          className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] cursor-pointer"
+                          title="React"
+                        >
+                          <SmilePlus size={14} />
+                        </button>
+                      )}
                       {!msg.deleted && (
                         <button
                           type="button"
@@ -1106,6 +1129,7 @@ export const ChatDetailPane: React.FC<{
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          setReactionPickerMsgId(null);
                           setSelectedMsgActions(msg);
                         }}
                         className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] cursor-pointer"
@@ -1325,7 +1349,24 @@ export const ChatDetailPane: React.FC<{
                     )}
 
                     {!isMine && !msg.deleted && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 transition">
+                      <div
+                        className={`flex items-center gap-0.5 transition ${
+                          reactionPickerMsgId === msg.id
+                            ? 'opacity-100'
+                            : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setReactionPickerMsgId((cur) => (cur === msg.id ? null : msg.id));
+                          }}
+                          className="p-1 rounded-full hover:bg-[var(--bg-surface-variant)] text-[var(--text-secondary)] cursor-pointer"
+                          title="React"
+                        >
+                          <SmilePlus size={14} />
+                        </button>
                         <button
                           type="button"
                           onClick={() => setReplyTo(msg)}
@@ -1345,6 +1386,75 @@ export const ChatDetailPane: React.FC<{
                       </div>
                     )}
                   </div>
+
+                  {/* Inline Floating Messenger 7-Emoji Picker */}
+                  {reactionPickerMsgId === msg.id && !msg.deleted && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className={`mt-1 px-1.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-lg flex items-center gap-0.5 ${
+                        isMine ? 'self-end' : 'self-start'
+                      }`}
+                    >
+                      {MESSENGER_REACTIONS.map((rx) => {
+                        const isMineRx = msg.reactions?.[currentUser.uid] === rx.emoji;
+                        return (
+                          <button
+                            key={rx.label}
+                            type="button"
+                            title={rx.label}
+                            onClick={() => {
+                              setReactionPickerMsgId(null);
+                              void toggleMessageReaction(chatId, msg.id, msg.reactions, rx.emoji);
+                            }}
+                            className={`w-8 h-8 rounded-full flex items-center justify-center text-base transition cursor-pointer hover:scale-125 ${
+                              isMineRx ? 'bg-[#1E6FFF]/18 ring-1 ring-[#1E6FFF]' : 'hover:bg-[var(--bg-surface-variant)]'
+                            }`}
+                          >
+                            {rx.emoji}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Grouped Reaction Pills */}
+                  {!msg.deleted &&
+                    msg.reactions &&
+                    Object.keys(msg.reactions).length > 0 &&
+                    (() => {
+                      const counts = new Map<string, number>();
+                      Object.values(msg.reactions!).forEach((emoji) => {
+                        if (emoji) counts.set(emoji, (counts.get(emoji) || 0) + 1);
+                      });
+                      const entries = Array.from(counts.entries());
+                      if (entries.length === 0) return null;
+                      const myEmoji = msg.reactions?.[currentUser.uid];
+                      return (
+                        <div className={`mt-1 flex flex-wrap gap-1 ${isMine ? 'justify-end' : 'justify-start'}`}>
+                          {entries.map(([emoji, count]) => {
+                            const active = myEmoji === emoji;
+                            return (
+                              <button
+                                key={emoji}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void toggleMessageReaction(chatId, msg.id, msg.reactions, emoji);
+                                }}
+                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1 border shadow-xs cursor-pointer transition ${
+                                  active
+                                    ? 'bg-[#1E6FFF]/15 border-[#1E6FFF]/50 text-[#1E6FFF]'
+                                    : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-primary)]'
+                                }`}
+                              >
+                                <span>{emoji}</span>
+                                {count > 1 && <span>{count}</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   {isMine && msg.id === lastSeenOutgoingMsgId && (() => {
                     const seenUid = (msg.seenBy || []).find((u) => u !== currentUser.uid) || peerUid;
                     const seenProf = (seenUid && usersCache[seenUid]) || peerUser;
@@ -1961,27 +2071,27 @@ export const ChatDetailPane: React.FC<{
           </form>
         </div>
       )}
-      {/* Messenger-style Solid Bottom Sheet for Message Actions (No Liquid Glass Transparency) */}
+      {/* Compact Messenger-style Solid Bottom Sheet for Message Actions */}
       {selectedMsgActions && (
         <div
           className="fixed inset-0 z-50 bg-black/55 flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setSelectedMsgActions(null)}
         >
           <div
-            className="w-full sm:max-w-md bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] rounded-t-3xl sm:rounded-3xl p-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl space-y-3"
+            className="w-full sm:max-w-sm bg-[var(--bg-surface)] border-t sm:border border-[var(--border-subtle)] rounded-t-3xl sm:rounded-3xl p-3.5 pb-[max(0.9rem,env(safe-area-inset-bottom))] shadow-2xl space-y-2"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="w-10 h-1 rounded-full bg-[var(--border-subtle)] mx-auto sm:hidden" />
+            <div className="w-9 h-1 rounded-full bg-[var(--border-subtle)] mx-auto sm:hidden" />
 
-            {/* Solid preview snippet */}
-            <div className="px-3 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
+            {/* Compact snippet */}
+            <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-surface-variant)] border border-[var(--border-subtle)] flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-[11px] font-bold text-[#1E6FFF] truncate">
                   {selectedMsgActions.senderId === currentUser.uid
                     ? 'You'
                     : selectedMsgActions.senderName || 'Connectro User'}
                 </div>
-                <div className="text-xs text-[var(--text-secondary)] truncate mt-0.5">
+                <div className="text-xs text-[var(--text-secondary)] truncate">
                   {selectedMsgActions.deleted
                     ? 'Message deleted'
                     : selectedMsgActions.type === 'IMAGE'
@@ -1996,26 +2106,52 @@ export const ChatDetailPane: React.FC<{
               <button
                 type="button"
                 onClick={() => setSelectedMsgActions(null)}
-                className="w-7 h-7 rounded-full bg-[var(--bg-surface)] flex items-center justify-center cursor-pointer shrink-0"
+                className="w-6 h-6 rounded-full bg-[var(--bg-surface)] flex items-center justify-center cursor-pointer shrink-0"
                 aria-label="Close"
               >
-                <X size={15} />
+                <X size={14} />
               </button>
             </div>
 
-            {/* Messenger-style horizontal quick action bar */}
+            {/* Messenger 7-Emoji Reactions Strip */}
             {!selectedMsgActions.deleted && (
-              <div className="flex items-center justify-around py-1.5">
+              <div className="flex items-center justify-between px-1.5 py-1.5 rounded-2xl bg-[var(--bg-surface-variant)] border border-[var(--border-subtle)]">
+                {MESSENGER_REACTIONS.map((rx) => {
+                  const active = selectedMsgActions.reactions?.[currentUser.uid] === rx.emoji;
+                  return (
+                    <button
+                      key={rx.label}
+                      type="button"
+                      title={rx.label}
+                      onClick={() => {
+                        const target = selectedMsgActions;
+                        setSelectedMsgActions(null);
+                        void toggleMessageReaction(chatId, target.id, target.reactions, rx.emoji);
+                      }}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center text-lg transition cursor-pointer hover:scale-115 ${
+                        active ? 'bg-[#1E6FFF]/18 ring-1 ring-[#1E6FFF]' : 'hover:bg-[var(--bg-surface)]'
+                      }`}
+                    >
+                      {rx.emoji}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Compact horizontal quick actions */}
+            {!selectedMsgActions.deleted && (
+              <div className="flex items-center justify-around py-1">
                 <button
                   type="button"
                   onClick={() => {
                     setReplyTo(selectedMsgActions);
                     setSelectedMsgActions(null);
                   }}
-                  className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
+                  className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
                 >
-                  <span className="w-11 h-11 rounded-full bg-[#1E6FFF]/15 text-[#1E6FFF] group-hover:bg-[#1E6FFF]/25 flex items-center justify-center transition">
-                    <Reply size={19} />
+                  <span className="w-9 h-9 rounded-full bg-[#1E6FFF]/15 text-[#1E6FFF] group-hover:bg-[#1E6FFF]/25 flex items-center justify-center transition">
+                    <Reply size={16} />
                   </span>
                   <span>Reply</span>
                 </button>
@@ -2030,10 +2166,10 @@ export const ChatDetailPane: React.FC<{
                     setForwardNote('');
                     setForwardTarget(target);
                   }}
-                  className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
+                  className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
                 >
-                  <span className="w-11 h-11 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 group-hover:bg-cyan-500/25 flex items-center justify-center transition">
-                    <Forward size={19} />
+                  <span className="w-9 h-9 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 group-hover:bg-cyan-500/25 flex items-center justify-center transition">
+                    <Forward size={16} />
                   </span>
                   <span>Forward</span>
                 </button>
@@ -2046,10 +2182,10 @@ export const ChatDetailPane: React.FC<{
                       setSelectedMsgActions(null);
                       downloadImageMsg(target);
                     }}
-                    className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
+                    className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
                   >
-                    <span className="w-11 h-11 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500/25 flex items-center justify-center transition">
-                      <Download size={19} />
+                    <span className="w-9 h-9 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-500/25 flex items-center justify-center transition">
+                      <Download size={16} />
                     </span>
                     <span>Save</span>
                   </button>
@@ -2065,10 +2201,10 @@ export const ChatDetailPane: React.FC<{
                       showToast('Message text copied');
                       setSelectedMsgActions(null);
                     }}
-                    className="flex flex-col items-center gap-1.5 text-xs font-semibold cursor-pointer group"
+                    className="flex flex-col items-center gap-1 text-[11px] font-semibold cursor-pointer group"
                   >
-                    <span className="w-11 h-11 rounded-full bg-[var(--bg-surface-variant)] text-[var(--text-primary)] flex items-center justify-center transition">
-                      <Copy size={18} />
+                    <span className="w-9 h-9 rounded-full bg-[var(--bg-surface-variant)] text-[var(--text-primary)] flex items-center justify-center transition">
+                      <Copy size={16} />
                     </span>
                     <span>Copy</span>
                   </button>
@@ -2078,12 +2214,8 @@ export const ChatDetailPane: React.FC<{
 
             <div className="h-px bg-[var(--border-subtle)]" />
 
-            {/* Solid bottom action rows */}
+            {/* Compact bottom action rows */}
             <div className="space-y-1.5">
-              <div className="px-1 pb-0.5 text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-                Manage Message
-              </div>
-
               {selectedMsgActions.senderId === currentUser.uid && !selectedMsgActions.deleted && (
                 <button
                   type="button"
@@ -2091,20 +2223,20 @@ export const ChatDetailPane: React.FC<{
                     deleteMessage(chatId, selectedMsgActions.id);
                     setSelectedMsgActions(null);
                   }}
-                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-red-500/12 hover:bg-red-500/20 text-left transition text-red-500 cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-red-500/12 hover:bg-red-500/20 text-left transition text-red-500 cursor-pointer"
                 >
-                  <Trash2 size={17} className="shrink-0" />
-                  <span className="text-sm font-semibold">Delete for everyone</span>
+                  <Trash2 size={16} className="shrink-0" />
+                  <span className="text-xs font-semibold">Delete for everyone</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => handleDeleteForMe(selectedMsgActions.id)}
-                className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)] hover:opacity-90 text-left transition text-red-500 cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)] hover:opacity-90 text-left transition text-red-500 cursor-pointer"
               >
-                <Trash2 size={17} className="shrink-0" />
-                <span className="text-sm font-semibold">Delete for me</span>
+                <Trash2 size={16} className="shrink-0" />
+                <span className="text-xs font-semibold">Delete for me</span>
               </button>
 
               {selectedMsgActions.senderId !== currentUser.uid && (
@@ -2114,10 +2246,10 @@ export const ChatDetailPane: React.FC<{
                     setReportTarget(selectedMsgActions);
                     setSelectedMsgActions(null);
                   }}
-                  className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface-variant)] hover:opacity-90 text-left transition cursor-pointer"
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-surface-variant)] hover:opacity-90 text-left transition cursor-pointer"
                 >
-                  <Flag size={17} className="shrink-0 text-red-500" />
-                  <span className="text-sm font-semibold text-red-500">Report message</span>
+                  <Flag size={16} className="shrink-0 text-red-500" />
+                  <span className="text-xs font-semibold text-red-500">Report message</span>
                 </button>
               )}
             </div>

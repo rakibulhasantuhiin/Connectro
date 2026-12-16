@@ -370,6 +370,20 @@ class ChatDetailViewModel(
         prefs?.edit()?.putStringSet("deleted_$chatId", next)?.apply()
     }
 
+    fun toggleReaction(message: Message, emoji: String) {
+        if (message.deleted || emoji.isBlank()) return
+        viewModelScope.launch {
+            chatRepo.toggleMessageReaction(
+                chatId = chatId,
+                messageId = message.id,
+                currentReactions = message.reactions,
+                emoji = emoji
+            ).onFailure { err ->
+                _actionError.value = err.message ?: "Failed to update reaction"
+            }
+        }
+    }
+
     fun acceptMessageRequest(chat: Chat) {
         viewModelScope.launch {
             chatRepo.acceptMessageRequest(chat.id, chat.memberUids)

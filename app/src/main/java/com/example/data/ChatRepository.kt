@@ -635,6 +635,29 @@ class ChatRepository(
         Result.failure(e)
     }
 
+    suspend fun toggleMessageReaction(
+        chatId: String,
+        messageId: String,
+        currentReactions: Map<String, String>,
+        emoji: String
+    ): Result<Unit> = try {
+        val uid = requireUserId()
+        val existingEmoji = currentReactions[uid]
+        val nextValue: Any = if (existingEmoji == emoji) FieldValue.delete() else emoji
+        db.collection("chats").document(chatId).collection("messages").document(messageId).update(
+            mapOf(
+                "reactions.$uid" to nextValue,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/$messageId")
+        Result.failure(e)
+    }
+
     suspend fun reportUser(
         reportedUid: String,
         reportedUsername: String,

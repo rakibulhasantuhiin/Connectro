@@ -113,9 +113,15 @@ object ConnectroCallManager {
     private var lastAppliedAnswerSdp: String? = null
     @Volatile
     private var currentHasTurnRelay: Boolean = false
+    @Volatile
+    private var callDocCreatedOnServer: Boolean = false
+    @Volatile
+    private var lastHandledIceRestartNonce: String = ""
     private val seenCandidateIds = HashSet<String>()
     private val bufferedCandidates = mutableListOf<Triple<String, Int, String>>()
     private val candidateLock = Any()
+    private val pendingOutgoingCandidates = mutableListOf<org.webrtc.IceCandidate>()
+    private val outgoingCandidateLock = Any()
     private val handledCallIds = ConcurrentHashMap.newKeySet<String>()
     private val cancelledCallIds = ConcurrentHashMap.newKeySet<String>()
     @Volatile
@@ -249,7 +255,7 @@ object ConnectroCallManager {
             client.createOffer(
                 onIceCandidate = { candidate ->
                     if (!cancelledCallIds.contains(callId)) {
-                        writeIceCandidate(appContext, callId, currentUser.uid, candidate)
+                        enqueueOrWriteIceCandidate(appContext, callId, currentUser.uid, candidate)
                     }
                 },
                 onOfferCreated = { offerSdp ->
@@ -285,6 +291,7 @@ object ConnectroCallManager {
                                 payload["calleeAvatar"] = targetUser.avatarData.take(160_000)
                             }
                             db.collection("calls").document(callId).set(payload).await()
+                            flushPendingOutgoingCandidates(appContext, callId, currentUser.uid)
                             if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) {
                                 db.collection("calls").document(callId).update(
                                     mapOf(
@@ -479,6 +486,10 @@ object ConnectroCallManager {
             webRtcClient = client
             _eglContext.value = client.eglContext
             lastAppliedOfferSdp = state.offerSdp
+            synchronized(outgoingCandidateLock) {
+                pendingOutgoingCandidates.clear()
+                callDocCreatedOnServer = true
+            }
             registerCallNetworkWatcher(appContext, state.callId)
 
             client.acceptOffer(
@@ -726,6 +737,14 @@ object ConnectroCallManager {
                             webRtcClient?.setRemoteAnswer(call.answerSdp) { errMsg ->
                                 _activeCall.value = _activeCall.value?.copy(errorMessage = errMsg)
                             }
+                        } else if (!isIncoming &&
+                            call.iceRestartNonce.isNotBlank() &&
+                            call.iceRestartNonce != lastHandledIceRestartNonce &&
+                            webRtcClient != null
+                        ) {
+                            // Callee requested an ICE restart (e.g. after switching WiFi <-> Mobile Data)
+                            lastHandledIceRestartNonce = call.iceRestartNonce
+                            requestIceRestart(appContext, callId)
                         } else if (isIncoming && call.offerSdp.isNotBlank() && call.offerSdp != lastAppliedOfferSdp && webRtcClient != null) {
                             // Caller sent an ICE-restart offer after network switch/drop -> renegotiate answer
                             lastAppliedOfferSdp = call.offerSdp
@@ -788,6 +807,41 @@ object ConnectroCallManager {
                     }
                 }
             }
+    }
+
+    private fun enqueueOrWriteIceCandidate(
+        appContext: Context,
+        callId: String,
+        senderUid: String,
+        candidate: org.webrtc.IceCandidate
+    ) {
+        val shouldWriteNow = synchronized(outgoingCandidateLock) {
+            if (!callDocCreatedOnServer) {
+                pendingOutgoingCandidates.add(candidate)
+                false
+            } else {
+                true
+            }
+        }
+        if (shouldWriteNow) {
+            writeIceCandidate(appContext, callId, senderUid, candidate)
+        }
+    }
+
+    private fun flushPendingOutgoingCandidates(
+        appContext: Context,
+        callId: String,
+        senderUid: String
+    ) {
+        val toFlush = synchronized(outgoingCandidateLock) {
+            callDocCreatedOnServer = true
+            val copy = pendingOutgoingCandidates.toList()
+            pendingOutgoingCandidates.clear()
+            copy
+        }
+        for (cand in toFlush) {
+            writeIceCandidate(appContext, callId, senderUid, cand)
+        }
     }
 
     private fun writeIceCandidate(
@@ -925,8 +979,7 @@ object ConnectroCallManager {
     private fun requestIceRestart(appContext: Context, callId: String) {
         val cur = _activeCall.value ?: return
         if (cur.callId != callId || cancelledCallIds.contains(callId)) return
-        // Caller-driven renegotiation prevents SDP offer glare when both peers lose/switch networks
-        if (cur.isIncoming || cur.status != CallStatus.ACCEPTED) return
+        if (cur.status != CallStatus.ACCEPTED) return
         val client = webRtcClient ?: return
         val now = System.currentTimeMillis()
         if (now - lastIceRestartMs < 4_000L) return
@@ -941,6 +994,24 @@ object ConnectroCallManager {
                 RtcIceServerProvider.invalidateCache()
             }
             if (cancelledCallIds.contains(callId) || _activeCall.value?.callId != callId) return@launch
+
+            if (cur.isIncoming) {
+                // Callee requests a glare-free ICE restart from caller via iceRestartNonce
+                try {
+                    FirestoreProvider.getInstance(appContext)
+                        .collection("calls").document(callId)
+                        .update(
+                            mapOf(
+                                "iceRestartNonce" to "req_${System.currentTimeMillis()}",
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to request ICE restart from caller", e)
+                }
+                return@launch
+            }
+
             client.createIceRestartOffer(
                 onOfferCreated = { newOfferSdp ->
                     scope.launch {
@@ -1020,7 +1091,7 @@ object ConnectroCallManager {
             } catch (_: Exception) {}
             delay(700L)
             val latest = _activeCall.value ?: return@launch
-            if (latest.callId == callId && latest.status == CallStatus.ACCEPTED && !latest.isIncoming) {
+            if (latest.callId == callId && latest.status == CallStatus.ACCEPTED) {
                 _activeCall.value = latest.copy(errorMessage = "Network switched, reconnecting...")
                 requestIceRestart(appContext, callId)
             }
@@ -1044,6 +1115,7 @@ object ConnectroCallManager {
         lastIceRestartMs = 0L
         lastAppliedOfferSdp = null
         lastAppliedAnswerSdp = null
+        lastHandledIceRestartNonce = ""
         currentHasTurnRelay = false
         ringTimeoutJob?.cancel()
         ringTimeoutJob = null
@@ -1056,6 +1128,10 @@ object ConnectroCallManager {
         synchronized(candidateLock) {
             seenCandidateIds.clear()
             bufferedCandidates.clear()
+        }
+        synchronized(outgoingCandidateLock) {
+            callDocCreatedOnServer = false
+            pendingOutgoingCandidates.clear()
         }
         stopRingtoneAndVibration(appContext)
         _localVideoTrack.value = null

@@ -412,7 +412,7 @@ fun HomeChatListScreen(
                             )
                         }
                     } else {
-                        items(filtered, key = { it.id }) { chat ->
+                        items(filtered, key = { it.id }, contentType = { "chat_row" }) { chat ->
                             val otherUid = chat.memberUids.firstOrNull { it != currentUser.uid }
                             val otherUser = otherUid?.let { peerProfiles[it] }
                             val unread = chatMembers[chat.id]?.unreadCount ?: 0L
@@ -1041,7 +1041,7 @@ fun ContactsSearchScreen(
                                         modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
                                     )
                                 }
-                                items(filteredPhoneContacts, key = { "phone_${it.uid}" }) { person ->
+                                items(filteredPhoneContacts, key = { "phone_${it.uid}" }, contentType = { "person_row" }) { person ->
                                     PersonDirectoryRow(
                                         person = person,
                                         inPhoneContacts = true,
@@ -1076,7 +1076,7 @@ fun ContactsSearchScreen(
                                     )
                                 }
                             } else {
-                                items(state.data, key = { it.uid }) { person ->
+                                items(state.data, key = { it.uid }, contentType = { "person_row" }) { person ->
                                     PersonDirectoryRow(
                                         person = person,
                                         inPhoneContacts = phoneContactIds.contains(person.uid),
@@ -1216,7 +1216,9 @@ private fun PersonDirectoryRow(
             .testTag("${tagPrefix}_row_${person.uid}")
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AvatarView(
@@ -1226,7 +1228,10 @@ private fun PersonDirectoryRow(
                 isOnline = !person.isPrivateAccount() && person.isActuallyOnline()
             )
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 NameWithBadge(
                     name = person.displayName,
                     verified = person.verified,
@@ -1234,14 +1239,17 @@ private fun PersonDirectoryRow(
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = "@${person.username}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (person.isPrivateAccount()) {
                         Icon(
@@ -1262,13 +1270,15 @@ private fun PersonDirectoryRow(
                                 text = "In Contacts",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
-            Spacer(Modifier.width(6.dp))
+            Spacer(Modifier.width(8.dp))
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically

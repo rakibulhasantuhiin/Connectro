@@ -224,11 +224,24 @@ data class Message(
     val ringDurationSec: Long = 0L,
     val deliveredTo: List<String> = emptyList(),
     val seenBy: List<String> = emptyList(),
+    val reactions: Map<String, String> = emptyMap(),
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @get:Exclude val isPendingSync: Boolean = false
-)
+) {
+    companion object {
+        val MESSENGER_REACTIONS: List<Pair<String, String>> = listOf(
+            "❤️" to "Love",
+            "👍" to "Like",
+            "🥰" to "Care",
+            "😂" to "Haha",
+            "😮" to "Wow",
+            "😢" to "Sad",
+            "😡" to "Angry"
+        )
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -477,6 +490,7 @@ data class VoiceCall(
     val status: String = CallStatus.RINGING.name,
     val offerSdp: String = "",
     val answerSdp: String = "",
+    val iceRestartNonce: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

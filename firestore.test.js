@@ -1251,6 +1251,131 @@ test("Legacy docs with null optional fields or >160KB avatars succeed for profil
   );
 });
 
+test("Message Messenger reactions and call iceRestartNonce signaling rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+
+  const chatId = `dm_${ALICE_UID}_${BOB_UID}_react`;
+  const msgId = "msg_react_1";
+  const now = pastDate(3000);
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).set({
+      type: "DIRECT",
+      title: "",
+      memberUids: [ALICE_UID, BOB_UID],
+      adminUids: [ALICE_UID, BOB_UID],
+      createdBy: ALICE_UID,
+      lastMessageText: "",
+      lastMessageType: "NONE",
+      lastMessageSenderId: "",
+      typingUids: [],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).set({
+      chatId,
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      memberUids: [ALICE_UID, BOB_UID],
+      type: "TEXT",
+      text: "React to this!",
+      deliveredTo: [ALICE_UID],
+      seenBy: [ALICE_UID],
+      reactions: {},
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Bob and Alice can react and switch/remove reactions on non-deleted messages
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      [`reactions.${BOB_UID}`]: "❤️",
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      [`reactions.${ALICE_UID}`]: "😂",
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      reactions: { [ALICE_UID]: "😂" },
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // Non-member Charlie cannot react
+  await assertFails(
+    charlieDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      [`reactions.${CHARLIE_UID}`]: "😡",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Soft-delete blocks subsequent reactions
+  await assertSucceeds(
+    aliceDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      deleted: true,
+      text: "Message deleted",
+      updatedAt: pastDate(800),
+    })
+  );
+  await assertFails(
+    bobDb.collection("chats").doc(chatId).collection("messages").doc(msgId).update({
+      [`reactions.${BOB_UID}`]: "👍",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Callee can request ICE restart via iceRestartNonce during an active call; outsider fails
+  const callId = `call_${ALICE_UID}_${BOB_UID}_restart`;
+  await assertSucceeds(
+    aliceDb.collection("calls").doc(callId).set({
+      callId,
+      chatId,
+      callerUid: ALICE_UID,
+      callerName: "Alice",
+      calleeUid: BOB_UID,
+      calleeName: "Bob",
+      memberUids: [ALICE_UID, BOB_UID],
+      isVideo: true,
+      status: "RINGING",
+      offerSdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      status: "ACCEPTED",
+      answerSdp: "v=0\r\no=- 2 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("calls").doc(callId).update({
+      iceRestartNonce: "req_1734330000000",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc(callId).update({
+      iceRestartNonce: "req_hijack",
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+
 
 
 

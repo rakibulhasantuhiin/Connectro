@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneCallback
@@ -132,6 +133,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.automirrored.filled.Forward
@@ -268,6 +271,7 @@ fun ChatDetailScreen(
     var showReportDialog by remember { mutableStateOf<Message?>(null) }
     var showBlockConfirm by remember { mutableStateOf(false) }
     var selectedMessageActions by remember { mutableStateOf<Message?>(null) }
+    var reactionPickerMsgId by remember { mutableStateOf<String?>(null) }
     var fullScreenImageMsg by remember { mutableStateOf<Message?>(null) }
     var forwardMessageTarget by remember { mutableStateOf<Message?>(null) }
     var pendingSaveFile by remember { mutableStateOf<Message?>(null) }
@@ -980,13 +984,14 @@ fun ChatDetailScreen(
                                 )
                             }
                         }
-                        items(filtered, key = { it.id }) { msg ->
+                        items(filtered, key = { it.id }, contentType = { it.type }) { msg ->
                             val isMine = msg.senderId == currentUser.uid
                             val senderProfile = memberProfiles[msg.senderId]
                             val seenByPeerUid = msg.seenBy.firstOrNull { it != currentUser.uid }
                             val seenPeerProfile = seenByPeerUid?.let { memberProfiles[it] } ?: peerUser
                             MessageBubble(
                                 message = msg,
+                                currentUid = currentUser.uid,
                                 isMine = isMine,
                                 showSenderName = isGroup && !isMine,
                                 senderVerified = senderProfile?.verified ?: false,
@@ -994,6 +999,14 @@ fun ChatDetailScreen(
                                 seenPeerProfile = seenPeerProfile,
                                 isPlayingVoice = playingId == msg.id && isPlaying,
                                 voiceProgress = if (playingId == msg.id) playProgress else 0f,
+                                showReactionPicker = reactionPickerMsgId == msg.id,
+                                onToggleReactionPicker = {
+                                    reactionPickerMsgId = if (reactionPickerMsgId == msg.id) null else msg.id
+                                },
+                                onSelectReaction = { emoji ->
+                                    reactionPickerMsgId = null
+                                    viewModel.toggleReaction(msg, emoji)
+                                },
                                 onTogglePlayVoice = {
                                     voicePlayer.togglePlay(msg.id, msg.mediaData, scope)
                                 },
@@ -1001,9 +1014,18 @@ fun ChatDetailScreen(
                                     pendingSaveFile = msg
                                     saveFileLauncher.launch(msg.fileName.ifBlank { "attachment" })
                                 },
-                                onOpenImage = { fullScreenImageMsg = msg },
-                                onOpenActions = { selectedMessageActions = msg },
-                                onSwipeToReply = { viewModel.setReplyTarget(msg) },
+                                onOpenImage = {
+                                    reactionPickerMsgId = null
+                                    fullScreenImageMsg = msg
+                                },
+                                onOpenActions = {
+                                    reactionPickerMsgId = null
+                                    selectedMessageActions = msg
+                                },
+                                onSwipeToReply = {
+                                    reactionPickerMsgId = null
+                                    viewModel.setReplyTarget(msg)
+                                },
                                 onOpenSenderProfile = { onOpenUserProfile(msg.senderId) },
                                 onCallBack = if (!isGroup && peerUser != null && !isPendingRequest) {
                                     { isVideo -> startDirectCall(isVideo) }
@@ -1346,27 +1368,27 @@ fun ChatDetailScreen(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface,
             tonalElevation = 0.dp,
-            shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-            dragHandle = { BottomSheetDefaults.DragHandle() }
+            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+            dragHandle = { BottomSheetDefaults.DragHandle(height = 3.dp, width = 34.dp) }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 18.dp)
+                    .padding(horizontal = 14.dp)
+                    .padding(bottom = 12.dp)
                     .testTag("message_options_dialog"),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Solid message preview header
+                // Compact message snippet header
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1391,55 +1413,104 @@ fun ChatDetailScreen(
                         }
                         IconButton(
                             onClick = { selectedMessageActions = null },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = "Close",
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
 
-                // Messenger-style bottom quick action row (solid icons, no liquid glass transparency)
+                // Messenger 7-emoji reaction row (Love, Like, Care, Haha, Wow, Sad, Angry)
                 if (!msg.deleted) {
+                    val myEmoji = msg.reactions[currentUser.uid]
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sheet_reaction_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Message.MESSENGER_REACTIONS.forEach { (emoji, label) ->
+                                val active = myEmoji == emoji
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (active) MaterialTheme.colorScheme.primaryContainer
+                                            else Color.Transparent
+                                        )
+                                        .then(
+                                            if (active) Modifier.border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                                CircleShape
+                                            ) else Modifier
+                                        )
+                                        .clickable {
+                                            viewModel.toggleReaction(msg, emoji)
+                                            selectedMessageActions = null
+                                        }
+                                        .testTag("sheet_react_$label")
+                                ) {
+                                    Text(
+                                        text = emoji,
+                                        fontSize = 20.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact quick action row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
+                            .padding(vertical = 2.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     viewModel.setReplyTarget(msg)
                                     selectedMessageActions = null
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("msg_action_reply")
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(46.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Reply,
                                         contentDescription = "Reply",
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(5.dp))
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 "Reply",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1448,32 +1519,32 @@ fun ChatDetailScreen(
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     forwardMessageTarget = msg
                                     selectedMessageActions = null
                                 }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("msg_action_forward")
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier.size(46.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Forward,
                                         contentDescription = "Forward",
                                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(21.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(5.dp))
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 "Forward",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1483,7 +1554,7 @@ fun ChatDetailScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         val target = msg
                                         selectedMessageActions = null
@@ -1497,27 +1568,27 @@ fun ChatDetailScreen(
                                                 }
                                         }
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                                     .testTag("msg_action_save_image")
                             ) {
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.tertiaryContainer,
-                                    modifier = Modifier.size(46.dp)
+                                    modifier = Modifier.size(38.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             Icons.Filled.Download,
                                             contentDescription = "Save to Gallery",
                                             tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                            modifier = Modifier.size(21.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(5.dp))
+                                Spacer(Modifier.height(3.dp))
                                 Text(
                                     "Save",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1528,32 +1599,32 @@ fun ChatDetailScreen(
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         clipboardManager.setText(AnnotatedString(msg.text.ifBlank { msg.fileName }))
                                         selectedMessageActions = null
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                                     .testTag("msg_action_copy")
                             ) {
                                 Surface(
                                     shape = CircleShape,
                                     color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    modifier = Modifier.size(46.dp)
+                                    modifier = Modifier.size(38.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             Icons.Filled.ContentCopy,
                                             contentDescription = "Copy",
                                             tint = MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(5.dp))
+                                Spacer(Modifier.height(3.dp))
                                 Text(
                                     "Copy",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1564,23 +1635,15 @@ fun ChatDetailScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
 
-                // Solid bottom action rows
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Manage Message",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-
+                // Compact bottom action rows
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isMine && !msg.deleted) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     viewModel.deleteMessageForEveryone(msg.id)
                                     selectedMessageActions = null
@@ -1588,19 +1651,19 @@ fun ChatDetailScreen(
                                 .testTag("msg_action_delete_everyone")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Filled.DeleteForever,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(12.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = "Delete for everyone",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onErrorContainer
                                 )
@@ -1609,11 +1672,11 @@ fun ChatDetailScreen(
                     }
 
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .clickable {
                                 viewModel.deleteMessageForMe(msg.id)
                                 selectedMessageActions = null
@@ -1621,19 +1684,19 @@ fun ChatDetailScreen(
                             .testTag("msg_action_delete_for_me")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 Icons.Filled.Delete,
                                 contentDescription = null,
                                 tint = if (isMine) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = "Delete for me",
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = if (isMine) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                             )
@@ -1642,11 +1705,11 @@ fun ChatDetailScreen(
 
                     if (!isMine) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     showReportDialog = msg
                                     selectedMessageActions = null
@@ -1654,19 +1717,19 @@ fun ChatDetailScreen(
                                 .testTag("msg_action_report")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Filled.Flag,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(12.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text(
                                     text = "Report message",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.error
                                 )
@@ -1978,10 +2041,11 @@ fun ChatDetailScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MessageBubble(
     message: Message,
+    currentUid: String,
     isMine: Boolean,
     showSenderName: Boolean,
     senderVerified: Boolean,
@@ -1989,6 +2053,9 @@ private fun MessageBubble(
     seenPeerProfile: UserProfile?,
     isPlayingVoice: Boolean,
     voiceProgress: Float,
+    showReactionPicker: Boolean,
+    onToggleReactionPicker: () -> Unit,
+    onSelectReaction: (String) -> Unit,
     onTogglePlayVoice: () -> Unit,
     onSaveFile: () -> Unit,
     onOpenImage: () -> Unit,
@@ -2163,10 +2230,75 @@ private fun MessageBubble(
                 )
             }
 
+            if (showReactionPicker && !message.deleted) {
+                val selectedEmoji = message.reactions[currentUid]
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.96f else 0.98f),
+                    shadowElevation = 6.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .testTag("reaction_picker_${message.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Message.MESSENGER_REACTIONS.forEach { (emoji, label) ->
+                            val isChosen = selectedEmoji == emoji
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isChosen) CobaltPrimary.copy(alpha = 0.20f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable { onSelectReaction(emoji) }
+                                    .testTag("react_pick_${message.id}_$label")
+                            ) {
+                                Text(text = emoji, fontSize = 18.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (isMine && !message.deleted) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .clickable(onClick = onToggleReactionPicker)
+                            .testTag("quick_react_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mood,
+                            contentDescription = "React to message",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
             if (isCleanImageBubble) {
                 Column(
                     horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
-                    modifier = Modifier.widthIn(max = 276.dp)
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .widthIn(max = 264.dp)
                 ) {
                     if (message.replyToPreview.isNotBlank()) {
                         Surface(
@@ -2283,7 +2415,8 @@ private fun MessageBubble(
             } else {
                 Box(
                     modifier = Modifier
-                        .widthIn(max = 300.dp)
+                        .weight(1f, fill = false)
+                        .widthIn(max = 282.dp)
                         .clip(bubbleShape)
                         .background(bubbleBrush)
                         .border(width = 1.dp, color = bubbleBorderColor, shape = bubbleShape)
@@ -2481,6 +2614,82 @@ private fun MessageBubble(
                                         contentDescription = if (isDelivered) "Delivered" else "Sent",
                                         tint = subColor,
                                         modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+                if (!isMine && !message.deleted) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .clickable(onClick = onToggleReactionPicker)
+                            .testTag("quick_react_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Mood,
+                            contentDescription = "React to message",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
+            if (!message.deleted && message.reactions.isNotEmpty()) {
+                val grouped = remember(message.reactions) {
+                    message.reactions.values
+                        .groupingBy { it }
+                        .eachCount()
+                        .entries
+                        .sortedByDescending { it.value }
+                }
+                val myEmoji = message.reactions[currentUid]
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(top = 3.dp, start = 4.dp, end = 4.dp)
+                ) {
+                    grouped.forEach { (emoji, count) ->
+                        val isMineReaction = myEmoji == emoji
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isMineReaction) {
+                                CobaltPrimary.copy(alpha = 0.18f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                            },
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 1.dp,
+                                color = if (isMineReaction) {
+                                    CobaltPrimary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onSelectReaction(emoji) }
+                                .testTag("reaction_pill_${message.id}_$emoji")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(text = emoji, fontSize = 13.sp)
+                                if (count > 1) {
+                                    Text(
+                                        text = count.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isMineReaction) CobaltPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
