@@ -1,6 +1,7 @@
 package com.example.model
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.Exclude
@@ -65,6 +66,7 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class UserProfile(
@@ -154,6 +156,7 @@ data class UsernameReservation(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class Chat(
@@ -184,6 +187,7 @@ data class Chat(
         isPendingDirectRequest() && createdBy == uid
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class ChatMember(
@@ -199,6 +203,7 @@ data class ChatMember(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class Message(
@@ -243,6 +248,7 @@ data class Message(
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class Story(
@@ -314,6 +320,7 @@ data class Follow(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class FollowRequest(
@@ -375,6 +382,7 @@ data class UserReport(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class AppNotification(
@@ -466,6 +474,7 @@ enum class CallStatus {
     }
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class VoiceCall(

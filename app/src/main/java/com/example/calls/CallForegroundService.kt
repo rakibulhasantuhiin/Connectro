@@ -101,7 +101,8 @@ class CallForegroundService : Service() {
             )
 
             val builder = NotificationCompat.Builder(context, ConnectroNotificationManager.CHANNEL_CALLS)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_notif_call)
+                .setColor(0xFF1E6FFF.toInt())
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -165,7 +166,7 @@ class CallForegroundService : Service() {
                     NotificationCompat.CallStyle.forOngoingCall(callerPerson, hangupPending)
                 )
                 builder.addAction(
-                    R.drawable.ic_launcher_foreground,
+                    R.drawable.ic_notif_call,
                     if (state.isMuted) "Unmute" else "Mute",
                     mutePending
                 )

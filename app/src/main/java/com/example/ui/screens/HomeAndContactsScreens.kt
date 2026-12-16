@@ -272,6 +272,29 @@ fun HomeChatListScreen(
             }
         }
     ) { innerPadding ->
+        val successChats = (chatsState as? UiState.Success)?.data
+        val incomingRequests = remember(successChats, currentUser.uid) {
+            successChats?.filter { it.isIncomingRequestFor(currentUser.uid) }.orEmpty()
+        }
+        val inboxChats = remember(successChats, currentUser.uid) {
+            successChats?.filter { !it.isIncomingRequestFor(currentUser.uid) }.orEmpty()
+        }
+        val activeTab = if (incomingRequests.isEmpty() && chatFilterTab == "REQUESTS") {
+            "ALL"
+        } else {
+            chatFilterTab
+        }
+        val sourceList = if (activeTab == "REQUESTS") incomingRequests else inboxChats
+        val filteredChats = remember(sourceList, searchQuery, currentUser.uid, peerProfiles) {
+            val trimmed = searchQuery.trim()
+            if (trimmed.isBlank()) sourceList
+            else sourceList.filter { chat ->
+                val title = resolveChatTitle(chat, currentUser.uid, peerProfiles)
+                title.contains(trimmed, ignoreCase = true) ||
+                    chat.lastMessageText.contains(trimmed, ignoreCase = true)
+            }
+        }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -356,16 +379,8 @@ fun HomeChatListScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val incomingRequests = state.data.filter { it.isIncomingRequestFor(currentUser.uid) }
-                    val inboxChats = state.data.filter { !it.isIncomingRequestFor(currentUser.uid) }
-                    val activeTab = if (incomingRequests.isEmpty() && chatFilterTab == "REQUESTS") {
-                        "ALL"
-                    } else {
-                        chatFilterTab
-                    }
-
                     if (incomingRequests.isNotEmpty()) {
-                        item {
+                        item(key = "requests_filter_bar", contentType = "filter_bar") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -388,15 +403,7 @@ fun HomeChatListScreen(
                         }
                     }
 
-                    val sourceList = if (activeTab == "REQUESTS") incomingRequests else inboxChats
-                    val filtered = sourceList.filter { chat ->
-                        if (searchQuery.isBlank()) true
-                        else {
-                            val title = resolveChatTitle(chat, currentUser.uid, peerProfiles)
-                            title.contains(searchQuery.trim(), ignoreCase = true) ||
-                                chat.lastMessageText.contains(searchQuery.trim(), ignoreCase = true)
-                        }
-                    }
+                    val filtered = filteredChats
                     if (filtered.isEmpty()) {
                         item {
                             EmptyStateView(
@@ -454,7 +461,7 @@ private fun StoriesStrip(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
+        item(key = "add_story", contentType = "add_story") {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -493,7 +500,7 @@ private fun StoriesStrip(
             }
         }
 
-        items(grouped, key = { it.first().userId }) { userStories ->
+        items(grouped, key = { it.first().userId }, contentType = { "story_item" }) { userStories ->
             val first = userStories.first()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,

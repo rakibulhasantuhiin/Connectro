@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
 import com.example.data.LocalCacheStore
+import com.example.data.MediaUtils
 import com.example.data.MessageMemoryCache
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
@@ -37,13 +38,10 @@ class ChatDetailViewModel(
 ) : ViewModel() {
 
     private val localCache = appContext?.let { LocalCacheStore(it, currentUserId) }
-    private val initialCachedChats = localCache?.loadChats().orEmpty()
+    private val initialCachedChats = MessageMemoryCache.getChats(currentUserId)
     private val initialCachedChat = initialCachedChats.firstOrNull { it.id == chatId }
-    private val initialCachedProfiles = localCache?.loadProfiles().orEmpty()
-    private val initialCachedMessages = MessageMemoryCache.get(chatId)
-        ?: localCache?.loadMessages(chatId).orEmpty().also {
-            if (it.isNotEmpty()) MessageMemoryCache.put(chatId, it)
-        }
+    private val initialCachedProfiles = MessageMemoryCache.getProfiles(currentUserId)
+    private val initialCachedMessages = MessageMemoryCache.get(chatId).orEmpty()
 
     val chatState: StateFlow<Chat?> = chatRepo.observeChat(chatId)
         .catch { emit(initialCachedChat) }
@@ -51,6 +49,7 @@ class ChatDetailViewModel(
 
     val userChats: StateFlow<List<Chat>> = chatRepo.observeChats(currentUserId)
         .onEach { chats ->
+            MessageMemoryCache.putChats(currentUserId, chats)
             viewModelScope.launch(Dispatchers.IO) { localCache?.saveChats(chats) }
         }
         .catch { emit(initialCachedChats) }
@@ -96,21 +95,42 @@ class ChatDetailViewModel(
 
     private var typingResetJob: Job? = null
 
+    private val _diskCachedMessages = MutableStateFlow(initialCachedMessages)
+    private var prewarmedSignature: String = ""
+
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
         chatRepo.observeLatestMessages(chatId, currentUserId, pageSize = 35),
         _olderMessages,
-        _deletedForMeIds
-    ) { latest, older, deletedForMe ->
-        if (latest.isNotEmpty()) {
+        _deletedForMeIds,
+        _diskCachedMessages
+    ) { latest, older, deletedForMe, diskFallback ->
+        val sourceLatest = if (latest.isNotEmpty()) {
             MessageMemoryCache.put(chatId, latest)
             viewModelScope.launch(Dispatchers.IO) { localCache?.saveMessages(chatId, latest) }
+            latest
+        } else {
+            diskFallback
         }
-        val merged = (latest + older)
+        val merged = (sourceLatest + older)
             .distinctBy { it.id }
             .filter { !deletedForMe.contains(it.id) }
+        val sig = merged.take(12).joinToString(",") { "${it.id}_${it.mediaData.length}" }
+        if (sig != prewarmedSignature && merged.isNotEmpty()) {
+            prewarmedSignature = sig
+            val toWarm = merged.asSequence()
+                .filter { MessageType.safeValueOf(it.type) == MessageType.IMAGE && it.mediaData.isNotBlank() }
+                .take(16)
+                .map { it.mediaData to 640 }
+                .toList()
+            if (toWarm.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.Default) {
+                    MediaUtils.prewarmThumbnails(toWarm)
+                }
+            }
+        }
         UiState.Success(merged) as UiState<List<Message>>
     }.catch { error ->
-        val cachedFiltered = initialCachedMessages.filter { !_deletedForMeIds.value.contains(it.id) }
+        val cachedFiltered = _diskCachedMessages.value.filter { !_deletedForMeIds.value.contains(it.id) }
         if (cachedFiltered.isNotEmpty()) {
             emit(UiState.Success(cachedFiltered))
         } else {
@@ -133,9 +153,26 @@ class ChatDetailViewModel(
     init {
         if (initialCachedMessages.isEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                val prefetched = chatRepo.prefetchLatestMessages(chatId, currentUserId)
-                if (prefetched.isNotEmpty()) {
-                    localCache?.saveMessages(chatId, prefetched)
+                val diskMsgs = localCache?.loadMessages(chatId).orEmpty()
+                if (diskMsgs.isNotEmpty()) {
+                    MessageMemoryCache.put(chatId, diskMsgs)
+                    _diskCachedMessages.value = diskMsgs
+                } else {
+                    val prefetched = chatRepo.prefetchLatestMessages(chatId, currentUserId)
+                    if (prefetched.isNotEmpty()) {
+                        MessageMemoryCache.put(chatId, prefetched)
+                        _diskCachedMessages.value = prefetched
+                        localCache?.saveMessages(chatId, prefetched)
+                    }
+                }
+            }
+        }
+        if (initialCachedProfiles.isEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val diskProfiles = localCache?.loadProfiles().orEmpty()
+                if (diskProfiles.isNotEmpty()) {
+                    MessageMemoryCache.putProfiles(currentUserId, diskProfiles)
+                    _memberProfiles.value = diskProfiles + _memberProfiles.value
                 }
             }
         }
@@ -153,6 +190,12 @@ class ChatDetailViewModel(
                                     fetchedMemberAt[peerUid] = System.currentTimeMillis()
                                     val merged = _memberProfiles.value + (peerUid to livePeer)
                                     _memberProfiles.value = merged
+                                    MessageMemoryCache.putProfiles(currentUserId, merged)
+                                    launch(Dispatchers.Default) {
+                                        if (livePeer.avatarData.isNotBlank()) {
+                                            MediaUtils.prewarmThumbnails(listOf(livePeer.avatarData to 192))
+                                        }
+                                    }
                                     launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                                 }
                             }
@@ -172,6 +215,13 @@ class ChatDetailViewModel(
                         if (loaded.isNotEmpty()) {
                             val merged = _memberProfiles.value + loaded
                             _memberProfiles.value = merged
+                            MessageMemoryCache.putProfiles(currentUserId, merged)
+                            launch(Dispatchers.Default) {
+                                val avatars = loaded.values.mapNotNull {
+                                    it.avatarData.takeIf { av -> av.isNotBlank() }?.let { av -> av to 192 }
+                                }
+                                if (avatars.isNotEmpty()) MediaUtils.prewarmThumbnails(avatars)
+                            }
                             launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                         }
                     }
@@ -192,13 +242,15 @@ class ChatDetailViewModel(
                     if (loaded.isNotEmpty()) {
                         val merged = _memberProfiles.value + loaded
                         _memberProfiles.value = merged
+                        MessageMemoryCache.putProfiles(currentUserId, merged)
                         launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                     }
                 }
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            val initialUnread = localCache?.loadChatMembers()?.get(chatId)?.unreadCount
+            val cachedMem = MessageMemoryCache.getChatMembers(currentUserId)
+            val initialUnread = (if (cachedMem.isNotEmpty()) cachedMem else localCache?.loadChatMembers().orEmpty())[chatId]?.unreadCount
             messagesState.collect { state ->
                 if (state is UiState.Success && state.data.isNotEmpty()) {
                     chatRepo.markChatSeen(chatId, state.data, initialUnread)

@@ -59,7 +59,14 @@ object ConnectroLiveSyncManager {
     private val contactWatchListeners = mutableListOf<ListenerRegistration>()
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private val profileCache = ConcurrentHashMap<String, UserProfile>()
+    private const val PROFILE_CACHE_TTL_MS = 120_000L
+
+    private data class CachedProfile(
+        val profile: UserProfile,
+        val fetchedAtMs: Long
+    )
+
+    private val profileCache = ConcurrentHashMap<String, CachedProfile>()
     private val recentMessageSignatures = ConcurrentHashMap<String, Pair<String, Long>>()
 
     private val _availableUpdate = MutableStateFlow<AppReleaseInfo?>(null)
@@ -122,8 +129,17 @@ object ConnectroLiveSyncManager {
                     acquireSyncWakeLock(appContext)
 
                     scope.launch {
-                        val sender = profileCache[senderId] ?: userRepo.getUser(senderId).getOrNull()?.also {
-                            profileCache[senderId] = it
+                        val now = System.currentTimeMillis()
+                        val cached = profileCache[senderId]
+                        val isFresh = cached != null &&
+                            (now - cached.fetchedAtMs) < PROFILE_CACHE_TTL_MS &&
+                            (cached.profile.avatarData.isNotBlank() || (now - cached.fetchedAtMs) < 15_000L)
+                        val sender = if (isFresh) {
+                            cached!!.profile
+                        } else {
+                            userRepo.getUser(senderId).getOrNull()?.also {
+                                profileCache[senderId] = CachedProfile(it, now)
+                            } ?: cached?.profile
                         }
                         val senderName = sender?.displayName?.ifBlank { "Connectro User" } ?: "Connectro User"
                         val isGroup = ChatType.safeValueOf(chat.type) == ChatType.GROUP

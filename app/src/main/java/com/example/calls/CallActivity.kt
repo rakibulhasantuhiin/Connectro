@@ -456,6 +456,8 @@ private class WebRtcTextureView(
     private val eglRenderer = EglRenderer("WebRtcTextureView")
     private var isInitialized = false
     @Volatile
+    private var hasEglSurface = false
+    @Volatile
     private var hasReportedFirstFrame = false
 
     init {
@@ -493,6 +495,7 @@ private class WebRtcTextureView(
         if (isInitialized) {
             try {
                 eglRenderer.createEglSurface(surface)
+                hasEglSurface = true
                 if (width > 0 && height > 0) {
                     eglRenderer.setLayoutAspectRatio(width.toFloat() / height.toFloat())
                 }
@@ -509,6 +512,7 @@ private class WebRtcTextureView(
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        hasEglSurface = false
         if (isInitialized) {
             val latch = CountDownLatch(1)
             try {
@@ -525,7 +529,7 @@ private class WebRtcTextureView(
         if (isInitialized) {
             try {
                 eglRenderer.onFrame(frame)
-                if (!hasReportedFirstFrame) {
+                if (hasEglSurface && !hasReportedFirstFrame) {
                     hasReportedFirstFrame = true
                     post { onFirstFrameRendered?.invoke() }
                 }

@@ -132,7 +132,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.defaultMinSize
@@ -160,6 +159,12 @@ import androidx.compose.foundation.gestures.transformable
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.animation.core.Animatable
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
@@ -239,7 +244,6 @@ fun ChatDetailScreen(
     val currentLevel by voiceRecorder.currentLevel.collectAsStateWithLifecycle()
     val playingId by voicePlayer.playingMessageId.collectAsStateWithLifecycle()
     val isPlaying by voicePlayer.isPlaying.collectAsStateWithLifecycle()
-    val playProgress by voicePlayer.progress.collectAsStateWithLifecycle()
     val playbackError by voicePlayer.playbackError.collectAsStateWithLifecycle()
 
     DisposableEffect(viewModel.chatId) {
@@ -906,151 +910,102 @@ fun ChatDetailScreen(
             }
         }
 
-        // 2. Bounded Scrollable Messages Feed (strictly between header bottom & composer top)
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            when (val state = messagesState) {
-                is UiState.Loading -> LoadingView("Loading messages...")
-                is UiState.Error -> ErrorBanner(state.message, modifier = Modifier.padding(16.dp))
-                is UiState.Success -> {
-                    val filtered = state.data.filter { msg ->
-                        if (searchQuery.isBlank()) true
-                        else msg.text.contains(searchQuery.trim(), ignoreCase = true) ||
-                            msg.fileName.contains(searchQuery.trim(), ignoreCase = true)
-                    }
-                    val lastSeenOutgoingMsgId = remember(filtered, currentUser.uid) {
-                        filtered.firstOrNull { msg ->
-                            msg.senderId == currentUser.uid &&
-                                !msg.deleted &&
-                                !msg.isPendingSync &&
-                                msg.seenBy.any { it != currentUser.uid }
-                        }?.id
-                    }
-
-                    // Auto-scroll down to the latest message or typing bubble immediately
-                    LaunchedEffect(filtered.firstOrNull()?.id, typingOthers.isNotEmpty()) {
-                        if (filtered.isNotEmpty() || typingOthers.isNotEmpty()) {
-                            if (listState.firstVisibleItemIndex <= 2) {
-                                listState.animateScrollToItem(0)
-                            }
+        val startDirectCall: (Boolean) -> Unit = remember(peerUser, isPendingRequest, currentUser.uid, viewModel.chatId) {
+            { isVideo ->
+                val target = peerUser
+                if (target != null && !isPendingRequest) {
+                    mediaError = null
+                    val hasMic = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    val hasCam = !isVideo || ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic && hasCam) {
+                        ConnectroCallManager.startOutgoingCall(context, currentUser, target, viewModel.chatId, isVideo = isVideo)
+                    } else {
+                        pendingCallTarget = target to isVideo
+                        val needed = if (isVideo) {
+                            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+                        } else {
+                            arrayOf(Manifest.permission.RECORD_AUDIO)
                         }
-                    }
-
-                    val startDirectCall: (Boolean) -> Unit = { isVideo ->
-                        val target = peerUser
-                        if (target != null && !isPendingRequest) {
-                            mediaError = null
-                            val hasMic = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-                            val hasCam = !isVideo || ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasMic && hasCam) {
-                                ConnectroCallManager.startOutgoingCall(context, currentUser, target, viewModel.chatId, isVideo = isVideo)
-                            } else {
-                                pendingCallTarget = target to isVideo
-                                val needed = if (isVideo) {
-                                    arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
-                                } else {
-                                    arrayOf(Manifest.permission.RECORD_AUDIO)
-                                }
-                                callPermissionsLauncher.launch(needed)
-                            }
-                        }
-                    }
-
-                    LazyColumn(
-                        state = listState,
-                        reverseLayout = true,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        if (typingOthers.isNotEmpty()) {
-                            item(key = "typing_indicator_bubble") {
-                                val firstTypingProfile = typingOthers.firstNotNullOfOrNull { memberProfiles[it] } ?: peerUser
-                                val typingNames = typingOthers.mapNotNull { memberProfiles[it]?.displayName?.ifBlank { null } }
-                                TypingIndicatorBubble(
-                                    peerProfile = firstTypingProfile,
-                                    typingLabel = when {
-                                        typingNames.size > 1 -> "${typingNames.take(2).joinToString(", ")} typing"
-                                        isGroup && typingNames.isNotEmpty() -> "${typingNames.first()} typing"
-                                        else -> "Typing"
-                                    }
-                                )
-                            }
-                        }
-                        items(filtered, key = { it.id }, contentType = { it.type }) { msg ->
-                            val isMine = msg.senderId == currentUser.uid
-                            val senderProfile = memberProfiles[msg.senderId]
-                            val seenByPeerUid = msg.seenBy.firstOrNull { it != currentUser.uid }
-                            val seenPeerProfile = seenByPeerUid?.let { memberProfiles[it] } ?: peerUser
-                            MessageBubble(
-                                message = msg,
-                                currentUid = currentUser.uid,
-                                isMine = isMine,
-                                showSenderName = isGroup && !isMine,
-                                senderVerified = senderProfile?.verified ?: false,
-                                showSeenAvatar = isMine && msg.id == lastSeenOutgoingMsgId,
-                                seenPeerProfile = seenPeerProfile,
-                                isPlayingVoice = playingId == msg.id && isPlaying,
-                                voiceProgress = if (playingId == msg.id) playProgress else 0f,
-                                showReactionPicker = reactionPickerMsgId == msg.id,
-                                onToggleReactionPicker = {
-                                    reactionPickerMsgId = if (reactionPickerMsgId == msg.id) null else msg.id
-                                },
-                                onSelectReaction = { emoji ->
-                                    reactionPickerMsgId = null
-                                    viewModel.toggleReaction(msg, emoji)
-                                },
-                                onTogglePlayVoice = {
-                                    voicePlayer.togglePlay(msg.id, msg.mediaData, scope)
-                                },
-                                onSaveFile = {
-                                    pendingSaveFile = msg
-                                    saveFileLauncher.launch(msg.fileName.ifBlank { "attachment" })
-                                },
-                                onOpenImage = {
-                                    reactionPickerMsgId = null
-                                    fullScreenImageMsg = msg
-                                },
-                                onOpenActions = {
-                                    reactionPickerMsgId = null
-                                    selectedMessageActions = msg
-                                },
-                                onSwipeToReply = {
-                                    reactionPickerMsgId = null
-                                    viewModel.setReplyTarget(msg)
-                                },
-                                onOpenSenderProfile = { onOpenUserProfile(msg.senderId) },
-                                onCallBack = if (!isGroup && peerUser != null && !isPendingRequest) {
-                                    { isVideo -> startDirectCall(isVideo) }
-                                } else null
-                            )
-                        }
-                        if (hasMoreOlder && state.data.size >= 30) {
-                            item {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { viewModel.loadMoreOlderMessages(state.data) },
-                                        enabled = !loadingOlder
-                                    ) {
-                                        Text(if (loadingOlder) "Loading..." else "Load older messages")
-                                    }
-                                }
-                            }
-                        }
+                        callPermissionsLauncher.launch(needed)
                     }
                 }
             }
         }
+        val onToggleReactionPickerCb: (Message) -> Unit = remember(viewModel) {
+            { msg -> reactionPickerMsgId = if (reactionPickerMsgId == msg.id) null else msg.id }
+        }
+        val onSelectReactionCb: (Message, String) -> Unit = remember(viewModel) {
+            { msg, emoji ->
+                reactionPickerMsgId = null
+                viewModel.toggleReaction(msg, emoji)
+            }
+        }
+        val onTogglePlayVoiceCb: (Message) -> Unit = remember(voicePlayer, scope) {
+            { msg -> voicePlayer.togglePlay(msg.id, msg.mediaData, scope) }
+        }
+        val onSaveFileCb: (Message) -> Unit = remember {
+            { msg ->
+                pendingSaveFile = msg
+                saveFileLauncher.launch(msg.fileName.ifBlank { "attachment" })
+            }
+        }
+        val onOpenImageCb: (Message) -> Unit = remember {
+            { msg ->
+                reactionPickerMsgId = null
+                fullScreenImageMsg = msg
+            }
+        }
+        val onOpenActionsCb: (Message) -> Unit = remember {
+            { msg ->
+                reactionPickerMsgId = null
+                selectedMessageActions = msg
+            }
+        }
+        val onSwipeToReplyCb: (Message) -> Unit = remember(viewModel) {
+            { msg ->
+                reactionPickerMsgId = null
+                viewModel.setReplyTarget(msg)
+            }
+        }
+        val onLoadMoreOlderCb: (List<Message>) -> Unit = remember(viewModel) {
+            { currentMsgs -> viewModel.loadMoreOlderMessages(currentMsgs) }
+        }
+
+        // 2. Bounded Scrollable Messages Feed (strictly between header bottom & composer top)
+        MessagesFeedList(
+            messagesState = messagesState,
+            listState = listState,
+            currentUid = currentUser.uid,
+            isGroup = isGroup,
+            isPendingRequest = isPendingRequest,
+            peerUser = peerUser,
+            memberProfiles = memberProfiles,
+            typingOthers = typingOthers,
+            searchQuery = searchQuery,
+            hasMoreOlder = hasMoreOlder,
+            loadingOlder = loadingOlder,
+            playingId = playingId,
+            isPlaying = isPlaying,
+            voiceProgressFlow = voicePlayer.progress,
+            reactionPickerMsgId = reactionPickerMsgId,
+            onToggleReactionPicker = onToggleReactionPickerCb,
+            onSelectReaction = onSelectReactionCb,
+            onTogglePlayVoice = onTogglePlayVoiceCb,
+            onSaveFile = onSaveFileCb,
+            onOpenImage = onOpenImageCb,
+            onOpenActions = onOpenActionsCb,
+            onSwipeToReply = onSwipeToReplyCb,
+            onOpenSenderProfile = onOpenUserProfile,
+            onLoadMoreOlder = onLoadMoreOlderCb,
+            onCallBack = if (!isGroup && peerUser != null && !isPendingRequest) startDirectCall else null,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        )
 
         // 3. Bottom Compact Liquid Glass Composer
         Column(
@@ -2041,6 +1996,175 @@ fun ChatDetailScreen(
     }
 }
 
+@Composable
+private fun MessagesFeedList(
+    messagesState: UiState<List<Message>>,
+    listState: LazyListState,
+    currentUid: String,
+    isGroup: Boolean,
+    isPendingRequest: Boolean,
+    peerUser: UserProfile?,
+    memberProfiles: Map<String, UserProfile>,
+    typingOthers: List<String>,
+    searchQuery: String,
+    hasMoreOlder: Boolean,
+    loadingOlder: Boolean,
+    playingId: String?,
+    isPlaying: Boolean,
+    voiceProgressFlow: StateFlow<Float>,
+    reactionPickerMsgId: String?,
+    onToggleReactionPicker: (Message) -> Unit,
+    onSelectReaction: (Message, String) -> Unit,
+    onTogglePlayVoice: (Message) -> Unit,
+    onSaveFile: (Message) -> Unit,
+    onOpenImage: (Message) -> Unit,
+    onOpenActions: (Message) -> Unit,
+    onSwipeToReply: (Message) -> Unit,
+    onOpenSenderProfile: (String) -> Unit,
+    onLoadMoreOlder: (List<Message>) -> Unit,
+    onCallBack: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        when (val state = messagesState) {
+            is UiState.Loading -> LoadingView("Loading messages...")
+            is UiState.Error -> ErrorBanner(state.message, modifier = Modifier.padding(16.dp))
+            is UiState.Success -> {
+                val filtered = remember(state.data, searchQuery) {
+                    val trimmed = searchQuery.trim()
+                    if (trimmed.isBlank()) state.data
+                    else state.data.filter { msg ->
+                        msg.text.contains(trimmed, ignoreCase = true) ||
+                            msg.fileName.contains(trimmed, ignoreCase = true)
+                    }
+                }
+                val lastSeenOutgoingMsgId = remember(filtered, currentUid) {
+                    filtered.firstOrNull { msg ->
+                        msg.senderId == currentUid &&
+                            !msg.deleted &&
+                            !msg.isPendingSync &&
+                            msg.seenBy.any { it != currentUid }
+                    }?.id
+                }
+
+                // Auto-scroll down to the latest message or typing bubble immediately
+                LaunchedEffect(filtered.firstOrNull()?.id, typingOthers.isNotEmpty()) {
+                    if (filtered.isNotEmpty() || typingOthers.isNotEmpty()) {
+                        if (listState.firstVisibleItemIndex <= 2) {
+                            listState.animateScrollToItem(0)
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    reverseLayout = true,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    if (typingOthers.isNotEmpty()) {
+                        item(key = "typing_indicator_bubble", contentType = "typing_indicator") {
+                            val firstTypingProfile = typingOthers.firstNotNullOfOrNull { memberProfiles[it] } ?: peerUser
+                            val typingNames = typingOthers.mapNotNull { memberProfiles[it]?.displayName?.ifBlank { null } }
+                            TypingIndicatorBubble(
+                                peerProfile = firstTypingProfile,
+                                typingLabel = when {
+                                    typingNames.size > 1 -> "${typingNames.take(2).joinToString(", ")} typing"
+                                    isGroup && typingNames.isNotEmpty() -> "${typingNames.first()} typing"
+                                    else -> "Typing"
+                                }
+                            )
+                        }
+                    }
+                    items(filtered, key = { it.id }, contentType = { it.type }) { msg ->
+                        val isMine = msg.senderId == currentUid
+                        val senderProfile = memberProfiles[msg.senderId]
+                        val seenByPeerUid = msg.seenBy.firstOrNull { it != currentUid }
+                        val seenPeerProfile = seenByPeerUid?.let { memberProfiles[it] } ?: peerUser
+                        val isCurrentVoice = playingId == msg.id
+                        MessageBubble(
+                            message = msg,
+                            currentUid = currentUid,
+                            isMine = isMine,
+                            showSenderName = isGroup && !isMine,
+                            senderVerified = senderProfile?.verified ?: false,
+                            showSeenAvatar = isMine && msg.id == lastSeenOutgoingMsgId,
+                            seenPeerProfile = seenPeerProfile,
+                            isPlayingVoice = isCurrentVoice && isPlaying,
+                            voiceProgressFlow = if (isCurrentVoice) voiceProgressFlow else null,
+                            showReactionPicker = reactionPickerMsgId == msg.id,
+                            onToggleReactionPicker = onToggleReactionPicker,
+                            onSelectReaction = onSelectReaction,
+                            onTogglePlayVoice = onTogglePlayVoice,
+                            onSaveFile = onSaveFile,
+                            onOpenImage = onOpenImage,
+                            onOpenActions = onOpenActions,
+                            onSwipeToReply = onSwipeToReply,
+                            onOpenSenderProfile = onOpenSenderProfile,
+                            onCallBack = if (!isPendingRequest) onCallBack else null
+                        )
+                    }
+                    if (hasMoreOlder && state.data.size >= 30) {
+                        item(key = "load_older_button", contentType = "load_older") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                OutlinedButton(
+                                    onClick = { onLoadMoreOlder(state.data) },
+                                    enabled = !loadingOlder
+                                ) {
+                                    Text(if (loadingOlder) "Loading..." else "Load older messages")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val BubbleShapeMine = RoundedCornerShape(
+    topStart = 20.dp,
+    topEnd = 20.dp,
+    bottomStart = 20.dp,
+    bottomEnd = 4.dp
+)
+private val BubbleShapeTheirs = RoundedCornerShape(
+    topStart = 20.dp,
+    topEnd = 20.dp,
+    bottomStart = 4.dp,
+    bottomEnd = 20.dp
+)
+private val ImageBubbleShape = RoundedCornerShape(18.dp)
+private val ReplyChipShape = RoundedCornerShape(12.dp)
+private val ReplyInnerShape = RoundedCornerShape(10.dp)
+private val PillShape = RoundedCornerShape(999.dp)
+
+private val BubbleBrushMine = Brush.linearGradient(
+    listOf(
+        Color(0xFF1E6FFF).copy(alpha = 0.85f),
+        Color(0xFF00C2A8).copy(alpha = 0.76f)
+    )
+)
+private val BubbleBrushIncomingDark = Brush.verticalGradient(
+    listOf(
+        Color(0xFF1E293B).copy(alpha = 0.72f),
+        Color(0xFF0F172A).copy(alpha = 0.58f)
+    )
+)
+private val BubbleBrushIncomingLight = Brush.verticalGradient(
+    listOf(
+        Color.White.copy(alpha = 0.88f),
+        Color(0xFFF1F5F9).copy(alpha = 0.74f)
+    )
+)
+private val BubbleBorderMine = Color.White.copy(alpha = 0.38f)
+private val BubbleBorderDark = Color.White.copy(alpha = 0.20f)
+private val BubbleBorderLight = Color.White.copy(alpha = 0.82f)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun MessageBubble(
@@ -2052,136 +2176,116 @@ private fun MessageBubble(
     showSeenAvatar: Boolean,
     seenPeerProfile: UserProfile?,
     isPlayingVoice: Boolean,
-    voiceProgress: Float,
+    voiceProgressFlow: StateFlow<Float>?,
     showReactionPicker: Boolean,
-    onToggleReactionPicker: () -> Unit,
-    onSelectReaction: (String) -> Unit,
-    onTogglePlayVoice: () -> Unit,
-    onSaveFile: () -> Unit,
-    onOpenImage: () -> Unit,
-    onOpenActions: () -> Unit,
-    onSwipeToReply: () -> Unit,
-    onOpenSenderProfile: () -> Unit,
+    onToggleReactionPicker: (Message) -> Unit,
+    onSelectReaction: (Message, String) -> Unit,
+    onTogglePlayVoice: (Message) -> Unit,
+    onSaveFile: (Message) -> Unit,
+    onOpenImage: (Message) -> Unit,
+    onOpenActions: (Message) -> Unit,
+    onSwipeToReply: (Message) -> Unit,
+    onOpenSenderProfile: (String) -> Unit,
     onCallBack: ((Boolean) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    var dragOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
-    val animatedOffsetX by animateFloatAsState(
-        targetValue = dragOffsetX,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = 420f),
-        label = "swipe_reply_offset"
-    )
-    val replyThresholdPx = with(density) { 55.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    val swipeOffsetAnim = remember(message.id) { Animatable(0f) }
+    val replyThresholdPx = remember(density) { with(density) { 55.dp.toPx() } }
+    val maxSwipePx = replyThresholdPx * 1.5f
 
     val isFreshMessage = remember(message.id) {
         val ts = message.createdAt?.toDate()?.time ?: System.currentTimeMillis()
         kotlin.math.abs(System.currentTimeMillis() - ts) < 4_500L
     }
-    var entered by remember(message.id) { mutableStateOf(!isFreshMessage) }
-    LaunchedEffect(message.id) {
-        if (!entered) entered = true
-    }
 
-    val popScale by animateFloatAsState(
-        targetValue = if (entered) 1f else 0.84f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 460f
-        ),
-        label = "bubble_pop_scale"
-    )
-    val popAlpha by animateFloatAsState(
-        targetValue = if (entered) 1f else 0f,
-        animationSpec = spring(stiffness = 550f),
-        label = "bubble_pop_alpha"
-    )
-    val popSlideY by animateFloatAsState(
-        targetValue = if (entered) 0f else 18f,
-        animationSpec = spring(
-            dampingRatio = 0.78f,
-            stiffness = 460f
-        ),
-        label = "bubble_pop_slide"
-    )
-
-    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
-    val bubbleShape = RoundedCornerShape(
-        topStart = 20.dp,
-        topEnd = 20.dp,
-        bottomStart = if (isMine) 20.dp else 4.dp,
-        bottomEnd = if (isMine) 4.dp else 20.dp
-    )
-    val bubbleBrush = if (isMine) {
-        Brush.linearGradient(
-            listOf(
-                Color(0xFF1E6FFF).copy(alpha = 0.85f),
-                Color(0xFF00C2A8).copy(alpha = 0.76f)
-            )
+    val popModifier = if (isFreshMessage) {
+        var entered by remember(message.id) { mutableStateOf(false) }
+        LaunchedEffect(message.id) { entered = true }
+        val popScale by animateFloatAsState(
+            targetValue = if (entered) 1f else 0.84f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+            label = "bubble_pop_scale"
         )
-    } else {
-        if (isDark) {
-            Brush.verticalGradient(
-                listOf(
-                    Color(0xFF1E293B).copy(alpha = 0.72f),
-                    Color(0xFF0F172A).copy(alpha = 0.58f)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(
-                    Color.White.copy(alpha = 0.88f),
-                    Color(0xFFF1F5F9).copy(alpha = 0.74f)
-                )
+        val popAlpha by animateFloatAsState(
+            targetValue = if (entered) 1f else 0f,
+            animationSpec = spring(stiffness = 550f),
+            label = "bubble_pop_alpha"
+        )
+        val popSlideY by animateFloatAsState(
+            targetValue = if (entered) 0f else 18f,
+            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
+            label = "bubble_pop_slide"
+        )
+        Modifier.graphicsLayer {
+            scaleX = popScale
+            scaleY = popScale
+            alpha = popAlpha
+            translationY = popSlideY
+            transformOrigin = TransformOrigin(
+                pivotFractionX = if (isMine) 0.95f else 0.05f,
+                pivotFractionY = 1.0f
             )
         }
-    }
-    val bubbleBorderColor = if (isMine) {
-        Color.White.copy(alpha = 0.38f)
     } else {
-        if (isDark) Color.White.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.82f)
+        Modifier
+    }
+
+    val isDark = MaterialTheme.colorScheme.background.red < 0.2f
+    val bubbleShape = if (isMine) BubbleShapeMine else BubbleShapeTheirs
+    val bubbleBrush = when {
+        isMine -> BubbleBrushMine
+        isDark -> BubbleBrushIncomingDark
+        else -> BubbleBrushIncomingLight
+    }
+    val bubbleBorderColor = when {
+        isMine -> BubbleBorderMine
+        isDark -> BubbleBorderDark
+        else -> BubbleBorderLight
     }
     val textColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface
     val subColor = if (isMine) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.onSurfaceVariant
     val isCleanImageBubble = !message.deleted && MessageType.safeValueOf(message.type) == MessageType.IMAGE
 
+    val draggableModifier = if (!message.deleted) {
+        Modifier.draggable(
+            orientation = Orientation.Horizontal,
+            state = rememberDraggableState { delta ->
+                val cur = swipeOffsetAnim.value
+                if (delta > 0f || cur > 0f) {
+                    val next = (cur + delta * 0.7f).coerceIn(0f, maxSwipePx)
+                    if (next >= replyThresholdPx && cur < replyThresholdPx) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    scope.launch { swipeOffsetAnim.snapTo(next) }
+                }
+            },
+            onDragStopped = {
+                if (swipeOffsetAnim.value >= replyThresholdPx) {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSwipeToReply(message)
+                }
+                scope.launch {
+                    swipeOffsetAnim.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 420f)
+                    )
+                }
+            }
+        )
+    } else {
+        Modifier
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (!message.deleted) {
-                    Modifier.pointerInput(message.id) {
-                        detectHorizontalDragGestures(
-                            onDragStart = {},
-                            onDragEnd = {
-                                if (dragOffsetX >= replyThresholdPx) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onSwipeToReply()
-                                }
-                                dragOffsetX = 0f
-                            },
-                            onDragCancel = {
-                                dragOffsetX = 0f
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                if (dragAmount > 0 || dragOffsetX > 0) {
-                                    change.consume()
-                                    val next = (dragOffsetX + dragAmount * 0.7f).coerceIn(0f, replyThresholdPx * 1.5f)
-                                    if (next >= replyThresholdPx && dragOffsetX < replyThresholdPx) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                    dragOffsetX = next
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    Modifier
-                }
-            )
+            .then(draggableModifier)
     ) {
-        if (animatedOffsetX > 8f) {
-            val progress = (animatedOffsetX / replyThresholdPx).coerceIn(0f, 1f)
+        val swipeX = swipeOffsetAnim.value
+        if (swipeX > 8f) {
+            val progress = (swipeX / replyThresholdPx).coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -2205,17 +2309,8 @@ private fun MessageBubble(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(animatedOffsetX.roundToInt(), 0) }
-                .graphicsLayer {
-                    scaleX = popScale
-                    scaleY = popScale
-                    alpha = popAlpha
-                    translationY = popSlideY
-                    transformOrigin = TransformOrigin(
-                        pivotFractionX = if (isMine) 0.95f else 0.05f,
-                        pivotFractionY = 1.0f
-                    )
-                },
+                .offset { IntOffset(swipeOffsetAnim.value.roundToInt(), 0) }
+                .then(popModifier),
             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
         ) {
             if (showSenderName) {
@@ -2225,7 +2320,7 @@ private fun MessageBubble(
                     textStyle = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .clickable(onClick = onOpenSenderProfile)
+                        .clickable { onOpenSenderProfile(message.senderId) }
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
@@ -2233,7 +2328,7 @@ private fun MessageBubble(
             if (showReactionPicker && !message.deleted) {
                 val selectedEmoji = message.reactions[currentUid]
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
+                    shape = PillShape,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.96f else 0.98f),
                     shadowElevation = 6.dp,
                     border = androidx.compose.foundation.BorderStroke(
@@ -2260,7 +2355,7 @@ private fun MessageBubble(
                                         if (isChosen) CobaltPrimary.copy(alpha = 0.20f)
                                         else Color.Transparent
                                     )
-                                    .clickable { onSelectReaction(emoji) }
+                                    .clickable { onSelectReaction(message, emoji) }
                                     .testTag("react_pick_${message.id}_$label")
                             ) {
                                 Text(text = emoji, fontSize = 18.sp)
@@ -2281,7 +2376,7 @@ private fun MessageBubble(
                             .size(30.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                            .clickable(onClick = onToggleReactionPicker)
+                            .clickable { onToggleReactionPicker(message) }
                             .testTag("quick_react_${message.id}")
                     ) {
                         Icon(
@@ -2303,7 +2398,7 @@ private fun MessageBubble(
                     if (message.replyToPreview.isNotBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = ReplyChipShape,
                             modifier = Modifier
                                 .padding(bottom = 4.dp)
                                 .fillMaxWidth()
@@ -2319,15 +2414,14 @@ private fun MessageBubble(
                         }
                     }
 
-                    val imageShape = RoundedCornerShape(18.dp)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(imageShape)
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), imageShape)
+                            .clip(ImageBubbleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.16f), ImageBubbleShape)
                             .combinedClickable(
-                                onClick = onOpenImage,
-                                onLongClick = onOpenActions
+                                onClick = { onOpenImage(message) },
+                                onLongClick = { onOpenActions(message) }
                             )
                             .testTag("photo_message_${message.id}")
                     ) {
@@ -2342,12 +2436,12 @@ private fun MessageBubble(
                             )
                         } else {
                             val bmp by produceState<ImageBitmap?>(
-                                initialValue = MediaUtils.peekBase64ImageBitmap(message.mediaData),
+                                initialValue = MediaUtils.peekBase64ImageBitmap(message.mediaData, maxDimension = 640),
                                 key1 = message.mediaData
                             ) {
                                 if (value == null && message.mediaData.isNotBlank()) {
                                     value = withContext(Dispatchers.Default) {
-                                        MediaUtils.decodeBase64ToImageBitmap(message.mediaData)
+                                        MediaUtils.decodeBase64ToImageBitmap(message.mediaData, maxDimension = 640)
                                     }
                                 }
                             }
@@ -2379,7 +2473,7 @@ private fun MessageBubble(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(8.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(ReplyInnerShape)
                                 .background(Color.Black.copy(alpha = 0.58f))
                                 .padding(horizontal = 7.dp, vertical = 3.dp)
                         ) {
@@ -2420,14 +2514,17 @@ private fun MessageBubble(
                         .clip(bubbleShape)
                         .background(bubbleBrush)
                         .border(width = 1.dp, color = bubbleBorderColor, shape = bubbleShape)
-                        .combinedClickable(onClick = onOpenActions, onLongClick = onOpenActions)
+                        .combinedClickable(
+                            onClick = { onOpenActions(message) },
+                            onLongClick = { onOpenActions(message) }
+                        )
                         .padding(horizontal = 13.dp, vertical = 9.dp)
                 ) {
                     Column {
                         if (message.replyToPreview.isNotBlank() && !message.deleted) {
                             Surface(
                                 color = Color.Black.copy(alpha = if (isMine) 0.18f else 0.06f),
-                                shape = RoundedCornerShape(10.dp),
+                                shape = ReplyInnerShape,
                                 modifier = Modifier.padding(bottom = 6.dp)
                             ) {
                                 Text(
@@ -2545,19 +2642,19 @@ private fun MessageBubble(
                             MessageType.safeValueOf(message.type) == MessageType.VOICE -> {
                                 AudioWaveformBubble(
                                     isPlaying = isPlayingVoice,
-                                    progress = voiceProgress,
+                                    progressFlow = voiceProgressFlow,
                                     durationMs = message.audioDurationMs,
                                     waveform = message.waveform,
                                     tintColor = textColor,
                                     trackBgColor = textColor.copy(alpha = 0.35f),
-                                    onTogglePlay = onTogglePlayVoice,
+                                    onTogglePlay = { onTogglePlayVoice(message) },
                                     modifier = Modifier.width(220.dp)
                                 )
                             }
                             MessageType.safeValueOf(message.type) == MessageType.FILE -> {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable(onClick = onSaveFile)
+                                    modifier = Modifier.clickable { onSaveFile(message) }
                                 ) {
                                     Icon(Icons.Filled.Description, contentDescription = "File attachment", tint = textColor)
                                     Spacer(Modifier.width(8.dp))
@@ -2629,7 +2726,7 @@ private fun MessageBubble(
                             .size(30.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                            .clickable(onClick = onToggleReactionPicker)
+                            .clickable { onToggleReactionPicker(message) }
                             .testTag("quick_react_${message.id}")
                     ) {
                         Icon(
@@ -2659,7 +2756,7 @@ private fun MessageBubble(
                     grouped.forEach { (emoji, count) ->
                         val isMineReaction = myEmoji == emoji
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = PillShape,
                             color = if (isMineReaction) {
                                 CobaltPrimary.copy(alpha = 0.18f)
                             } else {
@@ -2674,8 +2771,8 @@ private fun MessageBubble(
                                 }
                             ),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { onSelectReaction(emoji) }
+                                .clip(PillShape)
+                                .clickable { onSelectReaction(message, emoji) }
                                 .testTag("reaction_pill_${message.id}_$emoji")
                         ) {
                             Row(

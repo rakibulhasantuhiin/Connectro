@@ -65,12 +65,14 @@ export class WebCallController {
   private notifiedCallIds = new Set<string>();
   private ringIntervalId: number | null = null;
   private ringTimeoutId: number | null = null;
+  private checkingTimerId: number | null = null;
   private disconnectRestartTimerId: number | null = null;
   private ringCtx: AudioContext | null = null;
   private state: WebCallState | null = null;
   private onStateChange: (s: WebCallState | null) => void;
   private pendingRemoteCandidates: RTCIceCandidateInit[] = [];
   private remoteDescriptionReady = false;
+  private rtcConfig: RTCConfiguration | null = null;
   private hasTurnRelay = false;
   private iceRestartAttempts = 0;
   private lastIceRestartMs = 0;
@@ -463,12 +465,13 @@ export class WebCallController {
     const nextFacing: 'user' | 'environment' =
       this.facingMode === 'user' ? 'environment' : 'user';
     try {
+      const lowData = this.isLowDataNetwork();
       const camStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: nextFacing },
-          width: { ideal: 1920, min: 640 },
-          height: { ideal: 1080, min: 360 },
-          frameRate: { ideal: 30, min: 15 }
+          width: { ideal: lowData ? 854 : 1280, min: 480 },
+          height: { ideal: lowData ? 480 : 720, min: 360 },
+          frameRate: { ideal: lowData ? 24 : 30, min: 15 }
         },
         audio: false
       });
@@ -585,28 +588,28 @@ export class WebCallController {
     }
 
     const lowData = this.isLowDataNetwork();
-    // Try adaptive HD/Full HD profiles -> standard video -> audio-only receive-only fallback
+    // Cap WiFi to 720p and mobile/low-data to 480p so keyframes never stall across LTE CGNAT/TURN
     const videoProfiles: MediaTrackConstraints[] = lowData
       ? [
           {
             facingMode: { ideal: 'user' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 24 }
+            width: { ideal: 854, min: 480 },
+            height: { ideal: 480, min: 360 },
+            frameRate: { ideal: 24, min: 15 }
           }
         ]
       : [
           {
             facingMode: { ideal: 'user' },
-            width: { ideal: 1920, min: 640 },
-            height: { ideal: 1080, min: 360 },
+            width: { ideal: 1280, min: 640 },
+            height: { ideal: 720, min: 360 },
             frameRate: { ideal: 30, min: 15 }
           },
           {
             facingMode: { ideal: 'user' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-            frameRate: { ideal: 30 }
+            width: { ideal: 854 },
+            height: { ideal: 480 },
+            frameRate: { ideal: 24 }
           }
         ];
 
@@ -657,7 +660,7 @@ export class WebCallController {
       }
       params.degradationPreference = lowData ? 'maintain-framerate' : 'balanced';
       params.encodings.forEach((enc) => {
-        enc.maxBitrate = lowData ? 850_000 : 1_800_000;
+        enc.maxBitrate = lowData ? 550_000 : 1_250_000;
         enc.maxFramerate = lowData ? 24 : 30;
       });
       await sender.setParameters(params);
@@ -678,13 +681,15 @@ export class WebCallController {
     this.localStream = stream;
     this.hasTurnRelay = iceConfig.hasTurnRelay;
 
-    const pc = new RTCPeerConnection({
+    const rtcConfig: RTCConfiguration = {
       iceServers: iceConfig.iceServers,
       iceTransportPolicy: iceConfig.forceRelay ? 'relay' : 'all',
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require',
       iceCandidatePoolSize: 10
-    });
+    };
+    this.rtcConfig = rtcConfig;
+    const pc = new RTCPeerConnection(rtcConfig);
     this.pc = pc;
 
     this.localStream.getTracks().forEach((track) => {
@@ -780,11 +785,15 @@ export class WebCallController {
 
     pc.oniceconnectionstatechange = () => {
       if (!this.state || this.state.callId !== callId || this.cancelledCalls.has(callId)) return;
-      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+      if (pc.iceConnectionState === 'new' || pc.iceConnectionState === 'checking') {
+        this.scheduleCheckingRestart(callId);
+      } else if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        this.clearCheckingTimer();
         this.clearDisconnectRestartTimer();
         this.iceRestartAttempts = 0;
         this.markConnected();
       } else if (pc.iceConnectionState === 'disconnected') {
+        this.clearCheckingTimer();
         this.emit({
           ...this.state,
           networkQuality: this.state.networkQuality
@@ -794,12 +803,19 @@ export class WebCallController {
         });
         this.scheduleDisconnectRestart(callId);
       } else if (pc.iceConnectionState === 'failed') {
+        this.clearCheckingTimer();
         this.clearDisconnectRestartTimer();
         const poorQuality: NetworkQualityStats = this.state.networkQuality
           ? { ...this.state.networkQuality, level: 'POOR' }
           : { level: 'POOR', rttMs: null, packetLossPct: null, usingRelay: false };
         if (this.iceRestartAttempts < 5) {
           this.iceRestartAttempts += 1;
+          if (this.iceRestartAttempts >= 2 && this.hasTurnRelay && this.rtcConfig) {
+            try {
+              this.rtcConfig = { ...this.rtcConfig, iceTransportPolicy: 'relay' };
+              pc.setConfiguration(this.rtcConfig);
+            } catch {}
+          }
           this.emit({
             ...this.state,
             networkQuality: poorQuality,
@@ -818,6 +834,7 @@ export class WebCallController {
           });
         }
       } else if (pc.iceConnectionState === 'closed') {
+        this.clearCheckingTimer();
         this.clearDisconnectRestartTimer();
         this.endCall();
       }
@@ -826,19 +843,56 @@ export class WebCallController {
     pc.onconnectionstatechange = () => {
       if (!this.state || this.state.callId !== callId || this.cancelledCalls.has(callId)) return;
       if (pc.connectionState === 'connected') {
+        this.clearCheckingTimer();
         this.clearDisconnectRestartTimer();
         this.iceRestartAttempts = 0;
         this.markConnected();
       } else if (pc.connectionState === 'failed') {
+        this.clearCheckingTimer();
         if (this.iceRestartAttempts < 5) {
           this.iceRestartAttempts += 1;
           void this.triggerIceRestart(callId);
         }
       } else if (pc.connectionState === 'closed') {
+        this.clearCheckingTimer();
         this.clearDisconnectRestartTimer();
         this.endCall();
       }
     };
+  }
+
+  private clearCheckingTimer(): void {
+    if (this.checkingTimerId !== null) {
+      window.clearTimeout(this.checkingTimerId);
+      this.checkingTimerId = null;
+    }
+  }
+
+  private scheduleCheckingRestart(callId: string): void {
+    this.clearCheckingTimer();
+    this.checkingTimerId = window.setTimeout(() => {
+      if (!this.pc || !this.state || this.state.callId !== callId || this.cancelledCalls.has(callId)) {
+        return;
+      }
+      if (this.pc.iceConnectionState === 'new' || this.pc.iceConnectionState === 'checking') {
+        if (this.iceRestartAttempts < 5) {
+          this.iceRestartAttempts += 1;
+          if (this.iceRestartAttempts >= 2 && this.hasTurnRelay && this.rtcConfig) {
+            try {
+              this.rtcConfig = { ...this.rtcConfig, iceTransportPolicy: 'relay' };
+              this.pc.setConfiguration(this.rtcConfig);
+            } catch {}
+          }
+          this.emit({
+            ...this.state,
+            errorMessage: this.hasTurnRelay
+              ? 'Cross-network route slow, switching relay...'
+              : 'Retrying cross-network route...'
+          });
+          void this.triggerIceRestart(callId);
+        }
+      }
+    }, 6_500);
   }
 
   private clearDisconnectRestartTimer(): void {
@@ -1400,6 +1454,7 @@ export class WebCallController {
     this.networkWatchCleanup?.();
     this.networkWatchCleanup = null;
     this.stopStatsPolling();
+    this.clearCheckingTimer();
     this.clearDisconnectRestartTimer();
     this.iceRestartAttempts = 0;
     this.lastIceRestartMs = 0;
@@ -1408,6 +1463,7 @@ export class WebCallController {
     this.lastHandledRestartNonce = '';
     this.callDocCreatedOnServer = false;
     this.pendingOutgoingCandidates = [];
+    this.rtcConfig = null;
     this.hasTurnRelay = false;
     this.stopRingtone();
     this.stopOutgoingTone();

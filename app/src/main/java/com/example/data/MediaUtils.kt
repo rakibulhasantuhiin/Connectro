@@ -453,30 +453,55 @@ object MediaUtils {
         }
     }
 
-    private val imageBitmapCache = LruCache<String, ImageBitmap>(96)
+    private val imageBitmapCache = LruCache<String, ImageBitmap>(160)
 
-    private fun cacheKeyFor(data: String): String =
-        "${data.length}_${data.hashCode()}_${data.take(24)}"
+    private fun cacheKeyFor(data: String, maxDimension: Int): String =
+        "${maxDimension}_${data.length}_${data.take(24)}_${data.takeLast(24)}"
 
-    fun peekBase64ImageBitmap(data: String): ImageBitmap? {
+    fun peekBase64ImageBitmap(data: String, maxDimension: Int = 0): ImageBitmap? {
         if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) return null
-        return imageBitmapCache.get(cacheKeyFor(data))
+        return imageBitmapCache.get(cacheKeyFor(data, maxDimension))
     }
 
-    fun decodeBase64ToImageBitmap(data: String): ImageBitmap? {
+    fun decodeBase64ToImageBitmap(data: String, maxDimension: Int = 0): ImageBitmap? {
         if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) return null
-        val key = cacheKeyFor(data)
+        val key = cacheKeyFor(data, maxDimension)
         imageBitmapCache.get(key)?.let { return it }
         return try {
             val clean = data.substringAfter("base64,", data)
             val bytes = Base64.decode(clean, Base64.DEFAULT)
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            val decoded = if (maxDimension > 0) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= maxDimension &&
+                    bounds.outHeight / (sample * 2) >= maxDimension
+                ) {
+                    sample *= 2
+                }
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            } else {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+            val bmp = decoded?.asImageBitmap()
             if (bmp != null) {
                 imageBitmapCache.put(key, bmp)
             }
             bmp
         } catch (_: Exception) {
             null
+        }
+    }
+
+    suspend fun prewarmThumbnails(items: List<Pair<String, Int>>) = withContext(Dispatchers.Default) {
+        for ((data, maxDim) in items) {
+            if (data.isBlank() || data.startsWith("http://") || data.startsWith("https://")) continue
+            if (peekBase64ImageBitmap(data, maxDim) == null) {
+                decodeBase64ToImageBitmap(data, maxDim)
+            }
         }
     }
 

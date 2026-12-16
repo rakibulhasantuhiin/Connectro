@@ -17,17 +17,24 @@ import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.Looper
 import android.util.Base64
+import android.util.LruCache
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.content.LocusIdCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.AppReleaseInfo
 import com.example.model.UserProfile
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 object ConnectroNotificationManager {
@@ -52,6 +59,9 @@ object ConnectroNotificationManager {
     const val EXTRA_OPEN_TAB = "extra_open_tab"
     const val EXTRA_OPEN_UPDATE_SHEET = "extra_open_update_sheet"
 
+    private const val CONNECTRO_ACCENT = 0xFF1E6FFF.toInt()
+    private const val CONVERSATION_CATEGORY = "android.shortcut.conversation"
+
     private data class BufferedChatMessage(
         val senderUid: String,
         val senderName: String,
@@ -63,6 +73,7 @@ object ConnectroNotificationManager {
     private val chatMessageBuffers = ConcurrentHashMap<String, MutableList<BufferedChatMessage>>()
     private val chatTitles = ConcurrentHashMap<String, String>()
     private val chatGroupFlags = ConcurrentHashMap<String, Boolean>()
+    private val avatarBitmapCache = object : LruCache<String, Bitmap>(64) {}
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -159,7 +170,8 @@ object ConnectroNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(context, CHANNEL_SYNC)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_message)
+            .setColor(CONNECTRO_ACCENT)
             .setContentTitle("Connectro")
             .setContentText("Instant messages & alerts active")
             .setContentIntent(contentPending)
@@ -248,6 +260,36 @@ object ConnectroNotificationManager {
         } catch (_: SecurityException) {}
     }
 
+    private fun pushConversationShortcut(
+        context: Context,
+        chatId: String,
+        title: String,
+        person: Person?,
+        avatarBitmap: Bitmap?
+    ): String {
+        val shortcutId = "chat_$chatId"
+        try {
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_OPEN_CHAT_ID, chatId)
+            }
+            val builder = ShortcutInfoCompat.Builder(context, shortcutId)
+                .setShortLabel(title.ifBlank { "Connectro" })
+                .setLongLived(true)
+                .setCategories(setOf(CONVERSATION_CATEGORY))
+                .setIntent(openIntent)
+            if (person != null) {
+                builder.setPerson(person)
+            }
+            if (avatarBitmap != null) {
+                builder.setIcon(IconCompat.createWithBitmap(avatarBitmap))
+            }
+            ShortcutManagerCompat.pushDynamicShortcut(context, builder.build())
+        } catch (_: Exception) {}
+        return shortcutId
+    }
+
     private fun postChatStyleNotification(
         context: Context,
         chatId: String,
@@ -265,9 +307,12 @@ object ConnectroNotificationManager {
 
         val buffer = chatMessageBuffers[chatId] ?: return
         var latestAvatar: Bitmap? = null
+        var latestSenderPerson: Person? = null
+        var latestMessageText = ""
         synchronized(buffer) {
             for (item in buffer) {
                 if (item.avatarBitmap != null) latestAvatar = item.avatarBitmap
+                latestMessageText = item.text
                 val senderPerson = if (item.senderUid == "__self__") {
                     null
                 } else {
@@ -281,9 +326,26 @@ object ConnectroNotificationManager {
                         }
                         .build()
                 }
+                if (senderPerson != null) {
+                    latestSenderPerson = senderPerson
+                }
                 style.addMessage(item.text, item.timestampMs, senderPerson)
             }
         }
+
+        val resolvedAvatar = latestAvatar ?: createInitialsBitmap(title)
+        val shortcutPerson = latestSenderPerson ?: Person.Builder()
+            .setName(title)
+            .setKey(chatId)
+            .setIcon(IconCompat.createWithBitmap(resolvedAvatar))
+            .build()
+        val shortcutId = pushConversationShortcut(
+            context = context,
+            chatId = chatId,
+            title = title,
+            person = shortcutPerson,
+            avatarBitmap = resolvedAvatar
+        )
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -318,7 +380,7 @@ object ConnectroNotificationManager {
         )
 
         val replyAction = NotificationCompat.Action.Builder(
-            R.drawable.ic_launcher_foreground,
+            R.drawable.ic_notif_reply,
             "Reply",
             replyPending
         )
@@ -338,13 +400,19 @@ object ConnectroNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val markReadAction = NotificationCompat.Action.Builder(
-            R.drawable.ic_launcher_foreground,
+            R.drawable.ic_notif_check,
             "Mark read",
             markReadPending
         ).build()
 
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_message)
+            .setColor(CONNECTRO_ACCENT)
+            .setContentTitle(title)
+            .setContentText(latestMessageText.ifBlank { "New message" })
+            .setLargeIcon(resolvedAvatar)
+            .setShortcutId(shortcutId)
+            .setLocusId(LocusIdCompat(shortcutId))
             .setStyle(style)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -354,15 +422,6 @@ object ConnectroNotificationManager {
             .setContentIntent(contentPending)
             .addAction(replyAction)
             .addAction(markReadAction)
-
-        if (latestAvatar != null) {
-            builder.setLargeIcon(latestAvatar)
-        } else {
-            val fallbackAvatar = buffer.lastOrNull()?.avatarBitmap
-            if (fallbackAvatar != null) {
-                builder.setLargeIcon(fallbackAvatar)
-            }
-        }
 
         try {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())
@@ -399,7 +458,8 @@ object ConnectroNotificationManager {
 
         val avatarBmp = decodeCircularAvatar(actorAvatarBase64, actorName)
         val builder = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_message)
+            .setColor(CONNECTRO_ACCENT)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -441,7 +501,8 @@ object ConnectroNotificationManager {
         val avatarBmp = decodeCircularAvatar(contact.avatarData, name)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_SOCIAL)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_message)
+            .setColor(CONNECTRO_ACCENT)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -476,7 +537,8 @@ object ConnectroNotificationManager {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_UPDATES)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notif_message)
+            .setColor(CONNECTRO_ACCENT)
             .setContentTitle("${release.title} (v${release.versionName})")
             .setContentText(release.changelog)
             .setStyle(NotificationCompat.BigTextStyle().bigText(release.changelog))
@@ -485,7 +547,7 @@ object ConnectroNotificationManager {
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(
-                R.drawable.ic_launcher_foreground,
+                R.drawable.ic_notif_check,
                 "Update Now",
                 pendingIntent
             )
@@ -501,33 +563,103 @@ object ConnectroNotificationManager {
         decodeCircularAvatar(base64OrUrl, fallbackName)
 
     private fun decodeCircularAvatar(base64OrUrl: String, fallbackName: String): Bitmap? {
-        val rawBitmap = if (base64OrUrl.isNotBlank() && !base64OrUrl.startsWith("http")) {
-            try {
-                val payload = base64OrUrl.substringAfter("base64,", base64OrUrl)
-                val bytes = Base64.decode(payload, Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (_: Exception) {
-                null
-            }
+        val trimmed = base64OrUrl.trim()
+        val cacheKey = if (trimmed.isNotEmpty()) {
+            "${trimmed.length}_${trimmed.take(24)}_${trimmed.takeLast(24)}"
         } else {
             null
-        } ?: createInitialsBitmap(fallbackName)
+        }
+        if (cacheKey != null) {
+            synchronized(avatarBitmapCache) {
+                avatarBitmapCache.get(cacheKey)
+            }?.let { return it }
+        }
 
-        val size = 128
-        val scaled = Bitmap.createScaledBitmap(rawBitmap, size, size, true)
+        val decodedBitmap: Bitmap? = when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> {
+                if (Looper.myLooper() != Looper.getMainLooper()) {
+                    downloadSampledBitmap(trimmed, 192)
+                } else {
+                    null
+                }
+            }
+            trimmed.isNotBlank() -> {
+                try {
+                    val payload = trimmed.substringAfter("base64,", trimmed)
+                    val bytes = Base64.decode(payload, Base64.DEFAULT)
+                    decodeSampledByteArray(bytes, 192)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            else -> null
+        }
+
+        val source = decodedBitmap ?: createInitialsBitmap(fallbackName)
+        val size = 144
+        val circular = toCircularCenterCrop(source, size)
+        if (decodedBitmap != null && cacheKey != null) {
+            synchronized(avatarBitmapCache) {
+                avatarBitmapCache.put(cacheKey, circular)
+            }
+        }
+        return circular
+    }
+
+    private fun downloadSampledBitmap(urlString: String, targetSize: Int): Bitmap? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 3_000
+                readTimeout = 3_000
+                instanceFollowRedirects = true
+                doInput = true
+            }
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            decodeSampledByteArray(bytes, targetSize)
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun decodeSampledByteArray(bytes: ByteArray, targetSize: Int): Bitmap? {
+        if (bytes.isEmpty()) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= targetSize && bounds.outHeight / (sample * 2) >= targetSize) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
+    private fun toCircularCenterCrop(src: Bitmap, size: Int): Bitmap {
         val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val rect = Rect(0, 0, size, size)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawARGB(0, 0, 0, 0)
         canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-        canvas.drawBitmap(scaled, rect, rect, paint)
+
+        val minEdge = minOf(src.width, src.height).coerceAtLeast(1)
+        val left = ((src.width - minEdge) / 2).coerceAtLeast(0)
+        val top = ((src.height - minEdge) / 2).coerceAtLeast(0)
+        val srcRect = Rect(left, top, left + minEdge, top + minEdge)
+        val dstRect = Rect(0, 0, size, size)
+        canvas.drawBitmap(src, srcRect, dstRect, paint)
         return output
     }
 
     private fun createInitialsBitmap(name: String): Bitmap {
-        val size = 128
+        val size = 144
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -537,7 +669,7 @@ object ConnectroNotificationManager {
         val initial = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "C"
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
-            textSize = 56f
+            textSize = 62f
             textAlign = Paint.Align.CENTER
             isFakeBoldText = true
         }

@@ -784,7 +784,7 @@ private fun ConnectionsListBody(
                 EmptyStateView(title = "Empty list", subtitle = "No connections to display yet.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.data, key = { it.uid }) { user ->
+                    items(state.data, key = { it.uid }, contentType = { "connection_row" }) { user ->
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -968,7 +968,7 @@ fun NotificationsScreen(
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(s.data, key = { it.id }) { notif ->
+                        items(s.data, key = { it.id }, contentType = { "notification_row" }) { notif ->
                             NotificationCard(
                                 notif = notif,
                                 onClick = {

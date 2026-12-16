@@ -40,10 +40,27 @@ object RtcIceServerProvider {
         PeerConnection.IceServer.builder("stun:stun.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun1.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun2.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun3.l.google.com:19302").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stun4.l.google.com:19302").createIceServer(),
         PeerConnection.IceServer.builder("stun:stun.cloudflare.com:3478").createIceServer(),
-        PeerConnection.IceServer.builder("stun:stunserver2025.stunprotocol.org:3478").createIceServer()
+        PeerConnection.IceServer.builder("stun:openrelay.metered.ca:80").createIceServer()
+    )
+
+    private fun builtInFallbackTurnServers(): List<PeerConnection.IceServer> = listOf(
+        PeerConnection.IceServer.builder("turn:openrelay.metered.ca:80")
+            .setUsername("openrelayproject")
+            .setPassword("openrelayproject")
+            .createIceServer(),
+        PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443")
+            .setUsername("openrelayproject")
+            .setPassword("openrelayproject")
+            .createIceServer(),
+        PeerConnection.IceServer.builder("turn:openrelay.metered.ca:443?transport=tcp")
+            .setUsername("openrelayproject")
+            .setPassword("openrelayproject")
+            .createIceServer(),
+        PeerConnection.IceServer.builder("turns:openrelay.metered.ca:443?transport=tcp")
+            .setUsername("openrelayproject")
+            .setPassword("openrelayproject")
+            .createIceServer()
     )
 
     suspend fun warmup(context: Context) {
@@ -117,7 +134,14 @@ object RtcIceServerProvider {
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Using fallback STUN servers (rtcConfig fetch failed: ${e.message})")
+            Log.w(TAG, "Using fallback STUN/TURN servers (rtcConfig fetch failed: ${e.message})")
+        }
+
+        // Always provide built-in TURN relay fallback when admin has not configured dedicated TURN,
+        // so Mobile Data (LTE CGNAT) <-> Wi-Fi video & audio calls still traverse symmetric NAT.
+        if (!hasTurn) {
+            servers.addAll(builtInFallbackTurnServers())
+            hasTurn = true
         }
 
         val resolved = ResolvedIceConfig(
@@ -131,50 +155,57 @@ object RtcIceServerProvider {
     }
 
     private fun fetchMeteredIceServers(domain: String, apiKey: String): List<PeerConnection.IceServer> {
-        val result = mutableListOf<PeerConnection.IceServer>()
-        var conn: HttpURLConnection? = null
-        try {
-            val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-            val endpoint = URL("https://$domain/api/v1/turn/credential?apiKey=$encodedKey")
-            conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 1800
-                readTimeout = 1800
-            }
-            if (conn.responseCode in 200..299) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val arr = JSONArray(body)
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val urlsList = mutableListOf<String>()
-                    val rawUrls = obj.opt("urls")
-                    when (rawUrls) {
-                        is String -> if (rawUrls.isNotBlank()) urlsList.add(rawUrls.trim())
-                        is JSONArray -> {
-                            for (j in 0 until rawUrls.length()) {
-                                val u = rawUrls.optString(j).trim()
-                                if (u.isNotBlank()) urlsList.add(u)
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val candidateUrls = listOf(
+            "https://$domain/api/v1/turn/credential?apiKey=$encodedKey",
+            "https://$domain/api/v1/turn/credentials?apiKey=$encodedKey"
+        )
+        for (rawEndpoint in candidateUrls) {
+            var conn: HttpURLConnection? = null
+            try {
+                val endpoint = URL(rawEndpoint)
+                conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 1800
+                    readTimeout = 1800
+                }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val arr = JSONArray(body)
+                    val result = mutableListOf<PeerConnection.IceServer>()
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val urlsList = mutableListOf<String>()
+                        val rawUrls = obj.opt("urls")
+                        when (rawUrls) {
+                            is String -> if (rawUrls.isNotBlank()) urlsList.add(rawUrls.trim())
+                            is JSONArray -> {
+                                for (j in 0 until rawUrls.length()) {
+                                    val u = rawUrls.optString(j).trim()
+                                    if (u.isNotBlank()) urlsList.add(u)
+                                }
                             }
                         }
+                        if (urlsList.isEmpty()) continue
+                        val username = obj.optString("username", "")
+                        val credential = obj.optString("credential", "")
+                        val builder = PeerConnection.IceServer.builder(urlsList)
+                        if (username.isNotBlank()) builder.setUsername(username)
+                        if (credential.isNotBlank()) builder.setPassword(credential)
+                        result.add(builder.createIceServer())
                     }
-                    if (urlsList.isEmpty()) continue
-                    val username = obj.optString("username", "")
-                    val credential = obj.optString("credential", "")
-                    val builder = PeerConnection.IceServer.builder(urlsList)
-                    if (username.isNotBlank()) builder.setUsername(username)
-                    if (credential.isNotBlank()) builder.setPassword(credential)
-                    result.add(builder.createIceServer())
+                    if (result.isNotEmpty()) return result
+                } else {
+                    Log.w(TAG, "Metered TURN API ($rawEndpoint) returned HTTP ${conn.responseCode}")
                 }
-            } else {
-                Log.w(TAG, "Metered TURN API returned HTTP ${conn.responseCode}")
+            } catch (e: Exception) {
+                Log.w(TAG, "Metered TURN credential fetch error: ${e.message}")
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {}
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Metered TURN credential fetch error: ${e.message}")
-        } finally {
-            try {
-                conn?.disconnect()
-            } catch (_: Exception) {}
         }
-        return result
+        return emptyList()
     }
 }

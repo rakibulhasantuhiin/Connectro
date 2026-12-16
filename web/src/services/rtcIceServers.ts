@@ -11,10 +11,31 @@ const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun3.l.google.com:19302' },
-  { urls: 'stun:stun4.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:stunserver2025.stunprotocol.org:3478' }
+  { urls: 'stun:openrelay.metered.ca:80' }
+];
+
+const BUILTIN_FALLBACK_TURN_SERVERS: RTCIceServer[] = [
+  {
+    urls: 'turn:openrelay.metered.ca:80',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  },
+  {
+    urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  }
 ];
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
@@ -39,22 +60,27 @@ async function fetchMeteredCredentials(domain: string, apiKey: string): Promise<
   const cleanKey = apiKey.trim();
   if (!cleanDomain || !cleanKey) return [];
 
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 1800);
-  try {
-    const res = await fetch(
-      `https://${cleanDomain}/api/v1/turn/credential?apiKey=${encodeURIComponent(cleanKey)}`,
-      { signal: controller.signal }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    if (!Array.isArray(data)) return [];
-    return data.filter((item): item is RTCIceServer => Boolean(item && item.urls));
-  } catch {
-    return [];
-  } finally {
-    window.clearTimeout(timer);
+  const endpoints = [
+    `https://${cleanDomain}/api/v1/turn/credential?apiKey=${encodeURIComponent(cleanKey)}`,
+    `https://${cleanDomain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(cleanKey)}`
+  ];
+  for (const url of endpoints) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 1800);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (!Array.isArray(data)) continue;
+      const filtered = data.filter((item): item is RTCIceServer => Boolean(item && item.urls));
+      if (filtered.length > 0) return filtered;
+    } catch {
+      // try next path
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
+  return [];
 }
 
 export async function resolveIceServers(): Promise<ResolvedIceConfig> {
@@ -131,6 +157,11 @@ export async function resolveIceServers(): Promise<ResolvedIceConfig> {
     if (envCred) entry.credential = envCred;
     servers.push(entry);
     if (isTurnUrl(normalized)) hasTurnRelay = true;
+  }
+
+  if (!hasTurnRelay) {
+    servers.push(...BUILTIN_FALLBACK_TURN_SERVERS);
+    hasTurnRelay = true;
   }
 
   const resolved: ResolvedIceConfig = {

@@ -5,10 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ChatRepository
 import com.example.data.LocalCacheStore
+import com.example.data.MediaUtils
 import com.example.data.MessageMemoryCache
 import com.example.data.StoryRepository
 import com.example.data.UserRepository
 import com.example.data.unwrapFirestoreMessage
+import com.example.model.MessageType
 import com.example.model.Chat
 import com.example.model.ChatMember
 import com.example.model.Story
@@ -37,33 +39,51 @@ class ChatListViewModel(
 ) : ViewModel() {
 
     private val localCache = appContext?.let { LocalCacheStore(it, currentUserId) }
-    private val initialCachedChats = localCache?.loadChats().orEmpty()
-    private val initialCachedMembers = localCache?.loadChatMembers().orEmpty()
-    private val initialCachedProfiles = localCache?.loadProfiles().orEmpty()
+    private val initialCachedChats = MessageMemoryCache.getChats(currentUserId)
+    private val initialCachedMembers = MessageMemoryCache.getChatMembers(currentUserId)
+    private val initialCachedProfiles = MessageMemoryCache.getProfiles(currentUserId)
 
-    val chatsState: StateFlow<UiState<List<Chat>>> = chatRepo.observeChats(currentUserId)
-        .onEach { chats ->
-            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChats(chats) }
-        }
-        .map<List<Chat>, UiState<List<Chat>>> { UiState.Success(it) }
-        .catch { error ->
-            if (initialCachedChats.isNotEmpty()) {
-                emit(UiState.Success(initialCachedChats))
-            } else {
-                emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load chats")))
-            }
-        }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000L),
-            if (initialCachedChats.isNotEmpty()) UiState.Success(initialCachedChats) else UiState.Loading
-        )
+    private val _diskChats = MutableStateFlow(initialCachedChats)
+    private val _diskMembers = MutableStateFlow(initialCachedMembers)
 
-    val chatMembersMap: StateFlow<Map<String, ChatMember>> = chatRepo.observeChatMembers(currentUserId)
-        .onEach { members ->
-            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(members) }
+    val chatsState: StateFlow<UiState<List<Chat>>> = combine(
+        chatRepo.observeChats(currentUserId),
+        _diskChats
+    ) { live, disk ->
+        if (live.isNotEmpty()) {
+            MessageMemoryCache.putChats(currentUserId, live)
+            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChats(live) }
+            UiState.Success(live) as UiState<List<Chat>>
+        } else if (disk.isNotEmpty()) {
+            UiState.Success(disk) as UiState<List<Chat>>
+        } else {
+            UiState.Success(emptyList<Chat>()) as UiState<List<Chat>>
         }
-        .catch { emit(initialCachedMembers) }
+    }.catch { error ->
+        val cached = _diskChats.value
+        if (cached.isNotEmpty()) {
+            emit(UiState.Success(cached))
+        } else {
+            emit(UiState.Error(unwrapFirestoreMessage(error, "Failed to load chats")))
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        if (initialCachedChats.isNotEmpty()) UiState.Success(initialCachedChats) else UiState.Loading
+    )
+
+    val chatMembersMap: StateFlow<Map<String, ChatMember>> = combine(
+        chatRepo.observeChatMembers(currentUserId),
+        _diskMembers
+    ) { live, disk ->
+        if (live.isNotEmpty()) {
+            MessageMemoryCache.putChatMembers(currentUserId, live)
+            viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(live) }
+            live
+        } else {
+            disk
+        }
+    }.catch { emit(_diskMembers.value) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedMembers)
 
     private val _followedPrivateStories = MutableStateFlow<List<Story>>(emptyList())
@@ -96,6 +116,35 @@ class ChatListViewModel(
     private val profileRefreshTtlMs = 10L * 60L * 1000L
 
     init {
+        if (initialCachedChats.isEmpty() || initialCachedMembers.isEmpty() || initialCachedProfiles.isEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                if (initialCachedChats.isEmpty()) {
+                    val diskChats = localCache?.loadChats().orEmpty()
+                    if (diskChats.isNotEmpty()) {
+                        MessageMemoryCache.putChats(currentUserId, diskChats)
+                        _diskChats.value = diskChats
+                    }
+                }
+                if (initialCachedMembers.isEmpty()) {
+                    val diskMembers = localCache?.loadChatMembers().orEmpty()
+                    if (diskMembers.isNotEmpty()) {
+                        MessageMemoryCache.putChatMembers(currentUserId, diskMembers)
+                        _diskMembers.value = diskMembers
+                    }
+                }
+                if (initialCachedProfiles.isEmpty()) {
+                    val diskProfiles = localCache?.loadProfiles().orEmpty()
+                    if (diskProfiles.isNotEmpty()) {
+                        MessageMemoryCache.putProfiles(currentUserId, diskProfiles)
+                        _peerProfiles.value = diskProfiles + _peerProfiles.value
+                        val avatars = diskProfiles.values.mapNotNull {
+                            it.avatarData.takeIf { av -> av.isNotBlank() }?.let { av -> av to 192 }
+                        }.take(25)
+                        if (avatars.isNotEmpty()) MediaUtils.prewarmThumbnails(avatars)
+                    }
+                }
+            }
+        }
         refreshPrivateStories()
         viewModelScope.launch(Dispatchers.IO) {
             storyRepo.cleanupExpiredOwnStories(currentUserId)
@@ -114,6 +163,7 @@ class ChatListViewModel(
                     if (loaded.isNotEmpty()) {
                         val merged = _peerProfiles.value + loaded
                         _peerProfiles.value = merged
+                        MessageMemoryCache.putProfiles(currentUserId, merged)
                         launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                     }
                 }
@@ -137,10 +187,17 @@ class ChatListViewModel(
                         if (loaded.isNotEmpty()) {
                             val merged = _peerProfiles.value + loaded
                             _peerProfiles.value = merged
+                            MessageMemoryCache.putProfiles(currentUserId, merged)
+                            launch(Dispatchers.Default) {
+                                val avatars = loaded.values.mapNotNull {
+                                    it.avatarData.takeIf { av -> av.isNotBlank() }?.let { av -> av to 192 }
+                                }
+                                if (avatars.isNotEmpty()) MediaUtils.prewarmThumbnails(avatars)
+                            }
                             launch(Dispatchers.IO) { localCache?.saveProfiles(merged) }
                         }
                     }
-                    // Pre-warm top 6 recent chats in background so opening any inbox is 0ms instant
+                    // Pre-warm top 6 recent chats + thumbnails in background so opening any inbox is 0ms instant
                     val toPrefetch = state.data.take(6).map { it.id }.filter { prefetchedChatIds.add(it) }
                     if (toPrefetch.isNotEmpty()) {
                         launch(Dispatchers.IO) {
@@ -152,6 +209,14 @@ class ChatListViewModel(
                                 val fresh = chatRepo.prefetchLatestMessages(cid, currentUserId)
                                 if (fresh.isNotEmpty()) {
                                     localCache?.saveMessages(cid, fresh)
+                                    val imgs = fresh.asSequence()
+                                        .filter { MessageType.safeValueOf(it.type) == MessageType.IMAGE && it.mediaData.isNotBlank() }
+                                        .take(6)
+                                        .map { it.mediaData to 640 }
+                                        .toList()
+                                    if (imgs.isNotEmpty()) {
+                                        MediaUtils.prewarmThumbnails(imgs)
+                                    }
                                 }
                             }
                         }

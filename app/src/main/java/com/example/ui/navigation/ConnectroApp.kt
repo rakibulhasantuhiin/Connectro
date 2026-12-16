@@ -724,28 +724,28 @@ private fun ConnectroMainNavHost(
                         navController = navController,
                         startDestination = ConnectroRoutes.CHATS,
                         enterTransition = {
-                            fadeIn(animationSpec = tween(140, easing = liquidEase)) +
-                                slideInHorizontally(animationSpec = tween(160, easing = liquidEase)) { it / 10 }
+                            fadeIn(animationSpec = tween(200, easing = liquidEase)) +
+                                slideInHorizontally(animationSpec = tween(210, easing = liquidEase)) { it / 10 }
                         },
                         exitTransition = {
-                            fadeOut(animationSpec = tween(120, easing = liquidEase)) +
-                                slideOutHorizontally(animationSpec = tween(140, easing = liquidEase)) { -it / 14 }
+                            fadeOut(animationSpec = tween(160, easing = liquidEase)) +
+                                slideOutHorizontally(animationSpec = tween(180, easing = liquidEase)) { -it / 14 }
                         },
                         popEnterTransition = {
-                            fadeIn(animationSpec = tween(140, easing = liquidEase)) +
-                                slideInHorizontally(animationSpec = tween(150, easing = liquidEase)) { -it / 12 }
+                            fadeIn(animationSpec = tween(190, easing = liquidEase)) +
+                                slideInHorizontally(animationSpec = tween(200, easing = liquidEase)) { -it / 12 }
                         },
                         popExitTransition = {
-                            fadeOut(animationSpec = tween(120, easing = liquidEase)) +
-                                slideOutHorizontally(animationSpec = tween(150, easing = liquidEase)) { it / 8 }
+                            fadeOut(animationSpec = tween(160, easing = liquidEase)) +
+                                slideOutHorizontally(animationSpec = tween(190, easing = liquidEase)) { it / 8 }
                         }
                     ) {
                         composable(
                             route = ConnectroRoutes.CHATS,
-                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
                         ) {
                             HomeChatListScreen(
                                 currentUser = currentUser,
@@ -787,10 +787,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.CONTACTS,
-                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
                         ) {
                             ContactsSearchScreen(
                                 currentUser = currentUser,
@@ -807,10 +807,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.NOTIFICATIONS,
-                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
                         ) {
                             NotificationsScreen(
                                 sessionViewModel = sessionViewModel,
@@ -830,10 +830,10 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.MY_PROFILE,
-                            enterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(90, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(110, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(90, easing = liquidEase)) }
+                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
+                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
+                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
                         ) {
                             UserProfileScreen(
                                 targetUid = currentUser.uid,

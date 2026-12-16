@@ -74,17 +74,17 @@ class WebRtcAudioClient(
 ) {
     companion object {
         private const val TAG = "WebRtcAudioClient"
-        private const val WIFI_TARGET_WIDTH = 1920
-        private const val WIFI_TARGET_HEIGHT = 1080
+        private const val WIFI_TARGET_WIDTH = 1280
+        private const val WIFI_TARGET_HEIGHT = 720
         private const val WIFI_TARGET_FPS = 30
-        private const val WIFI_MAX_VIDEO_BITRATE_BPS = 2_200_000
+        private const val WIFI_MAX_VIDEO_BITRATE_BPS = 1_250_000
 
-        private const val MOBILE_TARGET_WIDTH = 1280
-        private const val MOBILE_TARGET_HEIGHT = 720
+        private const val MOBILE_TARGET_WIDTH = 854
+        private const val MOBILE_TARGET_HEIGHT = 480
         private const val MOBILE_TARGET_FPS = 24
-        private const val MOBILE_MAX_VIDEO_BITRATE_BPS = 950_000
+        private const val MOBILE_MAX_VIDEO_BITRATE_BPS = 550_000
 
-        private const val MIN_VIDEO_BITRATE_BPS = 60_000
+        private const val MIN_VIDEO_BITRATE_BPS = 80_000
         private const val AUDIO_MAX_BITRATE_BPS = 48_000
 
         @Volatile
@@ -129,6 +129,8 @@ class WebRtcAudioClient(
     private var lastRemoteVideoTrackRef: VideoTrack? = null
     private var lastAppliedAnswerSdp: String? = null
 
+    private var lastRtcConfig: PeerConnection.RTCConfiguration? = null
+    private var checkingTimeoutRunnable: Runnable? = null
     private var disconnectRestartRunnable: Runnable? = null
     private var iceRestartAttempts = 0
     private var statsRunnable: Runnable? = null
@@ -217,6 +219,43 @@ class WebRtcAudioClient(
         } catch (e: Exception) {
             Log.w(TAG, "Switch camera exception", e)
         }
+    }
+
+    private fun cancelCheckingTimer() {
+        checkingTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        checkingTimeoutRunnable = null
+    }
+
+    private fun scheduleCheckingRestart(delayMs: Long = 6_500L) {
+        cancelCheckingTimer()
+        val task = Runnable {
+            if (closed) return@Runnable
+            val state = peerConnection?.iceConnectionState()
+            if (state == PeerConnection.IceConnectionState.NEW ||
+                state == PeerConnection.IceConnectionState.CHECKING
+            ) {
+                if (iceRestartAttempts < 5) {
+                    iceRestartAttempts++
+                    if (iceRestartAttempts >= 2 && iceConfig.hasTurnRelay) {
+                        try {
+                            lastRtcConfig?.let { cfg ->
+                                cfg.iceTransportsType = PeerConnection.IceTransportsType.RELAY
+                                peerConnection?.setConfiguration(cfg)
+                            }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to switch RTCConfiguration to RELAY", e)
+                        }
+                    }
+                    onIceStateMessage(
+                        if (iceConfig.hasTurnRelay) "Cross-network route slow, switching relay..."
+                        else "Retrying cross-network route..."
+                    )
+                    onIceRestartNeeded()
+                }
+            }
+        }
+        checkingTimeoutRunnable = task
+        mainHandler.postDelayed(task, delayMs)
     }
 
     private fun cancelDisconnectRestartTimer() {
@@ -336,6 +375,7 @@ class WebRtcAudioClient(
             candidateNetworkPolicy = PeerConnection.CandidateNetworkPolicy.ALL
             iceCandidatePoolSize = 10
         }
+        lastRtcConfig = rtcConfig
 
         val pc = factory.createPeerConnection(rtcConfig, object : PeerConnection.Observer {
             override fun onSignalingChange(newState: PeerConnection.SignalingState?) {}
@@ -344,8 +384,13 @@ class WebRtcAudioClient(
                 Log.d(TAG, "ICE state -> $newState (hasTurn=${iceConfig.hasTurnRelay})")
                 currentIceState = newState
                 when (newState) {
+                    PeerConnection.IceConnectionState.NEW,
+                    PeerConnection.IceConnectionState.CHECKING -> {
+                        scheduleCheckingRestart(6_500L)
+                    }
                     PeerConnection.IceConnectionState.CONNECTED,
                     PeerConnection.IceConnectionState.COMPLETED -> {
+                        cancelCheckingTimer()
                         cancelDisconnectRestartTimer()
                         iceRestartAttempts = 0
                         onIceStateMessage(null)
@@ -353,6 +398,7 @@ class WebRtcAudioClient(
                         startStatsPolling()
                     }
                     PeerConnection.IceConnectionState.DISCONNECTED -> {
+                        cancelCheckingTimer()
                         val degraded = lastReportedQuality?.copy(level = NetworkQualityLevel.POOR)
                             ?: CallNetworkQuality(NetworkQualityLevel.POOR, null, null, false)
                         lastReportedQuality = degraded
@@ -361,6 +407,7 @@ class WebRtcAudioClient(
                         scheduleDisconnectRestart(3_200L)
                     }
                     PeerConnection.IceConnectionState.FAILED -> {
+                        cancelCheckingTimer()
                         cancelDisconnectRestartTimer()
                         val degraded = lastReportedQuality?.copy(level = NetworkQualityLevel.POOR)
                             ?: CallNetworkQuality(NetworkQualityLevel.POOR, null, null, false)
@@ -368,6 +415,14 @@ class WebRtcAudioClient(
                         onNetworkQuality(degraded)
                         if (iceRestartAttempts < 5) {
                             iceRestartAttempts++
+                            if (iceRestartAttempts >= 2 && iceConfig.hasTurnRelay) {
+                                try {
+                                    lastRtcConfig?.let { cfg ->
+                                        cfg.iceTransportsType = PeerConnection.IceTransportsType.RELAY
+                                        peerConnection?.setConfiguration(cfg)
+                                    }
+                                } catch (_: Exception) {}
+                            }
                             onIceStateMessage(
                                 if (iceConfig.hasTurnRelay) "Switching to relay network..."
                                 else "Retrying cross-network route..."
@@ -384,6 +439,7 @@ class WebRtcAudioClient(
                         }
                     }
                     PeerConnection.IceConnectionState.CLOSED -> {
+                        cancelCheckingTimer()
                         cancelDisconnectRestartTimer()
                         stopStatsPolling()
                         onConnectionClosed()
@@ -396,6 +452,7 @@ class WebRtcAudioClient(
                 Log.d(TAG, "PeerConnection state -> $newState")
                 when (newState) {
                     PeerConnection.PeerConnectionState.CONNECTED -> {
+                        cancelCheckingTimer()
                         cancelDisconnectRestartTimer()
                         iceRestartAttempts = 0
                         onIceStateMessage(null)
@@ -403,12 +460,14 @@ class WebRtcAudioClient(
                         startStatsPolling()
                     }
                     PeerConnection.PeerConnectionState.FAILED -> {
+                        cancelCheckingTimer()
                         if (iceRestartAttempts < 5) {
                             iceRestartAttempts++
                             onIceRestartNeeded()
                         }
                     }
                     PeerConnection.PeerConnectionState.CLOSED -> {
+                        cancelCheckingTimer()
                         cancelDisconnectRestartTimer()
                         onConnectionClosed()
                     }
@@ -995,6 +1054,7 @@ class WebRtcAudioClient(
     fun close() {
         if (closed) return
         closed = true
+        cancelCheckingTimer()
         cancelDisconnectRestartTimer()
         stopStatsPolling()
         onNetworkQuality(null)

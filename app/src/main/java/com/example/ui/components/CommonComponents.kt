@@ -38,6 +38,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,14 +88,14 @@ fun AvatarView(
     modifier: Modifier = Modifier
 ) {
     val decodedBitmap by produceState<ImageBitmap?>(
-        initialValue = MediaUtils.peekBase64ImageBitmap(avatarData),
+        initialValue = MediaUtils.peekBase64ImageBitmap(avatarData, maxDimension = 192),
         key1 = avatarData
     ) {
         if (value == null && avatarData.isNotBlank() &&
             !avatarData.startsWith("http://") && !avatarData.startsWith("https://")
         ) {
             value = withContext(Dispatchers.Default) {
-                MediaUtils.decodeBase64ToImageBitmap(avatarData)
+                MediaUtils.decodeBase64ToImageBitmap(avatarData, maxDimension = 192)
             }
         }
     }
@@ -379,6 +381,34 @@ fun ErrorBanner(message: String, onRetry: (() -> Unit)? = null, modifier: Modifi
 @Composable
 fun AudioWaveformBubble(
     isPlaying: Boolean,
+    progressFlow: StateFlow<Float>?,
+    durationMs: Long,
+    waveform: List<Long>,
+    tintColor: Color,
+    trackBgColor: Color,
+    onTogglePlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liveProgress = if (progressFlow != null) {
+        progressFlow.collectAsStateWithLifecycle().value
+    } else {
+        0f
+    }
+    AudioWaveformBubble(
+        isPlaying = isPlaying,
+        progress = liveProgress,
+        durationMs = durationMs,
+        waveform = waveform,
+        tintColor = tintColor,
+        trackBgColor = trackBgColor,
+        onTogglePlay = onTogglePlay,
+        modifier = modifier
+    )
+}
+
+@Composable
+fun AudioWaveformBubble(
+    isPlaying: Boolean,
     progress: Float,
     durationMs: Long,
     waveform: List<Long>,
@@ -397,7 +427,9 @@ fun AudioWaveformBubble(
     ) {
         IconButton(
             onClick = onTogglePlay,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
