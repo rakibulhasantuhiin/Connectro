@@ -3,19 +3,18 @@ package com.example
 import android.app.Application
 import com.example.notifications.ConnectroLiveSyncManager
 import com.example.notifications.ConnectroNotificationManager
-import com.example.notifications.ConnectroSyncJobService
+import com.example.notifications.ConnectroSyncService
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
 /**
- * Ensures legacy persistent sync notifications are removed immediately whenever the process
- * wakes up (even via boot or JobScheduler) and keeps silent background sync active.
+ * Ensures real-time background messaging and calling listeners start automatically
+ * whenever the OS launches the Connectro process (including after reboot or updates).
  */
 class ConnectroApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ConnectroNotificationManager.ensureChannels(this)
-        ConnectroNotificationManager.cancelLegacySyncNotification(this)
 
         if (ConnectroLiveSyncManager.isBackgroundSyncEnabled(this)) {
             val uid = try {
@@ -25,7 +24,7 @@ class ConnectroApplication : Application() {
             }
             if (!uid.isNullOrBlank()) {
                 ConnectroLiveSyncManager.start(this, uid)
-                ConnectroSyncJobService.scheduleAll(this)
+                ConnectroSyncService.start(this, uid)
             }
         }
     }

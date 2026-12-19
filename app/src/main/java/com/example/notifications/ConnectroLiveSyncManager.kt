@@ -39,8 +39,19 @@ object ActiveChatTracker {
     private val _activeChatId = MutableStateFlow<String?>(null)
     val activeChatId: StateFlow<String?> = _activeChatId.asStateFlow()
 
+    @Volatile
+    private var appInForeground: Boolean = true
+
     fun setActiveChat(chatId: String?) {
         _activeChatId.value = chatId
+    }
+
+    fun setAppInForeground(inForeground: Boolean) {
+        appInForeground = inForeground
+    }
+
+    fun isActivelyViewing(chatId: String): Boolean {
+        return appInForeground && _activeChatId.value == chatId
     }
 }
 
@@ -150,7 +161,7 @@ object ConnectroLiveSyncManager {
                     if (chat.lastMessageType == "CALL") continue
                     if (chat.lastMessageText.isBlank()) continue
                     if (msgTime < watermark) continue
-                    if (ActiveChatTracker.activeChatId.value == chat.id) continue
+                    if (ActiveChatTracker.isActivelyViewing(chat.id)) continue
                     val cachedMuted = com.example.data.MessageMemoryCache.getChatMembers(uid)[chat.id]?.muted == true
                     if (mutedChatIds.contains(chat.id) || cachedMuted) continue
 

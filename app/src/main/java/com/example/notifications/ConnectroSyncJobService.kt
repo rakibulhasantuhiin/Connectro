@@ -27,7 +27,7 @@ class ConnectroSyncJobService : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val appCtx = applicationContext
-        ConnectroNotificationManager.cancelLegacySyncNotification(appCtx)
+        ConnectroNotificationManager.ensureChannels(appCtx)
 
         val uid = try {
             Firebase.auth.currentUser?.uid
@@ -37,6 +37,8 @@ class ConnectroSyncJobService : JobService() {
         if (uid.isNullOrBlank() || !ConnectroLiveSyncManager.isBackgroundSyncEnabled(appCtx)) {
             return false
         }
+
+        ConnectroSyncService.start(appCtx, uid)
 
         activeWork?.cancel()
         activeWork = jobScope.launch {

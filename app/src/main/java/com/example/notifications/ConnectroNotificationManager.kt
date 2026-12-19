@@ -43,6 +43,7 @@ object ConnectroNotificationManager {
     const val CHANNEL_SOCIAL = "connectro_social"
     const val CHANNEL_UPDATES = "connectro_updates"
     const val CHANNEL_SYNC = "connectro_sync"
+    const val CHANNEL_SYNC_QUIET = "connectro_bg_quiet"
     const val CHANNEL_CALLS = "connectro_calls_v3"
     private const val LEGACY_CHANNEL_CALLS = "connectro_calls"
     private const val LEGACY_CHANNEL_CALLS_V2 = "connectro_calls_v2"
@@ -84,7 +85,6 @@ object ConnectroNotificationManager {
         try {
             manager.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES)
             manager.deleteNotificationChannel(CHANNEL_SYNC)
-            manager.cancel(SYNC_NOTIFICATION_ID)
         } catch (_: Exception) {}
 
         val messageSoundUri = com.example.audio.ConnectroSoundEffects.getMessageReceiveUri(context)
@@ -124,6 +124,18 @@ object ConnectroNotificationManager {
             setShowBadge(true)
         }
 
+        val syncQuietChannel = NotificationChannel(
+            CHANNEL_SYNC_QUIET,
+            "Background Connection (Can hide)",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Keeps instant calls & messages active. You may turn off this channel only to hide it."
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+        }
+
         try {
             manager.deleteNotificationChannel(LEGACY_CHANNEL_CALLS)
             manager.deleteNotificationChannel(LEGACY_CHANNEL_CALLS_V2)
@@ -150,7 +162,7 @@ object ConnectroNotificationManager {
         }
 
         manager.createNotificationChannels(
-            listOf(messagesChannel, socialChannel, updatesChannel, callsChannel)
+            listOf(messagesChannel, socialChannel, updatesChannel, syncQuietChannel, callsChannel)
         )
     }
 
@@ -162,6 +174,33 @@ object ConnectroNotificationManager {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun buildSyncServiceNotification(context: Context): android.app.Notification {
+        ensureChannels(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val contentPending = PendingIntent.getActivity(
+            context,
+            9001,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_SYNC_QUIET)
+            .setSmallIcon(R.drawable.ic_notif_message)
+            .setColor(CONNECTRO_ACCENT)
+            .setContentTitle("Connectro")
+            .setContentText("Connected")
+            .setContentIntent(contentPending)
+            .setOngoing(true)
+            .setSilent(true)
+            .setLocalOnly(true)
+            .setShowWhen(false)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .build()
+    }
+
     fun cancelLegacySyncNotification(context: Context) {
         try {
             NotificationManagerCompat.from(context).cancel(SYNC_NOTIFICATION_ID)
@@ -171,7 +210,6 @@ object ConnectroNotificationManager {
             try {
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                 manager.deleteNotificationChannel(CHANNEL_SYNC)
-                manager.cancel(SYNC_NOTIFICATION_ID)
             } catch (_: Exception) {}
         }
     }

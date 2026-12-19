@@ -226,7 +226,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Instant Background Calls & Messages", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Silently receive messages & calls without any persistent notification and auto-resume after reboot",
+                            "Keep real-time calls and messages arriving instantly even when Connectro is closed or after phone restart",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -237,6 +237,29 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("settings_bg_notif_switch")
                     )
                 }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && backgroundNotificationsEnabled) {
+                SettingsTile(
+                    icon = Icons.Filled.Notifications,
+                    title = "Hide Background Status Notice",
+                    subtitle = "Open Android settings to hide only the quiet \"Connected\" notice — Messages & Calls stay instant",
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        try {
+                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                putExtra(
+                                    Settings.EXTRA_CHANNEL_ID,
+                                    com.example.notifications.ConnectroNotificationManager.CHANNEL_SYNC_QUIET
+                                )
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier.testTag("settings_hide_bg_notice_tile")
+                )
             }
 
             if (!isIgnoringBatteryOptimization) {

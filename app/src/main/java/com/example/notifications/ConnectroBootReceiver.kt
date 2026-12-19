@@ -11,8 +11,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Automatically re-arms Connectro's silent background sync after device reboot,
- * fast boot, or app update—with zero persistent notification.
+ * Automatically restarts Connectro's real-time background sync after phone reboot,
+ * fast boot, or app update so instant calls and messages keep arriving without
+ * needing to reopen the app.
  */
 class ConnectroBootReceiver : BroadcastReceiver() {
 
@@ -28,10 +29,9 @@ class ConnectroBootReceiver : BroadcastReceiver() {
 
         val appCtx = context.applicationContext
         ConnectroNotificationManager.ensureChannels(appCtx)
-        ConnectroNotificationManager.cancelLegacySyncNotification(appCtx)
 
         if (!ConnectroLiveSyncManager.isBackgroundSyncEnabled(appCtx)) {
-            ConnectroSyncJobService.cancelAll(appCtx)
+            ConnectroSyncService.stop(appCtx)
             return
         }
 
@@ -41,6 +41,7 @@ class ConnectroBootReceiver : BroadcastReceiver() {
             null
         } ?: return
 
+        ConnectroSyncService.start(appCtx, uid)
         ConnectroSyncJobService.scheduleAll(appCtx)
         ConnectroSyncJobService.scheduleImmediateCheck(appCtx, delayMs = 2_000L)
 

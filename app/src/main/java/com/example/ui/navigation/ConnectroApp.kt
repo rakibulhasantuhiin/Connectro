@@ -354,11 +354,10 @@ private fun AuthenticatedAppTree(
 
     LaunchedEffect(uid, profileReady, backgroundNotificationsEnabled) {
         ConnectroLiveSyncManager.setBackgroundSyncEnabled(context, backgroundNotificationsEnabled)
-        ConnectroNotificationManager.cancelLegacySyncNotification(context)
         if (profileReady) {
             ConnectroLiveSyncManager.start(context, uid)
             if (backgroundNotificationsEnabled) {
-                com.example.notifications.ConnectroSyncJobService.scheduleAll(context)
+                ConnectroSyncService.start(context, uid)
             } else {
                 ConnectroSyncService.stop(context)
             }
@@ -370,25 +369,24 @@ private fun AuthenticatedAppTree(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
+                    com.example.notifications.ActiveChatTracker.setAppInForeground(true)
                     ConnectroCallManager.onAppForegroundChanged(true, context)
-                    ConnectroNotificationManager.cancelLegacySyncNotification(context)
                     sessionViewModel.startPresenceHeartbeat()
                     if (profileReady) {
                         ConnectroLiveSyncManager.start(context, uid)
                         if (backgroundNotificationsEnabled) {
-                            com.example.notifications.ConnectroSyncJobService.scheduleAll(context)
+                            ConnectroSyncService.start(context, uid)
                         } else {
                             ConnectroSyncService.stop(context)
                         }
                     }
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    com.example.notifications.ActiveChatTracker.setAppInForeground(false)
                     ConnectroCallManager.onAppForegroundChanged(false, context)
                     sessionViewModel.stopPresenceHeartbeat()
                     if (backgroundNotificationsEnabled && profileReady) {
-                        ConnectroLiveSyncManager.start(context, uid)
-                        com.example.notifications.ConnectroSyncJobService.scheduleAll(context)
-                        com.example.notifications.ConnectroSyncJobService.scheduleImmediateCheck(context, delayMs = 3_000L)
+                        ConnectroSyncService.start(context, uid)
                     } else if (!backgroundNotificationsEnabled) {
                         ConnectroLiveSyncManager.stop()
                         ConnectroSyncService.stop(context)
