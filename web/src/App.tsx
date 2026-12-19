@@ -2,9 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getRedirectResult, onAuthStateChanged, signOut, type User as FirebaseUser } from 'firebase/auth';
 import {
   Bell,
+  BellOff,
   CloudOff,
   MessageSquare,
   Phone,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   Search,
@@ -31,8 +34,10 @@ import {
   prefetchChatMessages,
   searchDiscoverableUsers,
   seedUsersMemoryCache,
+  setChatPinned,
   updatePresence
 } from './services/connectroService';
+import { playReceiveChime, warmupSoundEffects } from './services/soundEffects';
 import {
   loadCachedChatMembers,
   loadCachedChats,
@@ -124,8 +129,14 @@ export function App() {
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [callHistory, setCallHistory] = useState<VoiceCall[]>([]);
 
-  // Toast alert for incoming message in another chat
-  const [toastMsg, setToastMsg] = useState<{ title: string; body: string; chatId: string } | null>(null);
+  // Toast alert for incoming message in another chat (shows sender avatar!)
+  const [toastMsg, setToastMsg] = useState<{
+    title: string;
+    body: string;
+    chatId: string;
+    avatarData?: string;
+    senderName?: string;
+  } | null>(null);
   const lastChatSummaryRef = useRef<Record<string, string>>({});
   const recentNotifiedMsgRef = useRef<Record<string, { sig: string; msgTime: number }>>({});
   const chatsSeededRef = useRef(false);
@@ -148,6 +159,7 @@ export function App() {
   }, [usersCache]);
 
   useEffect(() => {
+    warmupSoundEffects();
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
@@ -465,15 +477,27 @@ export function App() {
       }
       recentNotifiedMsgRef.current[chat.id] = { sig, msgTime };
 
-      const senderName = usersCache[senderId]?.displayName || 'New message';
+      if (chatMembers[chat.id]?.muted) continue;
+
+      const senderProfile = usersCache[senderId];
+      const senderName = senderProfile?.displayName || 'New message';
       const title = chat.type === 'GROUP' ? `${chat.title}: ${senderName}` : senderName;
       const body = text;
+      const senderAvatarRaw = senderProfile?.avatarData || '';
+      const senderAvatarUrl =
+        senderAvatarRaw && (senderAvatarRaw.startsWith('http') || senderAvatarRaw.startsWith('data:'))
+          ? senderAvatarRaw
+          : senderAvatarRaw
+          ? `data:image/jpeg;base64,${senderAvatarRaw}`
+          : '/assets/img_connectro_icon_fg.jpg';
+
+      playReceiveChime();
 
       if (document.hidden) {
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           const opts: NotificationOptions & { renotify?: boolean } = {
             body,
-            icon: '/assets/img_connectro_icon_fg.jpg',
+            icon: senderAvatarUrl,
             tag: `chat_${chat.id}`,
             renotify: false,
             data: { chatId: chat.id }
@@ -493,11 +517,17 @@ export function App() {
           }
         }
       } else {
-        setToastMsg({ title, body, chatId: chat.id });
+        setToastMsg({
+          title,
+          body,
+          chatId: chat.id,
+          avatarData: senderAvatarRaw,
+          senderName
+        });
         setTimeout(() => setToastMsg((cur) => (cur?.chatId === chat.id ? null : cur)), 4500);
       }
     }
-  }, [chats, selectedChatId, userProfile, usersCache]);
+  }, [chats, chatMembers, selectedChatId, userProfile, usersCache]);
 
   const allStories = useMemo(() => {
     const map = new Map<string, Story>();
@@ -521,18 +551,34 @@ export function App() {
   const filteredChats = useMemo(() => {
     const source = activeFilterTab === 'REQUESTS' ? incomingRequests : inboxChats;
     const q = chatSearch.trim().toLowerCase();
-    if (!q) return source;
-    return source.filter((c) => {
-      if (c.type === 'GROUP') return c.title.toLowerCase().includes(q);
-      const peerUid = c.memberUids.find((u) => u !== userProfile?.uid) || '';
-      const peer = usersCache[peerUid];
-      return (
-        (peer?.displayName || '').toLowerCase().includes(q) ||
-        (peer?.username || '').toLowerCase().includes(q) ||
-        (c.lastMessageText || '').toLowerCase().includes(q)
-      );
+    const matched = !q
+      ? source
+      : source.filter((c) => {
+          if (c.type === 'GROUP') return c.title.toLowerCase().includes(q);
+          const peerUid = c.memberUids.find((u) => u !== userProfile?.uid) || '';
+          const peer = usersCache[peerUid];
+          const nick = c.nicknames?.[peerUid] || '';
+          return (
+            (peer?.displayName || '').toLowerCase().includes(q) ||
+            (peer?.username || '').toLowerCase().includes(q) ||
+            nick.toLowerCase().includes(q) ||
+            (c.lastMessageText || '').toLowerCase().includes(q)
+          );
+        });
+    return [...matched].sort((a, b) => {
+      const pa = Boolean(chatMembers[a.id]?.pinned);
+      const pb = Boolean(chatMembers[b.id]?.pinned);
+      if (pa !== pb) return pa ? -1 : 1;
+      if (pa && pb) {
+        const pta = tsToMillis(chatMembers[a.id]?.pinnedAt) || tsToMillis(a.lastMessageAt) || tsToMillis(a.updatedAt);
+        const ptb = tsToMillis(chatMembers[b.id]?.pinnedAt) || tsToMillis(b.lastMessageAt) || tsToMillis(b.updatedAt);
+        return ptb - pta;
+      }
+      const ta = tsToMillis(a.lastMessageAt) || tsToMillis(a.updatedAt) || tsToMillis(a.createdAt);
+      const tb = tsToMillis(b.lastMessageAt) || tsToMillis(b.updatedAt) || tsToMillis(b.createdAt);
+      return tb - ta;
     });
-  }, [activeFilterTab, incomingRequests, inboxChats, chatSearch, userProfile?.uid, usersCache]);
+  }, [activeFilterTab, incomingRequests, inboxChats, chatSearch, userProfile?.uid, usersCache, chatMembers]);
 
   const totalUnread = useMemo(
     () => Object.values(chatMembers).reduce((acc, m) => acc + (m.unreadCount || 0), 0),
@@ -818,10 +864,14 @@ export function App() {
                     const isGroup = chat.type === 'GROUP';
                     const peerUid = chat.memberUids.find((u) => u !== userProfile.uid) || '';
                     const peer = usersCache[peerUid];
+                    const nick = peerUid ? chat.nicknames?.[peerUid]?.trim() : '';
                     const title = isGroup
                       ? chat.title || 'Group Chat'
-                      : peer?.displayName || (peer?.username ? `@${peer.username}` : '');
-                    const unread = chatMembers[chat.id]?.unreadCount || 0;
+                      : nick || peer?.displayName || (peer?.username ? `@${peer.username}` : '');
+                    const memberInfo = chatMembers[chat.id];
+                    const unread = memberInfo?.unreadCount || 0;
+                    const isPinned = Boolean(memberInfo?.pinned);
+                    const isMuted = Boolean(memberInfo?.muted);
                     const typingOthers = (chat.typingUids || []).filter((u) => u !== userProfile.uid);
                     const selected = selectedChatId === chat.id;
                     const isIncomingReq = isIncomingRequestFor(chat, userProfile.uid);
@@ -831,8 +881,12 @@ export function App() {
                       <div
                         key={chat.id}
                         onClick={() => setSelectedChatId(chat.id)}
-                        className={`w-full px-3 py-2.5 rounded-2xl flex flex-col gap-2 text-left transition cursor-pointer liquid-glass ${
-                          selected ? 'ring-2 ring-[#1E6FFF]/60 bg-[#1E6FFF]/10' : 'hover:border-[#1E6FFF]/40'
+                        className={`w-full px-3 py-2.5 rounded-2xl flex flex-col gap-2 text-left transition cursor-pointer liquid-glass group ${
+                          selected
+                            ? 'ring-2 ring-[#1E6FFF]/60 bg-[#1E6FFF]/10'
+                            : isPinned
+                            ? 'ring-1 ring-[#1E6FFF]/35 hover:border-[#1E6FFF]/50'
+                            : 'hover:border-[#1E6FFF]/40'
                         }`}
                       >
                         <div className="flex items-center gap-3">
@@ -854,9 +908,13 @@ export function App() {
                               ) : (
                                 <span className="inline-block w-28 h-3.5 rounded bg-[var(--bg-surface-variant)]" />
                               )}
-                              <span className="text-[11px] text-[var(--text-secondary)] shrink-0 mt-0.5">
-                                {formatTimestamp(chat.lastMessageAt || chat.updatedAt)}
-                              </span>
+                              <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                                {isMuted && <BellOff size={11} className="text-amber-500" />}
+                                {isPinned && <Pin size={11} className="text-[#1E6FFF]" />}
+                                <span className="text-[11px] text-[var(--text-secondary)]">
+                                  {formatTimestamp(chat.lastMessageAt || chat.updatedAt)}
+                                </span>
+                              </div>
                             </div>
                             <div className="flex items-center justify-between gap-2 mt-0.5">
                               <span
@@ -887,11 +945,31 @@ export function App() {
                                   chat.lastMessageText || 'Say hello!'
                                 )}
                               </span>
-                              {unread > 0 && (
-                                <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#1E6FFF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
-                                  {unread}
-                                </span>
-                              )}
+                              <div className="flex items-center gap-1 shrink-0">
+                                {!isIncomingReq && (
+                                  <button
+                                    type="button"
+                                    title={isPinned ? 'Unpin chat' : 'Pin chat to top'}
+                                    aria-label={isPinned ? 'Unpin chat' : 'Pin chat'}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void setChatPinned(chat.id, chat.memberUids, !isPinned);
+                                    }}
+                                    className={`w-6 h-6 rounded-full flex items-center justify-center transition cursor-pointer ${
+                                      isPinned
+                                        ? 'text-[#1E6FFF] bg-[#1E6FFF]/12 opacity-100'
+                                        : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)] opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  >
+                                    {isPinned ? <PinOff size={12} /> : <Pin size={12} />}
+                                  </button>
+                                )}
+                                {unread > 0 && (
+                                  <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#1E6FFF] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                                    {unread}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -935,6 +1013,7 @@ export function App() {
                   currentUser={userProfile}
                   usersCache={usersCache}
                   chats={chats}
+                  chatMember={chatMembers[selectedChatId]}
                   callHistory={callHistory}
                   unreadCount={chatMembers[selectedChatId]?.unreadCount ?? 0}
                   sessionId={sessionIdRef.current}
@@ -1053,7 +1132,7 @@ export function App() {
         </div>
       )}
 
-      {/* Heads-up In-App Toast Notification */}
+      {/* Heads-up In-App Toast Notification (with sender's profile picture) */}
       {toastMsg && (
         <button
           type="button"
@@ -1062,11 +1141,19 @@ export function App() {
             setMainTab('CHATS');
             setToastMsg(null);
           }}
-          className="fixed top-4 right-4 z-40 max-w-xs w-full p-3.5 rounded-2xl bg-[#0F172A] text-white border border-white/15 shadow-2xl flex items-center gap-3 text-left cursor-pointer"
+          className="fixed top-4 right-4 z-40 max-w-xs w-full p-3 rounded-2xl bg-[#0F172A]/95 backdrop-blur-xl text-white border border-white/15 shadow-2xl flex items-center gap-3 text-left cursor-pointer animate-liquid-pop"
         >
-          <div className="w-9 h-9 rounded-full bg-[#1E6FFF] flex items-center justify-center shrink-0">
-            <Bell size={17} />
-          </div>
+          {toastMsg.avatarData ? (
+            <AvatarView
+              avatarData={toastMsg.avatarData}
+              displayName={toastMsg.senderName || toastMsg.title}
+              size="sm"
+            />
+          ) : (
+            <div className="w-9 h-9 rounded-full bg-[#1E6FFF] flex items-center justify-center shrink-0">
+              <Bell size={17} />
+            </div>
+          )}
           <div className="min-w-0 flex-1">
             <div className="text-xs font-bold truncate">{toastMsg.title}</div>
             <div className="text-xs text-white/80 truncate">{toastMsg.body}</div>
@@ -1103,6 +1190,11 @@ export function App() {
           stories={allStories.filter((s) => s.userId === viewingStoryOwnerUid)}
           currentUser={userProfile}
           onClose={() => setViewingStoryOwnerUid(null)}
+          onOpenChat={(cid) => {
+            setSelectedChatId(cid);
+            setMainTab('CHATS');
+          }}
+          onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
         />
       )}
 

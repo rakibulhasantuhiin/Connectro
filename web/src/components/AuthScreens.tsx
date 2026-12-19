@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import {
+  ArrowLeft,
   ArrowRight,
   Calendar,
   Camera,
@@ -32,45 +33,143 @@ import { AvatarView, ErrorAlert } from './CommonUi';
 
 const LAST_EMAIL_KEY = 'connectro_last_signed_in_email';
 
+const AuroraBackdrop: React.FC = () => (
+  <div className="pointer-events-none absolute inset-0 overflow-hidden bg-black">
+    {/* Animated aurora glow orbs matched to "limits." gradient (#60A5FA -> #22D3EE -> #34D399) */}
+    <div
+      className="animate-aurora-a absolute -top-28 -left-24 w-[28rem] h-[28rem] rounded-full blur-[95px]"
+      style={{
+        background: 'radial-gradient(circle, rgba(96,165,250,0.48) 0%, rgba(34,211,238,0.22) 48%, transparent 72%)'
+      }}
+    />
+    <div
+      className="animate-aurora-b absolute -bottom-32 -right-24 w-[30rem] h-[30rem] rounded-full blur-[100px]"
+      style={{
+        background: 'radial-gradient(circle, rgba(52,211,153,0.42) 0%, rgba(34,211,238,0.20) 50%, transparent 74%)'
+      }}
+    />
+    <div
+      className="animate-aurora-a absolute top-[34%] left-[42%] w-72 h-72 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[90px]"
+      style={{
+        animationDelay: '-4s',
+        background: 'radial-gradient(circle, rgba(34,211,238,0.28) 0%, transparent 70%)'
+      }}
+    />
+  </div>
+);
+
 export const WelcomeScreen: React.FC<{ onGetStarted: () => void }> = ({ onGetStarted }) => (
-  <div className="relative min-h-screen w-full overflow-hidden bg-gradient-to-b from-[#040914] via-[#0A1D42] to-[#050C1B] text-white flex items-center justify-center p-6">
-    {/* Ambient luminous glow orbs behind the translucent Liquid Glass card */}
-    <div className="pointer-events-none absolute -top-24 -left-20 w-80 h-80 rounded-full bg-[#1E6FFF]/35 blur-3xl" />
-    <div className="pointer-events-none absolute bottom-10 -right-16 w-80 h-80 rounded-full bg-[#00C2A8]/25 blur-3xl" />
+  <div className="relative min-h-screen w-full overflow-hidden bg-black text-white flex flex-col items-center justify-between px-6 py-10">
+    <AuroraBackdrop />
 
-    <div className="relative z-10 w-full max-w-md flex flex-col justify-between gap-10 py-6">
-      <div />
+    {/* Top brand wordmark */}
+    <div className="relative z-10 w-full max-w-md flex items-center justify-center pt-2">
+      <div className="inline-flex items-center gap-2.5">
+        <img
+          src="/assets/img_connectro_icon_fg.jpg"
+          alt="Connectro"
+          className="w-8 h-8 rounded-xl object-cover ring-1 ring-white/20"
+        />
+        <span className="text-lg font-extrabold tracking-tight text-white">Connectro</span>
+      </div>
+    </div>
 
-      {/* Centered Liquid Glass showcase card */}
-      <div className="rounded-[34px] bg-gradient-to-b from-white/[0.14] to-white/[0.05] backdrop-blur-2xl border border-white/25 shadow-[0_24px_80px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.28)] px-7 py-10 flex flex-col items-center text-center">
-        <div className="w-24 h-24 rounded-[28px] p-2 bg-gradient-to-br from-white/20 to-[#00C2A8]/10 border border-white/30 backdrop-blur-xl shadow-2xl mb-5">
+    {/* Centered animated orbital emblem */}
+    <div className="relative z-10 flex flex-col items-center justify-center my-8">
+      <div className="relative w-52 h-52 sm:w-60 sm:h-60 flex items-center justify-center">
+        {/* Outer rotating orbital arc */}
+        <svg
+          className="animate-orbit-slow absolute inset-0 w-full h-full"
+          viewBox="0 0 240 240"
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="orbitGrad1" x1="0" y1="0" x2="240" y2="240">
+              <stop offset="0%" stopColor="#60A5FA" stopOpacity="0.85" />
+              <stop offset="50%" stopColor="#22D3EE" stopOpacity="0.55" />
+              <stop offset="100%" stopColor="#34D399" stopOpacity="0.05" />
+            </linearGradient>
+          </defs>
+          <circle
+            cx="120"
+            cy="120"
+            r="108"
+            stroke="url(#orbitGrad1)"
+            strokeWidth="1.5"
+            strokeDasharray="160 520"
+            strokeLinecap="round"
+          />
+          <circle cx="120" cy="12" r="4" fill="#60A5FA" />
+        </svg>
+
+        {/* Inner counter-rotating orbital arc */}
+        <svg
+          className="animate-orbit-reverse absolute inset-5 w-[calc(100%-2.5rem)] h-[calc(100%-2.5rem)]"
+          viewBox="0 0 200 200"
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient id="orbitGrad2" x1="200" y1="0" x2="0" y2="200">
+              <stop offset="0%" stopColor="#34D399" stopOpacity="0.8" />
+              <stop offset="55%" stopColor="#22D3EE" stopOpacity="0.4" />
+              <stop offset="100%" stopColor="#60A5FA" stopOpacity="0.05" />
+            </linearGradient>
+          </defs>
+          <circle
+            cx="100"
+            cy="100"
+            r="88"
+            stroke="url(#orbitGrad2)"
+            strokeWidth="1.4"
+            strokeDasharray="110 440"
+            strokeLinecap="round"
+          />
+          <circle cx="188" cy="100" r="3.5" fill="#34D399" />
+        </svg>
+
+        {/* Central glowing Connectro emblem */}
+        <div className="animate-emblem-pulse relative w-28 h-28 sm:w-32 sm:h-32 rounded-[34px] p-2 bg-white/[0.06] backdrop-blur-xl border border-white/20">
           <img
             src="/assets/img_connectro_icon_fg.jpg"
             alt="Connectro"
-            className="w-full h-full rounded-[22px] object-cover"
+            className="w-full h-full rounded-[26px] object-cover shadow-2xl"
           />
         </div>
+      </div>
+    </div>
 
-        <h1 className="text-4xl font-extrabold tracking-tight text-white mb-2.5">
-          Connectro
+    {/* Bottom hero headline, pills & CTA */}
+    <div className="relative z-10 w-full max-w-md flex flex-col items-center text-center gap-5 pb-2">
+      <div className="space-y-2.5">
+        <h1 className="text-4xl sm:text-5xl font-black tracking-tight leading-[1.08] text-white">
+          Talk without{' '}
+          <span className="limits-gradient-text">limits.</span>
         </h1>
-        <p className="text-white/80 text-base mb-5">
-          Simple, fast &amp; private messaging.
+        <p className="text-white/65 text-sm sm:text-base max-w-sm mx-auto leading-relaxed">
+          Crisp messaging, voice notes, HD video calls, and live stories — synced seamlessly across phone and web.
         </p>
-
-        <div className="inline-flex items-center px-4 py-2 rounded-full bg-white/[0.09] border border-white/20 backdrop-blur-md text-xs sm:text-sm font-semibold text-[#5EEAD4]">
-          Chats &nbsp;•&nbsp; HD Calls &nbsp;•&nbsp; Stories
-        </div>
       </div>
 
-      {/* Liquid Glass CTA Button */}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {['Fast Chats', 'HD Calls', 'Stories'].map((label) => (
+          <span
+            key={label}
+            className="px-3.5 py-1.5 rounded-full bg-white/[0.07] border border-white/15 backdrop-blur-md text-xs font-semibold text-[#67E8F9]"
+          >
+            {label}
+          </span>
+        ))}
+      </div>
+
       <button
         type="button"
         onClick={onGetStarted}
-        className="w-full h-14 rounded-[20px] bg-gradient-to-r from-[#1E6FFF]/80 to-[#0EA5E9]/70 hover:from-[#1E6FFF]/95 hover:to-[#0EA5E9]/85 backdrop-blur-xl border border-white/35 font-semibold text-base text-white flex items-center justify-center gap-2 shadow-[0_14px_38px_rgba(30,111,255,0.35),inset_0_1px_0_rgba(255,255,255,0.35)] transition cursor-pointer"
+        className="w-full h-14 rounded-2xl limits-gradient-bg text-slate-950 font-extrabold text-base flex items-center justify-center gap-2 shadow-[0_14px_40px_rgba(34,211,238,0.28)] hover:brightness-105 active:scale-[0.985] transition cursor-pointer"
       >
         <span>Get Started</span>
-        <ArrowRight size={20} />
+        <ArrowRight size={20} strokeWidth={2.5} />
       </button>
     </div>
   </div>
@@ -167,107 +266,112 @@ export const GoogleSignInScreen: React.FC<{
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-5 bg-[var(--bg-app)]">
-      <div className="w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl p-6 sm:p-8 shadow-xl space-y-5">
+    <div className="relative min-h-screen w-full overflow-hidden bg-black text-white flex flex-col p-5 sm:p-8">
+      <AuroraBackdrop />
+
+      {/* Minimal circular back button top-left */}
+      <div className="relative z-10 w-full max-w-md mx-auto">
         <button
           type="button"
           onClick={onBack}
-          className="text-sm font-semibold text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+          aria-label="Back"
+          className="w-11 h-11 rounded-full bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 backdrop-blur-xl text-white flex items-center justify-center transition active:scale-95 cursor-pointer"
         >
-          &larr; Back
+          <ArrowLeft size={20} />
         </button>
+      </div>
 
-        <div className="flex items-center gap-3.5">
-          <img
-            src="/assets/img_connectro_icon_fg.jpg"
-            alt="Connectro"
-            className="w-14 h-14 rounded-2xl object-cover"
-          />
-          <div>
-            <h2 className="text-2xl font-bold">Sign in to Connectro</h2>
-            <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-              One account across Android &amp; Web
-            </p>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          disabled={loading || quickLoading}
-          onClick={handleContinueGoogle}
-          className="w-full h-13 rounded-2xl bg-[#1E6FFF] hover:bg-[#1558D6] disabled:opacity-60 text-white font-semibold flex items-center justify-center gap-2.5 shadow-lg shadow-blue-600/20 transition cursor-pointer"
-        >
-          {loading ? (
-            <span>Connecting to Google...</span>
-          ) : (
-            <>
-              <span className="w-6 h-6 rounded-full bg-white text-[#1E6FFF] font-black text-sm flex items-center justify-center">
-                G
-              </span>
-              <span>Continue with Google</span>
-            </>
-          )}
-        </button>
-
-        <div className="flex items-center gap-3 text-[11px] font-semibold text-[var(--text-secondary)]">
-          <div className="flex-1 h-px bg-[var(--border-subtle)]" />
-          <span>OR QUICK GMAIL LOGIN</span>
-          <div className="flex-1 h-px bg-[var(--border-subtle)]" />
-        </div>
-
-        <form
-          onSubmit={handleQuickLogin}
-          className="p-4 rounded-2xl bg-[var(--bg-surface-variant)]/60 border border-[var(--border-subtle)] space-y-3"
-        >
-          <div>
-            <div className="text-sm font-semibold">Sign in directly with your Gmail</div>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              Loads all your chats, profile, stories &amp; database instantly.
-            </p>
-          </div>
-          <div className="relative">
-            <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
-            <input
-              type="email"
-              value={quickEmail}
-              onChange={(e) => {
-                setQuickEmail(e.target.value);
-                setError(null);
-                onClearExternalError?.();
-              }}
-              placeholder="example@gmail.com"
-              className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E6FFF]"
+      {/* Centered clean sign-in layout */}
+      <div className="relative z-10 flex-1 flex items-center justify-center">
+        <div className="w-full max-w-sm flex flex-col items-center text-center gap-5 animate-liquid-fade">
+          <div className="w-20 h-20 rounded-[24px] p-1.5 bg-white/[0.07] border border-white/20 backdrop-blur-xl shadow-2xl">
+            <img
+              src="/assets/img_connectro_icon_fg.jpg"
+              alt="Connectro"
+              className="w-full h-full rounded-[19px] object-cover"
             />
           </div>
-          <button
-            type="submit"
-            disabled={loading || quickLoading}
-            className="w-full py-2.5 rounded-xl border border-[#1E6FFF] text-[#1E6FFF] hover:bg-[#1E6FFF]/10 font-semibold text-sm transition cursor-pointer"
-          >
-            {quickLoading ? 'Connecting...' : 'Login with Gmail'}
-          </button>
-        </form>
 
-        {displayError && (
-          <ErrorAlert
-            message={displayError}
-            onDismiss={() => {
-              setError(null);
-              setPopupBlockedHint(false);
-              onClearExternalError?.();
-            }}
-          />
-        )}
+          <div className="space-y-2">
+            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
+              Sign in to Connectro
+            </h2>
+            <p className="text-sm text-white/65 leading-relaxed">
+              Register once with Google, then log back in anytime with just your Gmail.
+            </p>
+          </div>
 
-        {popupBlockedHint && (
           <button
             type="button"
-            onClick={handleExplicitRedirect}
-            className="w-full py-2.5 rounded-xl bg-[var(--bg-surface-variant)] hover:bg-[var(--bg-surface-variant)]/80 text-xs font-semibold text-[var(--text-primary)] transition cursor-pointer"
+            disabled={loading || quickLoading}
+            onClick={handleContinueGoogle}
+            className="w-full h-13 rounded-2xl bg-white hover:bg-slate-100 disabled:opacity-60 text-slate-950 font-bold text-sm sm:text-base flex items-center justify-center gap-3 shadow-xl transition active:scale-[0.985] cursor-pointer"
           >
-            Still blocked? Try Redirect Sign-In instead
+            {loading ? (
+              <span>Connecting to Google...</span>
+            ) : (
+              <>
+                <span className="w-6 h-6 rounded-full bg-[#1E6FFF]/12 text-[#1E6FFF] font-black text-sm flex items-center justify-center">
+                  G
+                </span>
+                <span>Continue with Google</span>
+              </>
+            )}
           </button>
-        )}
+
+          <div className="w-full flex items-center gap-3 text-[11px] font-bold tracking-widest text-white/45">
+            <div className="flex-1 h-px bg-white/15" />
+            <span>OR</span>
+            <div className="flex-1 h-px bg-white/15" />
+          </div>
+
+          <form onSubmit={handleQuickLogin} className="w-full space-y-3">
+            <div className="relative">
+              <Mail size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-white/45" />
+              <input
+                type="email"
+                value={quickEmail}
+                onChange={(e) => {
+                  setQuickEmail(e.target.value);
+                  setError(null);
+                  onClearExternalError?.();
+                }}
+                placeholder="you@gmail.com"
+                className="w-full h-12 pl-11 pr-4 rounded-2xl bg-white/[0.07] border border-white/15 text-white placeholder:text-white/40 text-sm focus:outline-none focus:border-[#22D3EE] focus:ring-2 focus:ring-[#22D3EE]/30 backdrop-blur-xl transition"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={loading || quickLoading}
+              className="w-full h-12 rounded-2xl limits-gradient-bg disabled:opacity-60 text-slate-950 font-bold text-sm shadow-lg hover:brightness-105 active:scale-[0.985] transition cursor-pointer"
+            >
+              {quickLoading ? 'Connecting...' : 'Log in with Gmail'}
+            </button>
+          </form>
+
+          {displayError && (
+            <div className="w-full text-left">
+              <ErrorAlert
+                message={displayError}
+                onDismiss={() => {
+                  setError(null);
+                  setPopupBlockedHint(false);
+                  onClearExternalError?.();
+                }}
+              />
+            </div>
+          )}
+
+          {popupBlockedHint && (
+            <button
+              type="button"
+              onClick={handleExplicitRedirect}
+              className="w-full py-2.5 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-xs font-semibold text-white transition cursor-pointer"
+            >
+              Still blocked? Try Redirect Sign-In instead
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

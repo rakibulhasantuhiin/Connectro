@@ -10,17 +10,29 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import java.io.File
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import com.example.ui.theme.MotionSpecs
+import com.example.ui.theme.SpringModalEntrance
+import com.example.ui.theme.SpringSheetContentEntrance
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -65,14 +77,19 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mood
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneCallback
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
@@ -196,6 +213,9 @@ import com.example.ui.components.formatLastSeenMillis
 import com.example.ui.components.formatTimestamp
 import com.example.ui.components.liquidBackdrop
 import com.example.ui.components.liquidGlass
+import coil.request.ImageRequest
+import com.example.ui.theme.ChatThemeSpec
+import com.example.ui.theme.ChatThemes
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CyanPulse
 import com.example.ui.theme.IncomingBubbleDark
@@ -235,6 +255,8 @@ fun ChatDetailScreen(
     val loadingOlder by viewModel.loadingOlder.collectAsStateWithLifecycle()
     val actionError by viewModel.actionError.collectAsStateWithLifecycle()
     val chatCallHistory by viewModel.chatCallHistory.collectAsStateWithLifecycle()
+    val isChatPinned by viewModel.isChatPinned.collectAsStateWithLifecycle()
+    val isChatMuted by viewModel.isChatMuted.collectAsStateWithLifecycle()
 
     val voiceRecorder = remember { VoiceRecorder(context) }
     val voicePlayer = remember { VoicePlayer(context) }
@@ -244,6 +266,7 @@ fun ChatDetailScreen(
     val currentLevel by voiceRecorder.currentLevel.collectAsStateWithLifecycle()
     val playingId by voicePlayer.playingMessageId.collectAsStateWithLifecycle()
     val isPlaying by voicePlayer.isPlaying.collectAsStateWithLifecycle()
+    val playbackSpeed by voicePlayer.playbackSpeed.collectAsStateWithLifecycle()
     val playbackError by voicePlayer.playbackError.collectAsStateWithLifecycle()
 
     DisposableEffect(viewModel.chatId) {
@@ -269,6 +292,9 @@ fun ChatDetailScreen(
     var inputText by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showCustomizeSheet by remember { mutableStateOf(false) }
+    var editingMessageTarget by remember { mutableStateOf<Message?>(null) }
+    var editingMessageText by remember { mutableStateOf("") }
     var showGroupMembers by remember { mutableStateOf(false) }
     var showCallHistoryDialog by remember { mutableStateOf(false) }
     var callHistoryFilter by remember { mutableStateOf(CallHistoryFilter.ALL) }
@@ -277,7 +303,11 @@ fun ChatDetailScreen(
     var selectedMessageActions by remember { mutableStateOf<Message?>(null) }
     var reactionPickerMsgId by remember { mutableStateOf<String?>(null) }
     var fullScreenImageMsg by remember { mutableStateOf<Message?>(null) }
+    var lastFullScreenImageMsg by remember { mutableStateOf<Message?>(null) }
+    if (fullScreenImageMsg != null) lastFullScreenImageMsg = fullScreenImageMsg
     var forwardMessageTarget by remember { mutableStateOf<Message?>(null) }
+    var lastForwardMessageTarget by remember { mutableStateOf<Message?>(null) }
+    if (forwardMessageTarget != null) lastForwardMessageTarget = forwardMessageTarget
     var pendingSaveFile by remember { mutableStateOf<Message?>(null) }
     var isSavingPhoto by remember { mutableStateOf(false) }
     var mediaError by remember { mutableStateOf<String?>(null) }
@@ -423,12 +453,15 @@ fun ChatDetailScreen(
         else allStories.filter { it.userId == peerUid && !it.isExpired() }
     }
     val hasActiveStory = !isGroup && peerStories.isNotEmpty()
+    val activeTheme = remember(chat?.themeId) { ChatThemes.byId(chat?.themeId) }
+    val isDarkScreen = MaterialTheme.colorScheme.background.red < 0.2f
     val headerTitle = if (isGroup) {
         chat?.title?.ifBlank { "Group Chat" } ?: ""
     } else {
-        peerUser?.displayName?.ifBlank {
+        val fallback = peerUser?.displayName?.ifBlank {
             peerUser.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
         } ?: ""
+        chat?.displayNameFor(peerUid.orEmpty(), fallback) ?: fallback
     }
     val typingOthers = chat?.typingUids?.filter { it != currentUser.uid }.orEmpty()
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -446,12 +479,22 @@ fun ChatDetailScreen(
         chat?.lastMessageAt?.toDate()?.time ?: 0L
     } else 0L
     val peerLastSeenMs = peerUser?.resolvedLastSeenMs(peerLastMessageMs) ?: 0L
+    val headerStatusText = when {
+        isIncomingRequest -> "Message Request"
+        isOutgoingRequest -> "Request Pending"
+        typingOthers.isNotEmpty() -> "typing..."
+        isGroup -> "${chat?.memberUids?.size ?: 0} members"
+        peerIsOnline -> "Online"
+        peerLastSeenMs > 0L -> "Last seen ${formatLastSeenMillis(peerLastSeenMs, nowMs)}"
+        peerUser != null -> "Offline"
+        else -> ""
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .liquidBackdrop()
+                .background(if (isDarkScreen) activeTheme.backdropDarkBrush else activeTheme.backdropLightBrush)
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .imePadding()
@@ -460,34 +503,34 @@ fun ChatDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .liquidGlass(RoundedCornerShape(24.dp), elevationAlpha = 0.92f)
+                    .liquidGlass(RoundedCornerShape(22.dp), elevationAlpha = 0.92f)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                        .defaultMinSize(minHeight = 52.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     LiquidGlassIconButton(
                         onClick = onBack,
-                        size = 38.dp,
+                        size = 34.dp,
                         modifier = Modifier.testTag("chat_back_button")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            modifier = Modifier.size(19.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -495,118 +538,107 @@ fun ChatDetailScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
-                                if (isGroup) showGroupMembers = true
+                                if (chat != null) showCustomizeSheet = true
+                                else if (isGroup) showGroupMembers = true
                                 else peerUid?.let(onOpenUserProfile)
                             }
                             .padding(vertical = 2.dp, horizontal = 2.dp)
+                            .testTag("chat_header_info_button")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable {
-                                    if (hasActiveStory && onOpenStoryViewer != null) {
-                                        onOpenStoryViewer(peerStories, 0)
-                                    } else if (isGroup) {
-                                        showGroupMembers = true
-                                    } else if (peerUid != null) {
-                                        onOpenUserProfile(peerUid)
-                                    }
-                                }
                                 .testTag("chat_header_avatar_story")
                         ) {
                             AvatarView(
                                 avatarData = if (isGroup) "" else (peerUser?.avatarData ?: ""),
                                 displayName = headerTitle.ifBlank { "C" },
-                                size = 38.dp,
+                                size = 36.dp,
                                 isOnline = peerIsOnline,
                                 hasStoryRing = hasActiveStory
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(7.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             if (headerTitle.isNotBlank()) {
                                 NameWithBadge(
                                     name = headerTitle,
                                     verified = !isGroup && (peerUser?.verified == true),
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     enableMarquee = false,
                                     textStyle = MaterialTheme.typography.titleMedium.copy(
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = if (headerTitle.length > 22) 14.sp else 15.sp,
-                                        lineHeight = 18.sp
+                                        fontSize = if (headerTitle.length > 20) 12.5.sp else 13.5.sp,
+                                        lineHeight = 15.sp
                                     )
                                 )
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .width(120.dp)
-                                        .height(14.dp)
+                                        .width(108.dp)
+                                        .height(13.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
                                 )
                             }
-                            Spacer(Modifier.height(1.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (hasActiveStory && onOpenStoryViewer != null) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = CobaltPrimary.copy(alpha = 0.14f),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onOpenStoryViewer(peerStories, 0) }
-                                            .testTag("chat_header_story_pill")
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            if (headerStatusText.isNotBlank() || (hasActiveStory && onOpenStoryViewer != null)) {
+                                Spacer(Modifier.height(1.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (hasActiveStory && onOpenStoryViewer != null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = CobaltPrimary.copy(alpha = 0.14f),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onOpenStoryViewer(peerStories, 0) }
+                                                .testTag("chat_header_story_pill")
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.PlayArrow,
-                                                contentDescription = null,
-                                                tint = CobaltPrimary,
-                                                modifier = Modifier.size(10.dp)
-                                            )
-                                            Spacer(Modifier.width(2.dp))
-                                            Text(
-                                                text = "Story",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                color = CobaltPrimary,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = CobaltPrimary,
+                                                    modifier = Modifier.size(9.dp)
+                                                )
+                                                Spacer(Modifier.width(1.dp))
+                                                Text(
+                                                    text = "Story",
+                                                    fontSize = 9.sp,
+                                                    lineHeight = 11.sp,
+                                                    color = CobaltPrimary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
                                         }
                                     }
+                                    Text(
+                                        text = headerStatusText,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp
+                                        ),
+                                        maxLines = 2,
+                                        softWrap = true,
+                                        color = if (typingOthers.isNotEmpty() || peerIsOnline) {
+                                            OnlineGreen
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
                                 }
-                                Text(
-                                    text = when {
-                                        isIncomingRequest -> "Message Request"
-                                        isOutgoingRequest -> "Request Pending"
-                                        typingOthers.isNotEmpty() -> "typing..."
-                                        isGroup -> "${chat?.memberUids?.size ?: 0} members"
-                                        peerIsOnline -> "Online"
-                                        peerLastSeenMs > 0L -> "Last seen ${formatLastSeenMillis(peerLastSeenMs, nowMs)}"
-                                        peerUser != null -> "Offline"
-                                        else -> ""
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (typingOthers.isNotEmpty() || peerIsOnline) {
-                                        OnlineGreen
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
                             }
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (!isGroup && peerUser != null && !isPendingRequest) {
@@ -623,7 +655,7 @@ fun ChatDetailScreen(
                                         callPermissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                                     }
                                 },
-                                size = 36.dp,
+                                size = 32.dp,
                                 accentTint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.testTag("chat_voice_call_button")
                             ) {
@@ -631,7 +663,7 @@ fun ChatDetailScreen(
                                     Icons.Filled.Call,
                                     contentDescription = "Voice call",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                             LiquidGlassIconButton(
@@ -652,7 +684,7 @@ fun ChatDetailScreen(
                                         )
                                     }
                                 },
-                                size = 36.dp,
+                                size = 32.dp,
                                 accentTint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.testTag("chat_video_call_button")
                             ) {
@@ -660,22 +692,31 @@ fun ChatDetailScreen(
                                     Icons.Filled.Videocam,
                                     contentDescription = "Video call",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
                         Box {
                             LiquidGlassIconButton(
                                 onClick = { showMenu = true },
-                                size = 36.dp
+                                size = 32.dp
                             ) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = "Chat options",
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                             DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("Chat Info & Customize") },
+                                    leadingIcon = { Icon(Icons.Filled.Palette, null, tint = activeTheme.accent) },
+                                    modifier = Modifier.testTag("chat_menu_customize"),
+                                    onClick = {
+                                        showMenu = false
+                                        showCustomizeSheet = true
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(if (showSearchBar) "Hide Search" else "Search Messages") },
                                     leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -683,6 +724,37 @@ fun ChatDetailScreen(
                                         showMenu = false
                                         showSearchBar = !showSearchBar
                                         if (!showSearchBar) viewModel.setSearchQuery("")
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isChatMuted) "Unmute notifications" else "Mute notifications") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isChatMuted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
+                                            contentDescription = null,
+                                            tint = if (isChatMuted) activeTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("chat_menu_mute"),
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.toggleMute()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isChatPinned) "Unpin chat" else "Pin chat") },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.PushPin,
+                                            contentDescription = null,
+                                            tint = if (isChatPinned) activeTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = if (isChatPinned) Modifier.graphicsLayer { rotationZ = 45f } else Modifier
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("chat_menu_pin"),
+                                    onClick = {
+                                        showMenu = false
+                                        viewModel.togglePin()
                                     }
                                 )
                                 DropdownMenuItem(
@@ -854,7 +926,15 @@ fun ChatDetailScreen(
                 }
             }
 
-            if (showSearchBar) {
+            AnimatedVisibility(
+                visible = showSearchBar,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.84f, stiffness = 460f)
+                ) + fadeIn(MotionSpecs.OverlayFadeSpring),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = 520f)
+                ) + fadeOut(tween(130))
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -947,6 +1027,9 @@ fun ChatDetailScreen(
         val onTogglePlayVoiceCb: (Message) -> Unit = remember(voicePlayer, scope) {
             { msg -> voicePlayer.togglePlay(msg.id, msg.mediaData, scope) }
         }
+        val onCycleVoiceSpeedCb: () -> Unit = remember(voicePlayer) {
+            { voicePlayer.cyclePlaybackSpeed() }
+        }
         val onSaveFileCb: (Message) -> Unit = remember {
             { msg ->
                 pendingSaveFile = msg
@@ -991,10 +1074,12 @@ fun ChatDetailScreen(
             playingId = playingId,
             isPlaying = isPlaying,
             voiceProgressFlow = voicePlayer.progress,
+            voicePlaybackSpeed = playbackSpeed,
             reactionPickerMsgId = reactionPickerMsgId,
             onToggleReactionPicker = onToggleReactionPickerCb,
             onSelectReaction = onSelectReactionCb,
             onTogglePlayVoice = onTogglePlayVoiceCb,
+            onCycleVoiceSpeed = onCycleVoiceSpeedCb,
             onSaveFile = onSaveFileCb,
             onOpenImage = onOpenImageCb,
             onOpenActions = onOpenActionsCb,
@@ -1002,6 +1087,9 @@ fun ChatDetailScreen(
             onOpenSenderProfile = onOpenUserProfile,
             onLoadMoreOlder = onLoadMoreOlderCb,
             onCallBack = if (!isGroup && peerUser != null && !isPendingRequest) startDirectCall else null,
+            activeTheme = activeTheme,
+            chatNicknames = chat?.nicknames.orEmpty(),
+            quickEmoji = chat?.quickEmoji?.takeIf { it.isNotBlank() } ?: "👍",
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -1014,7 +1102,18 @@ fun ChatDetailScreen(
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (replyTo != null) {
+            var lastReplyPreview by remember { mutableStateOf(replyTo) }
+            if (replyTo != null) lastReplyPreview = replyTo
+            AnimatedVisibility(
+                visible = replyTo != null,
+                enter = expandVertically(
+                    animationSpec = spring(dampingRatio = 0.80f, stiffness = 460f)
+                ) + fadeIn(MotionSpecs.OverlayFadeSpring),
+                exit = shrinkVertically(
+                    animationSpec = spring(stiffness = 520f)
+                ) + fadeOut(tween(120))
+            ) {
+                val activeReply = replyTo ?: lastReplyPreview ?: return@AnimatedVisibility
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1027,18 +1126,18 @@ fun ChatDetailScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.Reply,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = activeTheme.accent,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                "Replying to ${replyTo!!.senderName}",
+                                "Replying to ${activeReply.senderName}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                replyTo!!.text.ifBlank { replyTo!!.type },
+                                activeReply.text.ifBlank { activeReply.type },
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1082,13 +1181,13 @@ fun ChatDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .liquidGlass(RoundedCornerShape(28.dp), elevationAlpha = 0.90f)
+                        .liquidGlass(RoundedCornerShape(26.dp), elevationAlpha = 0.90f)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .heightIn(min = 44.dp)
+                            .padding(horizontal = 5.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (isHoldRecording && isRecording) {
@@ -1099,6 +1198,7 @@ fun ChatDetailScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         } else {
+                            // 1. Camera
                             LiquidGlassIconButton(
                                 onClick = {
                                     val hasCam = ContextCompat.checkSelfPermission(
@@ -1110,7 +1210,7 @@ fun ChatDetailScreen(
                                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                                     }
                                 },
-                                size = 38.dp,
+                                size = 34.dp,
                                 accentTint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.testTag("chat_camera_button")
                             ) {
@@ -1118,17 +1218,18 @@ fun ChatDetailScreen(
                                     Icons.Filled.CameraAlt,
                                     contentDescription = "Take photo",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
-                            Spacer(Modifier.width(5.dp))
+                            Spacer(Modifier.width(4.dp))
+                            // 2. Gallery
                             LiquidGlassIconButton(
                                 onClick = {
                                     imagePicker.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
-                                size = 38.dp,
+                                size = 34.dp,
                                 accentTint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.testTag("chat_pick_image_button")
                             ) {
@@ -1136,14 +1237,116 @@ fun ChatDetailScreen(
                                     Icons.Filled.Image,
                                     contentDescription = "Send photo from gallery",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
+                            Spacer(Modifier.width(4.dp))
+                        }
+
+                        // 3. Voice (always in serial order right after Gallery; slides left on hold-to-cancel)
+                        val orbScale by animateFloatAsState(
+                            targetValue = if (isHoldRecording) 1.24f + currentLevel * 0.22f else 1f,
+                            animationSpec = MotionSpecs.BouncyScaleSpring,
+                            label = "hold_mic_scale"
+                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .offset { IntOffset(if (isHoldRecording) holdDragX.coerceIn(cancelThresholdPx * 1.3f, 0f).roundToInt() else 0, 0) }
+                                .scale(orbScale)
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        willCancelHold -> MaterialTheme.colorScheme.error
+                                        isHoldRecording -> OnlineGreen
+                                        else -> activeTheme.accent
+                                    }
+                                )
+                                .pointerInput(currentUser.uid, viewModel.chatId) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (!granted) {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            return@awaitEachGesture
+                                        }
+                                        mediaError = null
+                                        voicePlayer.stop()
+                                        val startPos = down.position.x
+                                        var holdStarted = false
+                                        var dragDeltaX = 0f
+                                        val holdTimer = scope.launch {
+                                            delay(210L)
+                                            holdStarted = true
+                                            isTapRecording = false
+                                            isHoldRecording = true
+                                            holdDragX = 0f
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            voiceRecorder.start(scope).onFailure {
+                                                isHoldRecording = false
+                                                mediaError = it.message
+                                            }
+                                        }
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull() ?: break
+                                            if (!change.pressed) {
+                                                change.consume()
+                                                break
+                                            }
+                                            dragDeltaX = change.position.x - startPos
+                                            if (holdStarted) {
+                                                holdDragX = dragDeltaX
+                                            }
+                                            change.consume()
+                                        }
+                                        holdTimer.cancel()
+                                        if (holdStarted) {
+                                            val canceled = dragDeltaX < cancelThresholdPx
+                                            isHoldRecording = false
+                                            holdDragX = 0f
+                                            if (canceled) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                voiceRecorder.cancel()
+                                            } else {
+                                                voiceRecorder.stopForUpload()
+                                                    .onSuccess { (audioBytes, dur, wave) ->
+                                                        viewModel.sendVoice(currentUser, audioBytes, dur, wave)
+                                                        scope.launch { listState.animateScrollToItem(0) }
+                                                    }
+                                                    .onFailure { mediaError = it.message }
+                                            }
+                                        } else {
+                                            isHoldRecording = false
+                                            isTapRecording = true
+                                            voiceRecorder.start(scope).onFailure {
+                                                isTapRecording = false
+                                                mediaError = it.message
+                                            }
+                                        }
+                                    }
+                                }
+                                .testTag("chat_record_voice_button")
+                        ) {
+                            Icon(
+                                imageVector = if (willCancelHold) Icons.Filled.Delete else Icons.Filled.Mic,
+                                contentDescription = "Tap or hold to record voice message",
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+
+                        if (!isHoldRecording) {
+                            // 4. Message input
                             Box(
                                 contentAlignment = Alignment.CenterStart,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
                                 BasicTextField(
                                     value = inputText,
@@ -1154,7 +1357,8 @@ fun ChatDetailScreen(
                                     maxLines = 4,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 15.sp
+                                        fontSize = 14.sp,
+                                        lineHeight = 18.sp
                                     ),
                                     cursorBrush = SolidColor(CobaltPrimary),
                                     decorationBox = { inner ->
@@ -1162,7 +1366,7 @@ fun ChatDetailScreen(
                                             if (inputText.isEmpty()) {
                                                 Text(
                                                     text = "Message...",
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                                                    fontSize = 14.sp,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
@@ -1174,135 +1378,63 @@ fun ChatDetailScreen(
                                         .testTag("chat_message_input")
                                 )
                             }
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        if (inputText.isBlank()) {
-                            val orbScale by animateFloatAsState(
-                                targetValue = if (isHoldRecording) 1.28f + currentLevel * 0.25f else 1f,
-                                label = "hold_mic_scale"
-                            )
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .offset { IntOffset(if (isHoldRecording) holdDragX.coerceIn(cancelThresholdPx * 1.3f, 0f).roundToInt() else 0, 0) }
-                                    .scale(orbScale)
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            willCancelHold -> MaterialTheme.colorScheme.error
-                                            isHoldRecording -> OnlineGreen
-                                            else -> MaterialTheme.colorScheme.primary
-                                        }
-                                    )
-                                    .pointerInput(currentUser.uid, viewModel.chatId) {
-                                        awaitEachGesture {
-                                            val down = awaitFirstDown(requireUnconsumed = false)
-                                            down.consume()
-                                            val granted = ContextCompat.checkSelfPermission(
-                                                context, Manifest.permission.RECORD_AUDIO
-                                            ) == PackageManager.PERMISSION_GRANTED
-                                            if (!granted) {
-                                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                                return@awaitEachGesture
-                                            }
-                                            mediaError = null
-                                            voicePlayer.stop()
-                                            val startPos = down.position.x
-                                            var holdStarted = false
-                                            var dragDeltaX = 0f
-                                            val holdTimer = scope.launch {
-                                                delay(210L)
-                                                holdStarted = true
-                                                isTapRecording = false
-                                                isHoldRecording = true
-                                                holdDragX = 0f
-                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                voiceRecorder.start(scope).onFailure {
-                                                    isHoldRecording = false
-                                                    mediaError = it.message
-                                                }
-                                            }
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes.firstOrNull() ?: break
-                                                if (!change.pressed) {
-                                                    change.consume()
-                                                    break
-                                                }
-                                                dragDeltaX = change.position.x - startPos
-                                                if (holdStarted) {
-                                                    holdDragX = dragDeltaX
-                                                }
-                                                change.consume()
-                                            }
-                                            holdTimer.cancel()
-                                            if (holdStarted) {
-                                                val canceled = dragDeltaX < cancelThresholdPx
-                                                isHoldRecording = false
-                                                holdDragX = 0f
-                                                if (canceled) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    voiceRecorder.cancel()
-                                                } else {
-                                                    voiceRecorder.stopForUpload()
-                                                        .onSuccess { (audioBytes, dur, wave) ->
-                                                            viewModel.sendVoice(currentUser, audioBytes, dur, wave)
-                                                            scope.launch { listState.animateScrollToItem(0) }
-                                                        }
-                                                        .onFailure { mediaError = it.message }
-                                                }
-                                            } else {
-                                                isHoldRecording = false
-                                                isTapRecording = true
-                                                voiceRecorder.start(scope).onFailure {
-                                                    isTapRecording = false
-                                                    mediaError = it.message
-                                                }
-                                            }
-                                        }
-                                    }
-                                    .testTag("chat_record_voice_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (willCancelHold) Icons.Filled.Delete else Icons.Filled.Mic,
-                                    contentDescription = "Tap or hold to record voice message",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    val toSend = inputText
-                                    inputText = ""
-                                    viewModel.sendText(currentUser, toSend)
-                                    scope.launch { listState.animateScrollToItem(0) }
+
+                            // 5. Reaction (or Send arrow while typing)
+                            AnimatedContent(
+                                targetState = inputText.isBlank(),
+                                transitionSpec = {
+                                    (scaleIn(initialScale = 0.78f, animationSpec = MotionSpecs.BouncyScaleSpring) +
+                                        fadeIn(MotionSpecs.OverlayFadeSpring)) togetherWith
+                                        (scaleOut(targetScale = 0.78f, animationSpec = tween(100)) +
+                                            fadeOut(tween(100)))
                                 },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(
-                                                CobaltPrimary,
-                                                CyanPulse
+                                label = "composer_action_swap"
+                            ) { showQuickEmoji ->
+                                if (showQuickEmoji) {
+                                    val quickEmojiVal = chat?.quickEmoji?.takeIf { it.isNotBlank() } ?: "👍"
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(activeTheme.accent.copy(alpha = 0.14f))
+                                            .clickable {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.sendQuickEmoji(currentUser)
+                                                scope.launch { listState.animateScrollToItem(0) }
+                                            }
+                                            .testTag("chat_quick_emoji_send_button")
+                                    ) {
+                                        Text(text = quickEmojiVal, fontSize = 17.sp)
+                                    }
+                                } else {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(activeTheme.previewBrush)
+                                            .border(
+                                                width = 1.dp,
+                                                color = Color.White.copy(alpha = 0.38f),
+                                                shape = CircleShape
                                             )
+                                            .clickable {
+                                                val toSend = inputText
+                                                inputText = ""
+                                                viewModel.sendText(currentUser, toSend)
+                                                scope.launch { listState.animateScrollToItem(0) }
+                                            }
+                                            .testTag("chat_send_button")
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = "Send message",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = Color.White.copy(alpha = 0.40f),
-                                        shape = CircleShape
-                                    )
-                                    .testTag("chat_send_button")
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "Send message",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1326,6 +1458,7 @@ fun ChatDetailScreen(
             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             dragHandle = { BottomSheetDefaults.DragHandle(height = 3.dp, width = 34.dp) }
         ) {
+            SpringSheetContentEntrance {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1592,6 +1725,41 @@ fun ChatDetailScreen(
 
                 // Compact bottom action rows
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (isMine && !msg.deleted && MessageType.safeValueOf(msg.type) == MessageType.TEXT) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = activeTheme.accent.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    editingMessageTarget = msg
+                                    editingMessageText = msg.text
+                                    selectedMessageActions = null
+                                }
+                                .testTag("msg_action_edit")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = activeTheme.accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = "Edit message",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = activeTheme.accent
+                                )
+                            }
+                        }
+                    }
+
                     if (isMine && !msg.deleted) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -1693,11 +1861,19 @@ fun ChatDetailScreen(
                     }
                 }
             }
+            }
         }
     }
 
-    if (forwardMessageTarget != null) {
-        val fwdMsg = forwardMessageTarget!!
+    AnimatedVisibility(
+        visible = forwardMessageTarget != null && lastForwardMessageTarget != null,
+        enter = slideInVertically(animationSpec = MotionSpecs.ModalSlideSpring) { (it * 0.22f).toInt() } +
+            fadeIn(MotionSpecs.OverlayFadeSpring),
+        exit = slideOutVertically(animationSpec = MotionSpecs.ModalSlideSpring) { (it * 0.28f).toInt() } +
+            fadeOut(tween(150)),
+        modifier = Modifier.zIndex(50f)
+    ) {
+        val fwdMsg = forwardMessageTarget ?: lastForwardMessageTarget ?: return@AnimatedVisibility
         ForwardMessageFullScreen(
             sourceMessage = fwdMsg,
             userChats = userChats,
@@ -1733,6 +1909,78 @@ fun ChatDetailScreen(
                     putExtra(android.content.Intent.EXTRA_TEXT, shareText)
                 }
                 context.startActivity(android.content.Intent.createChooser(shareIntent, "Share externally"))
+            }
+        )
+    }
+
+    if (showCustomizeSheet && chat != null) {
+        val loadedMsgs = (messagesState as? UiState.Success)?.data.orEmpty()
+        ChatCustomizeSheet(
+            chat = chat!!,
+            currentUser = currentUser,
+            peerUser = peerUser,
+            memberProfiles = memberProfiles,
+            messages = loadedMsgs,
+            isGroup = isGroup,
+            isPinned = isChatPinned,
+            isMuted = isChatMuted,
+            activeTheme = activeTheme,
+            onDismiss = { showCustomizeSheet = false },
+            onTogglePin = { viewModel.togglePin() },
+            onToggleMute = { viewModel.toggleMute() },
+            onOpenSearch = { showSearchBar = true },
+            onSelectTheme = { viewModel.setChatTheme(it) },
+            onSelectQuickEmoji = { viewModel.setQuickEmoji(it) },
+            onSaveNickname = { uid, nick -> viewModel.setNickname(uid, nick) },
+            onOpenImage = { fullScreenImageMsg = it },
+            onSaveFile = { msg ->
+                pendingSaveFile = msg
+                saveFileLauncher.launch(msg.fileName.ifBlank { "attachment" })
+            },
+            statusText = headerStatusText,
+            onOpenProfile = if (!isGroup && peerUid != null) ({ onOpenUserProfile(peerUid) }) else null,
+            onOpenGroupMembers = if (isGroup) ({ showGroupMembers = true }) else null
+        )
+    }
+
+    if (editingMessageTarget != null) {
+        val targetMsg = editingMessageTarget!!
+        val latestMsgId = (messagesState as? UiState.Success)?.data?.firstOrNull()?.id
+        AlertDialog(
+            onDismissRequest = { editingMessageTarget = null },
+            title = { Text("Edit Message") },
+            text = {
+                OutlinedTextField(
+                    value = editingMessageText,
+                    onValueChange = { if (it.length <= 4000) editingMessageText = it },
+                    maxLines = 5,
+                    label = { Text("Message") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("edit_message_input")
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMessageTarget = null }) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = editingMessageText.trim().isNotEmpty(),
+                    onClick = {
+                        viewModel.editMessage(
+                            message = targetMsg,
+                            newText = editingMessageText,
+                            isLatest = targetMsg.id == latestMsgId
+                        )
+                        editingMessageTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = activeTheme.accent),
+                    modifier = Modifier.testTag("save_edit_message_button")
+                ) {
+                    Text("Save")
+                }
             }
         )
     }
@@ -1789,6 +2037,7 @@ fun ChatDetailScreen(
             onDismissRequest = { showCallHistoryDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
+            SpringModalEntrance {
             Box(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
@@ -1872,6 +2121,7 @@ fun ChatDetailScreen(
                     )
                 }
             }
+            }
         }
     }
 
@@ -1939,8 +2189,15 @@ fun ChatDetailScreen(
         )
     }
 
-    if (fullScreenImageMsg != null) {
-        val viewerMsg = fullScreenImageMsg!!
+    AnimatedVisibility(
+        visible = fullScreenImageMsg != null && lastFullScreenImageMsg != null,
+        enter = fadeIn(MotionSpecs.OverlayFadeSpring) +
+            scaleIn(initialScale = 0.92f, animationSpec = MotionSpecs.ModalScaleSpring),
+        exit = fadeOut(tween(150)) +
+            scaleOut(targetScale = 0.92f, animationSpec = MotionSpecs.ModalScaleSpring),
+        modifier = Modifier.zIndex(40f)
+    ) {
+        val viewerMsg = fullScreenImageMsg ?: lastFullScreenImageMsg ?: return@AnimatedVisibility
         val isMineViewer = viewerMsg.senderId == currentUser.uid
         FullScreenPhotoViewerOverlay(
             message = viewerMsg,
@@ -2012,10 +2269,15 @@ private fun MessagesFeedList(
     playingId: String?,
     isPlaying: Boolean,
     voiceProgressFlow: StateFlow<Float>,
+    voicePlaybackSpeed: Float = 1.0f,
     reactionPickerMsgId: String?,
+    activeTheme: ChatThemeSpec = ChatThemes.Classic,
+    chatNicknames: Map<String, String> = emptyMap(),
+    quickEmoji: String = "👍",
     onToggleReactionPicker: (Message) -> Unit,
     onSelectReaction: (Message, String) -> Unit,
     onTogglePlayVoice: (Message) -> Unit,
+    onCycleVoiceSpeed: () -> Unit = {},
     onSaveFile: (Message) -> Unit,
     onOpenImage: (Message) -> Unit,
     onOpenActions: (Message) -> Unit,
@@ -2093,10 +2355,15 @@ private fun MessagesFeedList(
                             seenPeerProfile = seenPeerProfile,
                             isPlayingVoice = isCurrentVoice && isPlaying,
                             voiceProgressFlow = if (isCurrentVoice) voiceProgressFlow else null,
+                            voicePlaybackSpeed = voicePlaybackSpeed,
                             showReactionPicker = reactionPickerMsgId == msg.id,
+                            activeTheme = activeTheme,
+                            senderDisplayName = chatNicknames[msg.senderId]?.takeIf { it.isNotBlank() } ?: msg.senderName,
+                            quickEmoji = quickEmoji,
                             onToggleReactionPicker = onToggleReactionPicker,
                             onSelectReaction = onSelectReaction,
                             onTogglePlayVoice = onTogglePlayVoice,
+                            onCycleVoiceSpeed = onCycleVoiceSpeed,
                             onSaveFile = onSaveFile,
                             onOpenImage = onOpenImage,
                             onOpenActions = onOpenActions,
@@ -2177,10 +2444,15 @@ private fun MessageBubble(
     seenPeerProfile: UserProfile?,
     isPlayingVoice: Boolean,
     voiceProgressFlow: StateFlow<Float>?,
+    voicePlaybackSpeed: Float = 1.0f,
     showReactionPicker: Boolean,
+    activeTheme: ChatThemeSpec = ChatThemes.Classic,
+    senderDisplayName: String = message.senderName,
+    quickEmoji: String = "👍",
     onToggleReactionPicker: (Message) -> Unit,
     onSelectReaction: (Message, String) -> Unit,
     onTogglePlayVoice: (Message) -> Unit,
+    onCycleVoiceSpeed: () -> Unit = {},
     onSaveFile: (Message) -> Unit,
     onOpenImage: (Message) -> Unit,
     onOpenActions: (Message) -> Unit,
@@ -2197,32 +2469,22 @@ private fun MessageBubble(
 
     val isFreshMessage = remember(message.id) {
         val ts = message.createdAt?.toDate()?.time ?: System.currentTimeMillis()
-        kotlin.math.abs(System.currentTimeMillis() - ts) < 4_500L
+        kotlin.math.abs(System.currentTimeMillis() - ts) < 3_500L
     }
 
     val popModifier = if (isFreshMessage) {
         var entered by remember(message.id) { mutableStateOf(false) }
         LaunchedEffect(message.id) { entered = true }
-        val popScale by animateFloatAsState(
-            targetValue = if (entered) 1f else 0.84f,
-            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
-            label = "bubble_pop_scale"
-        )
-        val popAlpha by animateFloatAsState(
+        val popProgress by animateFloatAsState(
             targetValue = if (entered) 1f else 0f,
-            animationSpec = spring(stiffness = 550f),
-            label = "bubble_pop_alpha"
-        )
-        val popSlideY by animateFloatAsState(
-            targetValue = if (entered) 0f else 18f,
-            animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f),
-            label = "bubble_pop_slide"
+            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            label = "bubble_pop"
         )
         Modifier.graphicsLayer {
-            scaleX = popScale
-            scaleY = popScale
-            alpha = popAlpha
-            translationY = popSlideY
+            val s = 0.92f + 0.08f * popProgress
+            scaleX = s
+            scaleY = s
+            alpha = popProgress
             transformOrigin = TransformOrigin(
                 pivotFractionX = if (isMine) 0.95f else 0.05f,
                 pivotFractionY = 1.0f
@@ -2235,7 +2497,7 @@ private fun MessageBubble(
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
     val bubbleShape = if (isMine) BubbleShapeMine else BubbleShapeTheirs
     val bubbleBrush = when {
-        isMine -> BubbleBrushMine
+        isMine -> activeTheme.outgoingBrush
         isDark -> BubbleBrushIncomingDark
         else -> BubbleBrushIncomingLight
     }
@@ -2283,49 +2545,63 @@ private fun MessageBubble(
             .fillMaxWidth()
             .then(draggableModifier)
     ) {
-        val swipeX = swipeOffsetAnim.value
-        if (swipeX > 8f) {
-            val progress = (swipeX / replyThresholdPx).coerceIn(0f, 1f)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 12.dp)
-                    .size(34.dp)
-                    .scale(0.6f + 0.45f * progress)
-                    .alpha(progress)
-                    .clip(CircleShape)
-                    .background(CobaltPrimary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Reply,
-                    contentDescription = "Swipe to reply",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
+        // Read swipeOffsetAnim inside graphicsLayer so swiping skips recomposition entirely
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 12.dp)
+                .size(34.dp)
+                .graphicsLayer {
+                    val progress = (swipeOffsetAnim.value / replyThresholdPx).coerceIn(0f, 1f)
+                    alpha = if (swipeOffsetAnim.value > 8f) progress else 0f
+                    val s = 0.6f + 0.45f * progress
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(CircleShape)
+                .background(activeTheme.accent),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.Reply,
+                contentDescription = "Swipe to reply",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
+            )
         }
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(swipeOffsetAnim.value.roundToInt(), 0) }
+                .graphicsLayer { translationX = swipeOffsetAnim.value }
                 .then(popModifier),
             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
         ) {
             if (showSenderName) {
                 NameWithBadge(
-                    name = message.senderName,
+                    name = senderDisplayName,
                     verified = senderVerified,
                     textStyle = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = activeTheme.accent,
                     modifier = Modifier
                         .clickable { onOpenSenderProfile(message.senderId) }
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
 
-            if (showReactionPicker && !message.deleted) {
+            AnimatedVisibility(
+                visible = showReactionPicker && !message.deleted,
+                enter = scaleIn(
+                    initialScale = 0.72f,
+                    transformOrigin = TransformOrigin(if (isMine) 0.90f else 0.10f, 1f),
+                    animationSpec = MotionSpecs.BouncyScaleSpring
+                ) + fadeIn(MotionSpecs.OverlayFadeSpring),
+                exit = scaleOut(
+                    targetScale = 0.78f,
+                    transformOrigin = TransformOrigin(if (isMine) 0.90f else 0.10f, 1f),
+                    animationSpec = tween(110)
+                ) + fadeOut(tween(110))
+            ) {
                 val selectedEmoji = message.reactions[currentUid]
                 Surface(
                     shape = PillShape,
@@ -2344,7 +2620,15 @@ private fun MessageBubble(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
-                        Message.MESSENGER_REACTIONS.forEach { (emoji, label) ->
+                        val pickerEmojis = remember(quickEmoji) {
+                            val defaults = Message.MESSENGER_REACTIONS.map { it.first }
+                            if (quickEmoji.isNotBlank() && !defaults.contains(quickEmoji)) {
+                                listOf(quickEmoji to "Quick") + Message.MESSENGER_REACTIONS.take(6)
+                            } else {
+                                Message.MESSENGER_REACTIONS
+                            }
+                        }
+                        pickerEmojis.forEach { (emoji, label) ->
                             val isChosen = selectedEmoji == emoji
                             Box(
                                 contentAlignment = Alignment.Center,
@@ -2352,7 +2636,7 @@ private fun MessageBubble(
                                     .size(34.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isChosen) CobaltPrimary.copy(alpha = 0.20f)
+                                        if (isChosen) activeTheme.accent.copy(alpha = 0.20f)
                                         else Color.Transparent
                                     )
                                     .clickable { onSelectReaction(message, emoji) }
@@ -2426,8 +2710,16 @@ private fun MessageBubble(
                             .testTag("photo_message_${message.id}")
                     ) {
                         if (message.mediaData.startsWith("http://") || message.mediaData.startsWith("https://")) {
+                            val ctx = LocalContext.current
+                            val photoReq = remember(message.mediaData, ctx) {
+                                ImageRequest.Builder(ctx)
+                                    .data(message.mediaData)
+                                    .size(640)
+                                    .crossfade(false)
+                                    .build()
+                            }
                             coil.compose.AsyncImage(
-                                model = message.mediaData,
+                                model = photoReq,
                                 contentDescription = "Photo message",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -2510,7 +2802,7 @@ private fun MessageBubble(
                 Box(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .widthIn(max = 282.dp)
+                        .widthIn(max = 252.dp)
                         .clip(bubbleShape)
                         .background(bubbleBrush)
                         .border(width = 1.dp, color = bubbleBorderColor, shape = bubbleShape)
@@ -2518,22 +2810,22 @@ private fun MessageBubble(
                             onClick = { onOpenActions(message) },
                             onLongClick = { onOpenActions(message) }
                         )
-                        .padding(horizontal = 13.dp, vertical = 9.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Column {
                         if (message.replyToPreview.isNotBlank() && !message.deleted) {
                             Surface(
                                 color = Color.Black.copy(alpha = if (isMine) 0.18f else 0.06f),
                                 shape = ReplyInnerShape,
-                                modifier = Modifier.padding(bottom = 6.dp)
+                                modifier = Modifier.padding(bottom = 5.dp)
                             ) {
                                 Text(
                                     text = message.replyToPreview,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                     color = subColor,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -2542,7 +2834,7 @@ private fun MessageBubble(
                             message.deleted -> {
                                 Text(
                                     text = "Message deleted",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontSize = 13.sp,
                                     fontStyle = FontStyle.Italic,
                                     color = subColor
                                 )
@@ -2574,23 +2866,23 @@ private fun MessageBubble(
                                 }
                                 val callSubtext = when {
                                     message.callDurationSec > 0L ->
-                                        "${if (isMine) "Outgoing" else "Incoming"} • Talked ${ChatRepository.formatCallDurationShort(message.callDurationSec)}"
+                                        "${if (isMine) "Outgoing" else "Incoming"} • ${ChatRepository.formatCallDurationShort(message.callDurationSec)}"
                                     message.ringDurationSec > 0L && callStatusEnum == CallStatus.ENDED ->
-                                        "${if (isMine) "Outgoing" else "Incoming"} • Cut after ${ChatRepository.formatCallDurationShort(message.ringDurationSec)}"
+                                        "${if (isMine) "Outgoing" else "Incoming"} • ${ChatRepository.formatCallDurationShort(message.ringDurationSec)}"
                                     message.ringDurationSec > 0L ->
-                                        "${if (isMine) "Outgoing" else "Incoming"} • Rang ${ChatRepository.formatCallDurationShort(message.ringDurationSec)}"
+                                        "${if (isMine) "Outgoing" else "Incoming"} • ${ChatRepository.formatCallDurationShort(message.ringDurationSec)}"
                                     else -> if (isMine) "Outgoing call" else "Incoming call"
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .widthIn(min = 156.dp, max = 216.dp)
                                         .testTag("call_log_bubble_${message.id}")
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(38.dp)
+                                            .size(28.dp)
                                             .clip(CircleShape)
                                             .background(badgeBg),
                                         contentAlignment = Alignment.Center
@@ -2603,26 +2895,32 @@ private fun MessageBubble(
                                             },
                                             contentDescription = callHeading,
                                             tint = badgeTint,
-                                            modifier = Modifier.size(19.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.weight(1f, fill = false)) {
                                         Text(
                                             text = callHeading,
-                                            style = MaterialTheme.typography.titleSmall,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             color = if (isMissedOrDeclined && !isMine) MaterialTheme.colorScheme.error else textColor
                                         )
                                         Text(
                                             text = callSubtext,
-                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.5.sp,
+                                            lineHeight = 13.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                             color = subColor
                                         )
                                     }
                                     if (onCallBack != null) {
                                         Box(
                                             modifier = Modifier
-                                                .size(34.dp)
+                                                .size(26.dp)
                                                 .clip(CircleShape)
                                                 .background(if (isMine) Color.White.copy(alpha = 0.22f) else CobaltPrimary.copy(alpha = 0.14f))
                                                 .clickable { onCallBack(isVideoCall) }
@@ -2633,7 +2931,7 @@ private fun MessageBubble(
                                                 imageVector = if (isVideoCall) Icons.Filled.Videocam else Icons.Filled.PhoneCallback,
                                                 contentDescription = "Call back",
                                                 tint = if (isMine) Color.White else CobaltPrimary,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(13.dp)
                                             )
                                         }
                                     }
@@ -2646,29 +2944,50 @@ private fun MessageBubble(
                                     durationMs = message.audioDurationMs,
                                     waveform = message.waveform,
                                     tintColor = textColor,
-                                    trackBgColor = textColor.copy(alpha = 0.35f),
+                                    trackBgColor = textColor.copy(alpha = 0.34f),
                                     onTogglePlay = { onTogglePlayVoice(message) },
-                                    modifier = Modifier.width(220.dp)
+                                    playbackSpeed = voicePlaybackSpeed,
+                                    onCycleSpeed = onCycleVoiceSpeed,
+                                    speedButtonTestTag = "voice_speed_toggle_${message.id}",
+                                    modifier = Modifier.widthIn(min = 176.dp, max = 216.dp)
                                 )
                             }
                             MessageType.safeValueOf(message.type) == MessageType.FILE -> {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.clickable { onSaveFile(message) }
+                                    modifier = Modifier
+                                        .widthIn(max = 216.dp)
+                                        .clickable { onSaveFile(message) }
                                 ) {
-                                    Icon(Icons.Filled.Description, contentDescription = "File attachment", tint = textColor)
-                                    Spacer(Modifier.width(8.dp))
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .background(textColor.copy(alpha = 0.16f))
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Description,
+                                            contentDescription = "File attachment",
+                                            tint = textColor,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(7.dp))
                                     Column {
                                         Text(
                                             text = message.fileName.ifBlank { "Attachment" },
-                                            style = MaterialTheme.typography.titleSmall,
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = textColor,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
                                             text = "${(message.mediaSizeBytes / 1024L).coerceAtLeast(1L)} KB • Tap to save",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            lineHeight = 12.sp,
                                             color = subColor
                                         )
                                     }
@@ -2677,20 +2996,30 @@ private fun MessageBubble(
                             else -> {
                                 Text(
                                     text = message.text,
-                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontSize = 14.sp,
+                                    lineHeight = 19.sp,
                                     color = textColor
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(2.dp))
                         Row(
                             modifier = Modifier.align(Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (message.edited && !message.deleted) {
+                                Text(
+                                    text = "Edited • ",
+                                    fontSize = 9.5.sp,
+                                    fontStyle = FontStyle.Italic,
+                                    color = subColor
+                                )
+                            }
                             Text(
                                 text = formatTimestamp(message.createdAt),
-                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
                                 color = subColor
                             )
                             if (isMine) {
@@ -2758,14 +3087,14 @@ private fun MessageBubble(
                         Surface(
                             shape = PillShape,
                             color = if (isMineReaction) {
-                                CobaltPrimary.copy(alpha = 0.18f)
+                                activeTheme.accent.copy(alpha = 0.18f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                             },
                             border = androidx.compose.foundation.BorderStroke(
                                 width = 1.dp,
                                 color = if (isMineReaction) {
-                                    CobaltPrimary.copy(alpha = 0.55f)
+                                    activeTheme.accent.copy(alpha = 0.55f)
                                 } else {
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 }
@@ -2786,7 +3115,7 @@ private fun MessageBubble(
                                         text = count.toString(),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isMineReaction) CobaltPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isMineReaction) activeTheme.accent else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -2830,17 +3159,22 @@ private fun FullScreenPhotoViewerOverlay(
 ) {
     BackHandler(onBack = onDismiss)
 
+    val viewerScope = rememberCoroutineScope()
     var showOverlay by remember { mutableStateOf(true) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var scale by remember(message.id) { mutableFloatStateOf(1f) }
-    var offset by remember(message.id) { mutableStateOf(Offset.Zero) }
+    val scaleAnim = remember(message.id) { androidx.compose.animation.core.Animatable(1f) }
+    val offsetAnim = remember(message.id) { androidx.compose.animation.core.Animatable(Offset.Zero, Offset.VectorConverter) }
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
-        scale = nextScale
-        offset = if (nextScale > 1.02f) {
-            Offset(offset.x + panChange.x, offset.y + panChange.y)
-        } else {
-            Offset.Zero
+        val nextScale = (scaleAnim.value * zoomChange).coerceIn(1f, 4f)
+        viewerScope.launch {
+            scaleAnim.snapTo(nextScale)
+            offsetAnim.snapTo(
+                if (nextScale > 1.02f) {
+                    Offset(offsetAnim.value.x + panChange.x, offsetAnim.value.y + panChange.y)
+                } else {
+                    Offset.Zero
+                }
+            )
         }
     }
 
@@ -2867,11 +3201,13 @@ private fun FullScreenPhotoViewerOverlay(
                     detectTapGestures(
                         onTap = { showOverlay = !showOverlay },
                         onDoubleTap = {
-                            if (scale > 1.15f) {
-                                scale = 1f
-                                offset = Offset.Zero
-                            } else {
-                                scale = 2.2f
+                            viewerScope.launch {
+                                if (scaleAnim.value > 1.15f) {
+                                    launch { scaleAnim.animateTo(1f, MotionSpecs.ModalScaleSpring) }
+                                    launch { offsetAnim.animateTo(Offset.Zero, spring(dampingRatio = 0.85f, stiffness = 420f)) }
+                                } else {
+                                    scaleAnim.animateTo(2.2f, MotionSpecs.ModalScaleSpring)
+                                }
                             }
                         }
                     )
@@ -2882,10 +3218,12 @@ private fun FullScreenPhotoViewerOverlay(
             val mediaModifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = offset.x
-                    translationY = offset.y
+                    val s = scaleAnim.value
+                    val off = offsetAnim.value
+                    scaleX = s
+                    scaleY = s
+                    translationX = off.x
+                    translationY = off.y
                 }
 
             if (message.mediaData.startsWith("http://") || message.mediaData.startsWith("https://")) {
@@ -2922,8 +3260,8 @@ private fun FullScreenPhotoViewerOverlay(
         // Top Liquid Glass Bar (Back, Sender/Time, Download, 3-dot Menu)
         AnimatedVisibility(
             visible = showOverlay,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(MotionSpecs.ModalSlideSpring) { -it } + fadeIn(MotionSpecs.OverlayFadeSpring),
+            exit = slideOutVertically(MotionSpecs.ModalSlideSpring) { -it } + fadeOut(tween(130)),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
             Box(
@@ -3102,8 +3440,8 @@ private fun FullScreenPhotoViewerOverlay(
         // Bottom Floating Liquid Glass Action Bar (Lifted safely above system navigation bar)
         AnimatedVisibility(
             visible = showOverlay,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = slideInVertically(MotionSpecs.ModalSlideSpring) { it } + fadeIn(MotionSpecs.OverlayFadeSpring),
+            exit = slideOutVertically(MotionSpecs.ModalSlideSpring) { it } + fadeOut(tween(130)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Box(

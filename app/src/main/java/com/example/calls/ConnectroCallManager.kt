@@ -921,21 +921,31 @@ object ConnectroCallManager {
     private fun startRingtoneAndVibration(context: Context) {
         stopRingtoneAndVibration(context)
         try {
-            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            val customUri = com.example.audio.ConnectroSoundEffects.getIncomingRingUri(context)
+            val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            if (uri != null) {
-                ringtonePlayer = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    setDataSource(context, uri)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            ringtonePlayer = try {
+                MediaPlayer().apply {
+                    setAudioAttributes(attrs)
+                    setDataSource(context, customUri)
                     isLooping = true
                     prepare()
                     start()
                 }
+            } catch (_: Exception) {
+                if (fallbackUri != null) {
+                    MediaPlayer().apply {
+                        setAudioAttributes(attrs)
+                        setDataSource(context, fallbackUri)
+                        isLooping = true
+                        prepare()
+                        start()
+                    }
+                } else null
             }
         } catch (_: Exception) {}
         try {

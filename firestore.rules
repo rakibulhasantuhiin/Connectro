@@ -82,6 +82,9 @@ service cloud.firestore {
              data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
              data.typingUids is list && data.typingUids.size() <= 50 &&
              (data.typingUids.size() == 0 || data.typingUids[0] is string) &&
+             (!('themeId' in data) || data.themeId == null || (data.themeId is string && data.themeId.size() <= 32)) &&
+             (!('quickEmoji' in data) || data.quickEmoji == null || (data.quickEmoji is string && data.quickEmoji.size() <= 16)) &&
+             (!('nicknames' in data) || data.nicknames == null || (data.nicknames is map && data.nicknames.size() <= 50)) &&
              (!('lastMessageAt' in data) || data.lastMessageAt == null || (data.lastMessageAt is timestamp && data.lastMessageAt <= request.time)) &&
              (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -95,6 +98,8 @@ service cloud.firestore {
              data.role in ['ADMIN', 'MEMBER'] &&
              data.unreadCount is int && data.unreadCount >= 0 &&
              data.muted is bool &&
+             (!('pinned' in data) || data.pinned is bool) &&
+             (!('pinnedAt' in data) || data.pinnedAt == null || (data.pinnedAt is timestamp && data.pinnedAt <= request.time)) &&
              (!('lastReadAt' in data) || data.lastReadAt == null || (data.lastReadAt is timestamp && data.lastReadAt <= request.time)) &&
              (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -122,6 +127,8 @@ service cloud.firestore {
              (!('callDurationSec' in data) || data.callDurationSec == null || (data.callDurationSec is int && data.callDurationSec >= 0 && data.callDurationSec <= 86400)) &&
              (!('ringDurationSec' in data) || data.ringDurationSec == null || (data.ringDurationSec is int && data.ringDurationSec >= 0 && data.ringDurationSec <= 3600)) &&
              (!('reactions' in data) || data.reactions == null || (data.reactions is map && data.reactions.size() <= 50)) &&
+             (!('edited' in data) || data.edited is bool) &&
+             (!('editedAt' in data) || data.editedAt == null || (data.editedAt is timestamp && data.editedAt <= request.time)) &&
              data.deliveredTo is list && data.deliveredTo.size() <= 50 &&
              (data.deliveredTo.size() == 0 || data.deliveredTo[0] is string) &&
              data.seenBy is list && data.seenBy.size() <= 50 &&
@@ -437,7 +444,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        incoming().createdBy == request.auth.uid &&
                        incoming().keys().hasAll(['type', 'title', 'memberUids', 'adminUids', 'createdBy', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'typingUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['type', 'title', 'memberUids', 'adminUids', 'createdBy', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'typingUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['type', 'title', 'memberUids', 'adminUids', 'createdBy', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'typingUids', 'themeId', 'quickEmoji', 'nicknames', 'createdAt', 'updatedAt']) &&
                        isValidChat(incoming());
       allow update: if isSignedIn() && isValidId(chatId) && isNotBanned() &&
                        request.auth.uid in existing().memberUids &&
@@ -445,7 +452,7 @@ service cloud.firestore {
                        (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                        incoming().type == existing().type &&
                        isValidChat(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'memberUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'typingUids', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'memberUids', 'adminUids', 'lastMessageText', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'typingUids', 'themeId', 'quickEmoji', 'nicknames', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(chatId) && (existing().createdBy == request.auth.uid || request.auth.uid in existing().adminUids || isAdmin());
 
       match /messages/{messageId} {
@@ -456,7 +463,7 @@ service cloud.firestore {
                          incoming().chatId == chatId &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().keys().hasAll(['chatId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'deliveredTo', 'seenBy', 'deleted', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'mediaData', 'mediaMimeType', 'fileName', 'mediaSizeBytes', 'audioDurationMs', 'waveform', 'replyToMessageId', 'replyToPreview', 'callId', 'callStatus', 'isVideo', 'callDurationSec', 'ringDurationSec', 'reactions', 'deliveredTo', 'seenBy', 'deleted', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['chatId', 'senderId', 'senderName', 'memberUids', 'type', 'text', 'mediaData', 'mediaMimeType', 'fileName', 'mediaSizeBytes', 'audioDurationMs', 'waveform', 'replyToMessageId', 'replyToPreview', 'callId', 'callStatus', 'isVideo', 'callDurationSec', 'ringDurationSec', 'reactions', 'edited', 'editedAt', 'deliveredTo', 'seenBy', 'deleted', 'createdAt', 'updatedAt']) &&
                          isValidMessage(incoming()) &&
                          exists(/databases/$(database)/documents/chats/$(chatId)) &&
                          request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.memberUids;
@@ -467,7 +474,7 @@ service cloud.firestore {
                          (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                          isValidMessage(incoming()) && (
                            (request.auth.uid == existing().senderId &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'text', 'mediaData', 'deliveredTo', 'seenBy', 'reactions', 'updatedAt'])) ||
+                            incoming().diff(existing()).affectedKeys().hasOnly(['deleted', 'text', 'mediaData', 'edited', 'editedAt', 'deliveredTo', 'seenBy', 'reactions', 'updatedAt'])) ||
                            incoming().diff(existing()).affectedKeys().hasOnly(['deliveredTo', 'seenBy', 'updatedAt']) ||
                            ((!('deleted' in existing()) || existing().deleted == false) &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt']))
@@ -482,7 +489,9 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidId(memberId) &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().keys().hasAll(['chatId', 'userId', 'memberUids', 'role', 'unreadCount', 'muted', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['chatId', 'userId', 'memberUids', 'role', 'unreadCount', 'muted', 'lastReadAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['chatId', 'userId', 'memberUids', 'role', 'unreadCount', 'muted', 'pinned', 'pinnedAt', 'lastReadAt', 'createdAt', 'updatedAt']) &&
+                       (!('pinned' in incoming()) || incoming().userId == request.auth.uid) &&
+                       (!('pinnedAt' in incoming()) || incoming().userId == request.auth.uid) &&
                        isValidChatMember(incoming());
       allow update: if isSignedIn() && isValidId(memberId) &&
                        request.auth.uid in existing().memberUids &&
@@ -490,7 +499,11 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
                        isValidChatMember(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['unreadCount', 'lastReadAt', 'muted', 'role', 'memberUids', 'updatedAt']);
+                       (
+                         incoming().diff(existing()).affectedKeys().hasOnly(['unreadCount', 'lastReadAt', 'role', 'memberUids', 'updatedAt']) ||
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'pinnedAt', 'muted', 'updatedAt']))
+                       );
       allow delete: if isSignedIn() && isValidId(memberId) && (existing().userId == request.auth.uid || isAdmin());
     }
 

@@ -1237,6 +1237,162 @@ export async function toggleMessageReaction(
   });
 }
 
+export async function setChatPinned(chatId: string, memberUids: string[], pinned: boolean): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !chatId) return;
+  const ref = doc(db, 'chatMembers', `${chatId}_${uid}`);
+  const payload: Record<string, unknown> = {
+    pinned,
+    pinnedAt: pinned ? serverTimestamp() : null,
+    updatedAt: serverTimestamp()
+  };
+  try {
+    await updateDoc(ref, payload);
+  } catch {
+    const allMembers = memberUids.length >= 2 ? memberUids : [uid];
+    await setDoc(ref, {
+      chatId,
+      userId: uid,
+      memberUids: allMembers,
+      role: 'MEMBER',
+      unreadCount: 0,
+      muted: false,
+      pinned,
+      pinnedAt: pinned ? serverTimestamp() : null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
+}
+
+export async function setChatMuted(chatId: string, memberUids: string[], muted: boolean): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !chatId) return;
+  const ref = doc(db, 'chatMembers', `${chatId}_${uid}`);
+  try {
+    await updateDoc(ref, {
+      muted,
+      updatedAt: serverTimestamp()
+    });
+  } catch {
+    const allMembers = memberUids.length >= 2 ? memberUids : [uid];
+    await setDoc(ref, {
+      chatId,
+      userId: uid,
+      memberUids: allMembers,
+      role: 'MEMBER',
+      unreadCount: 0,
+      muted,
+      pinned: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+  }
+}
+
+export async function updateChatTheme(chatId: string, themeId: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !chatId) return;
+  const safeTheme = (themeId || 'classic').trim().toLowerCase().slice(0, 32);
+  await updateDoc(doc(db, 'chats', chatId), {
+    themeId: safeTheme,
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function updateChatQuickEmoji(chatId: string, emoji: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !chatId) return;
+  const safeEmoji = emoji.trim().slice(0, 16) || '👍';
+  await updateDoc(doc(db, 'chats', chatId), {
+    quickEmoji: safeEmoji,
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function updateChatNickname(chatId: string, targetUid: string, nickname: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !chatId || !targetUid) return;
+  const clean = nickname.trim().slice(0, 40);
+  await updateDoc(doc(db, 'chats', chatId), {
+    [`nicknames.${targetUid}`]: clean ? clean : deleteField(),
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function sendStoryReply(
+  story: Story,
+  sender: UserProfile,
+  replyText: string
+): Promise<string> {
+  const clean = replyText.trim().slice(0, 4000);
+  if (!clean) throw new Error('Reply cannot be empty.');
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Please sign in first.');
+  if (story.userId === uid) throw new Error('You cannot reply to your own story.');
+
+  const chatId = await getOrCreateDirectChat(story.userId);
+  const chatRef = doc(db, 'chats', chatId);
+  const chatSnap = await getDoc(chatRef).catch(() => null);
+  const sorted = [uid, story.userId].sort();
+  const chat: Chat = chatSnap?.exists()
+    ? docToModel<Chat>(chatSnap)
+    : {
+        id: chatId,
+        type: 'DIRECT',
+        title: '',
+        memberUids: sorted,
+        adminUids: sorted,
+        createdBy: uid,
+        lastMessageText: '',
+        lastMessageType: 'NONE',
+        lastMessageSenderId: '',
+        typingUids: []
+      };
+
+  const previewLabel = story.caption?.trim()
+    ? `Replied to story: "${story.caption.trim().slice(0, 90)}"`
+    : `Replied to ${story.authorName || 'story'}`;
+
+  const msgId = newInvertedMessageId();
+  await setDoc(doc(db, 'chats', chatId, 'messages', msgId), {
+    chatId,
+    senderId: uid,
+    senderName: (sender.displayName || 'Connectro User').slice(0, 80),
+    memberUids: chat.memberUids,
+    type: 'TEXT',
+    text: clean,
+    replyToMessageId: story.id.slice(0, 128),
+    replyToPreview: previewLabel.slice(0, 280),
+    deliveredTo: [uid],
+    seenBy: [uid],
+    deleted: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+
+  await updateDoc(chatRef, {
+    lastMessageText: clean.slice(0, 120),
+    lastMessageType: 'TEXT',
+    lastMessageSenderId: uid,
+    lastMessageAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  }).catch(() => {});
+
+  await Promise.all(
+    chat.memberUids
+      .filter((m) => m !== uid)
+      .map((m) =>
+        updateDoc(doc(db, 'chatMembers', `${chatId}_${m}`), {
+          unreadCount: increment(1),
+          updatedAt: serverTimestamp()
+        }).catch(() => {})
+      )
+  );
+
+  return chatId;
+}
+
 export async function reportUser(params: {
   reportedUid: string;
   reportedUsername: string;

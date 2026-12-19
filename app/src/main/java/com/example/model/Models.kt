@@ -171,9 +171,14 @@ data class Chat(
     val lastMessageSenderId: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     val typingUids: List<String> = emptyList(),
+    val themeId: String = "classic",
+    val quickEmoji: String = "👍",
+    val nicknames: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
+    fun displayNameFor(uid: String, fallback: String): String =
+        nicknames[uid]?.takeIf { it.isNotBlank() } ?: fallback
     fun isPendingDirectRequest(): Boolean =
         ChatType.safeValueOf(type) == ChatType.DIRECT &&
             adminUids.size == 1 &&
@@ -198,6 +203,8 @@ data class ChatMember(
     val role: String = "MEMBER",
     val unreadCount: Long = 0L,
     val muted: Boolean = false,
+    val pinned: Boolean = false,
+    val pinnedAt: Timestamp? = null,
     @ServerTimestamp val lastReadAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -230,6 +237,8 @@ data class Message(
     val deliveredTo: List<String> = emptyList(),
     val seenBy: List<String> = emptyList(),
     val reactions: Map<String, String> = emptyMap(),
+    val edited: Boolean = false,
+    val editedAt: Timestamp? = null,
     val deleted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,

@@ -54,6 +54,7 @@ class ThemePreferences(private val context: Context) {
     }
 
     suspend fun setBackgroundNotifications(enabled: Boolean) {
+        com.example.notifications.ConnectroLiveSyncManager.setBackgroundSyncEnabled(context, enabled)
         context.dataStore.edit { prefs ->
             prefs[backgroundSyncKey] = enabled
         }

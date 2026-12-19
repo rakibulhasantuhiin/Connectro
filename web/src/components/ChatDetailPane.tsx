@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Ban,
+  Bell,
+  BellOff,
   BookOpen,
   Camera,
   Check,
@@ -20,9 +22,12 @@ import {
   Lock,
   Mic,
   MoreVertical,
+  Palette,
   Phone,
   PhoneMissed,
   PhoneOff,
+  Pin,
+  PinOff,
   Reply,
   Search,
   Send,
@@ -49,17 +54,24 @@ import {
   observeUser,
   reportUser,
   sendMessage,
+  setChatMuted,
+  setChatPinned,
   setTyping,
   toggleMessageReaction,
-  touchPresenceIfStale
+  touchPresenceIfStale,
+  updateChatNickname,
+  updateChatQuickEmoji,
+  updateChatTheme
 } from '../services/connectroService';
 import { loadCachedMessages, saveCachedMessages } from '../services/localCache';
 import {
   WebVoiceRecorder,
   compressImageToDataUri
 } from '../services/mediaUtils';
+import { playReactionPop, playSendPop } from '../services/soundEffects';
 import {
   type Chat,
+  type ChatMember,
   MESSENGER_REACTIONS,
   type Message,
   type Story,
@@ -69,14 +81,17 @@ import {
   formatDurationMs,
   formatLastSeenMs,
   formatTimestamp,
+  getChatTheme,
   isActuallyOnline,
   isIncomingRequestFor,
   isOutgoingRequestFrom,
   isPendingDirectRequest,
+  resolveChatDisplayName,
   resolveLastSeenMs,
   tsToMillis
 } from '../types/models';
 import { CallHistoryList, type CallHistoryFilter } from './CallHistoryList';
+import { ChatCustomizeModal } from './ChatCustomizeModal';
 import {
   AudioWaveformPlayer,
   AvatarView,
@@ -90,6 +105,7 @@ export const ChatDetailPane: React.FC<{
   currentUser: UserProfile;
   usersCache: Record<string, UserProfile>;
   chats?: Chat[];
+  chatMember?: ChatMember;
   callHistory?: VoiceCall[];
   unreadCount?: number;
   sessionId?: string;
@@ -106,6 +122,7 @@ export const ChatDetailPane: React.FC<{
   currentUser,
   usersCache,
   chats = [],
+  chatMember,
   callHistory = [],
   unreadCount = 0,
   sessionId = '',
@@ -136,6 +153,7 @@ export const ChatDetailPane: React.FC<{
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showMenu, setShowMenu] = useState(false);
+  const [showCustomize, setShowCustomize] = useState(false);
   const [showMembers, setShowMembers] = useState(false);
   const [showCallHistory, setShowCallHistory] = useState(false);
   const [chatCallFilter, setChatCallFilter] = useState<CallHistoryFilter>('ALL');
@@ -194,6 +212,7 @@ export const ChatDetailPane: React.FC<{
     setSelectedMsgActions(null);
     setForwardTarget(null);
     setLightboxMsg(null);
+    setShowCustomize(false);
   }, [chatId]);
 
   useEffect(() => {
@@ -338,20 +357,51 @@ export const ChatDetailPane: React.FC<{
     return () => clearInterval(id);
   }, [chatId]);
 
+  const activeTheme = useMemo(() => getChatTheme(chat?.themeId), [chat?.themeId]);
+  const quickEmojiVal = chat?.quickEmoji?.trim() || '👍';
+  const isPinned = Boolean(chatMember?.pinned);
+  const isMuted = Boolean(chatMember?.muted);
+  const outgoingBubbleStyle = useMemo<React.CSSProperties>(
+    () => ({
+      background: `linear-gradient(135deg, ${activeTheme.outgoingStart} 0%, ${activeTheme.outgoingEnd} 100%)`
+    }),
+    [activeTheme.outgoingStart, activeTheme.outgoingEnd]
+  );
+
   const peerStories = useMemo(() => {
     if (!peerUid || !allStories || isPendingRequest) return [];
     const now = Date.now();
     return allStories.filter((s) => s.userId === peerUid && tsToMillis(s.expiresAt) > now);
   }, [allStories, peerUid, isPendingRequest]);
   const hasActiveStory = !isGroup && peerStories.length > 0;
-  const headerTitle = isGroup
+  const rawHeaderName = isGroup
     ? chat?.title || 'Group Chat'
     : peerUser?.displayName || (peerUser?.username ? `@${peerUser.username}` : '');
+  const headerTitle = isGroup
+    ? rawHeaderName
+    : peerUid
+    ? resolveChatDisplayName(chat, peerUid, rawHeaderName)
+    : rawHeaderName;
   const typingOthers = (chat?.typingUids || []).filter((u) => u !== currentUser.uid);
   const peerOnline = !isGroup && !isPendingRequest && isActuallyOnline(peerUser, nowMs);
   const peerChatActivityFallbackMs =
     !isGroup && chat?.lastMessageSenderId === peerUid ? tsToMillis(chat?.lastMessageAt) : 0;
   const resolvedPeerLastSeenMs = resolveLastSeenMs(peerUser, peerChatActivityFallbackMs);
+  const statusLabel = isIncomingRequest
+    ? 'Message Request'
+    : isOutgoingRequest
+    ? 'Request Pending'
+    : typingOthers.length > 0
+    ? 'typing...'
+    : isGroup
+    ? `${chat?.memberUids.length || 0} members`
+    : peerOnline
+    ? 'Online'
+    : resolvedPeerLastSeenMs > 0
+    ? `Last seen ${formatLastSeenMs(resolvedPeerLastSeenMs, nowMs)}`
+    : peerUser
+    ? 'Offline'
+    : '';
 
   useEffect(() => {
     if (typingOthers.length > 0) {
@@ -414,6 +464,7 @@ export const ChatDetailPane: React.FC<{
       setTyping(chatId, false);
     }
     setError(null);
+    playSendPop();
     scrollToLatest(true);
     try {
       await sendMessage({ chat, sender: currentUser, type: 'TEXT', text, replyTo: reply });
@@ -421,6 +472,45 @@ export const ChatDetailPane: React.FC<{
       scrollToLatest(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to send message');
+    }
+  };
+
+  const handleSendQuickEmoji = async () => {
+    if (!chat) return;
+    playSendPop();
+    scrollToLatest(true);
+    try {
+      await sendMessage({
+        chat,
+        sender: currentUser,
+        type: 'TEXT',
+        text: quickEmojiVal,
+        replyTo
+      });
+      setReplyTo(null);
+      void touchPresenceIfStale(sessionId || currentUser.activeSessionId || 'web', currentUser.banned);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to send reaction');
+    }
+  };
+
+  const handleTogglePinChat = async () => {
+    if (!chat) return;
+    try {
+      await setChatPinned(chat.id, chat.memberUids, !isPinned);
+      showToast(!isPinned ? 'Chat pinned to top' : 'Chat unpinned');
+    } catch {
+      showToast('Could not update pin');
+    }
+  };
+
+  const handleToggleMuteChat = async () => {
+    if (!chat) return;
+    try {
+      await setChatMuted(chat.id, chat.memberUids, !isMuted);
+      showToast(!isMuted ? 'Notifications muted' : 'Notifications unmuted');
+    } catch {
+      showToast('Could not update mute');
     }
   };
 
@@ -446,6 +536,7 @@ export const ChatDetailPane: React.FC<{
         mediaSizeBytes: encoded.sizeBytes,
         replyTo
       });
+      playSendPop();
       setReplyTo(null);
       scrollToLatest(true);
     } catch (err) {
@@ -505,6 +596,7 @@ export const ChatDetailPane: React.FC<{
         waveform: voice.waveform,
         replyTo
       });
+      playSendPop();
       setReplyTo(null);
       scrollToLatest(true);
     } catch (err) {
@@ -638,38 +730,34 @@ export const ChatDetailPane: React.FC<{
   const willCancelHold = recMode === 'HOLD' && holdDragX < -90;
 
   return (
-    <div className="flex flex-col h-full liquid-backdrop overflow-hidden animate-liquid-slide">
+    <div
+      className="flex flex-col h-full liquid-backdrop overflow-hidden animate-liquid-slide relative"
+      style={{
+        backgroundImage: `radial-gradient(circle at 12% 8%, ${activeTheme.outgoingStart}1E, transparent 42%), radial-gradient(circle at 88% 90%, ${activeTheme.outgoingEnd}1A, transparent 44%)`
+      }}
+    >
       {/* 1. Top Liquid Glass Header & Banners (Messages scroll strictly below this!) */}
       <div className="shrink-0 p-2 sm:px-4 space-y-2 z-20">
-        <header className="px-2.5 sm:px-4 py-1.5 min-h-[56px] rounded-3xl liquid-glass-strong flex items-center gap-2.5">
+        <header className="px-2.5 sm:px-3.5 py-1.5 min-h-[54px] rounded-3xl liquid-glass-strong flex items-center gap-2">
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="md:hidden w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer shrink-0"
+              className="md:hidden w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer shrink-0"
               aria-label="Back to chats"
             >
-              <ArrowLeft size={19} />
+              <ArrowLeft size={17} />
             </button>
           )}
 
           <div
             onClick={() => {
-              if (isGroup) setShowMembers(true);
-              else if (peerUid) onOpenUserProfile(peerUid);
+              if (chat) setShowCustomize(true);
             }}
-            className="flex items-center gap-2.5 flex-1 min-w-0 text-left cursor-pointer group"
+            className="flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer group"
+            title="Chat Info & Customize"
           >
-            <div
-              className="relative shrink-0"
-              onClick={(e) => {
-                if (hasActiveStory && onOpenStoryGroup) {
-                  e.stopPropagation();
-                  onOpenStoryGroup(peerUid);
-                }
-              }}
-              title={hasActiveStory ? 'View Story' : undefined}
-            >
+            <div className="relative shrink-0">
               <AvatarView
                 avatarData={isGroup ? '' : peerUser?.avatarData || ''}
                 displayName={headerTitle || 'C'}
@@ -678,78 +766,54 @@ export const ChatDetailPane: React.FC<{
                 hasStoryRing={hasActiveStory}
               />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 leading-tight">
               {headerTitle ? (
                 <NameWithBadge
                   name={headerTitle}
                   verified={!isGroup && peerUser?.verified}
-                  singleLine
-                  className="font-bold text-sm sm:text-base group-hover:text-[#1E6FFF] transition"
-                  badgeSize={15}
+                  singleLine={false}
+                  className="font-bold text-[12.5px] sm:text-[13.5px] leading-[1.18] line-clamp-2 group-hover:text-[#1E6FFF] transition block"
+                  badgeSize={13}
                 />
               ) : (
-                <span className="inline-block w-32 h-4 rounded bg-[var(--bg-surface-variant)]" />
+                <span className="inline-block w-28 h-3.5 rounded bg-[var(--bg-surface-variant)]" />
               )}
-              <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                {hasActiveStory && onOpenStoryGroup && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenStoryGroup(peerUid);
-                    }}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#1E6FFF]/12 hover:bg-[#1E6FFF]/20 text-[#1E6FFF] text-[10px] font-bold cursor-pointer transition shrink-0"
-                    title="Tap to view story"
-                  >
-                    <BookOpen size={10} />
-                    <span>Story</span>
-                  </button>
-                )}
+              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5 min-w-0">
                 <span
-                  className={`text-[11px] truncate whitespace-nowrap ${
+                  className={`text-[10px] sm:text-[10.5px] leading-[1.18] break-words ${
                     typingOthers.length > 0 || peerOnline
                       ? 'text-[#22C55E] font-medium'
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  {isIncomingRequest
-                    ? 'Message Request'
-                    : isOutgoingRequest
-                    ? 'Request Pending'
-                    : typingOthers.length > 0
-                    ? 'typing...'
-                    : isGroup
-                    ? `${chat?.memberUids.length || 0} members`
-                    : peerOnline
-                    ? 'Online'
-                    : resolvedPeerLastSeenMs > 0
-                    ? `Last seen ${formatLastSeenMs(resolvedPeerLastSeenMs, nowMs)}`
-                    : peerUser
-                    ? 'Offline'
-                    : ''}
+                  {statusLabel}
                 </span>
+                {isPinned && <Pin size={10} className="text-[#1E6FFF] shrink-0" />}
+                {isMuted && <BellOff size={10} className="text-amber-500 shrink-0" />}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 relative shrink-0">
+          <div className="flex items-center gap-1 relative shrink-0">
             {!isGroup && peerUser && !isPendingRequest && (
               <>
                 <button
                   type="button"
                   onClick={() => onStartCall(peerUser, chatId, false)}
                   title="Voice Call"
-                  className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                  style={{ color: activeTheme.accent }}
                 >
-                  <Phone size={17} />
+                  <Phone size={15} />
                 </button>
                 <button
                   type="button"
                   onClick={() => onStartCall(peerUser, chatId, true)}
                   title="Video Call"
-                  className="w-9 h-9 rounded-full liquid-glass-icon text-[#1E6FFF] flex items-center justify-center cursor-pointer"
+                  className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+                  style={{ color: activeTheme.accent }}
                 >
-                  <Video size={17} />
+                  <Video size={15} />
                 </button>
               </>
             )}
@@ -757,13 +821,47 @@ export const ChatDetailPane: React.FC<{
               type="button"
               onClick={() => setShowMenu(!showMenu)}
               title="Chat options"
-              className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
+              className="w-8 h-8 rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer"
             >
-              <MoreVertical size={17} />
+              <MoreVertical size={15} />
             </button>
 
             {showMenu && (
-              <div className="absolute right-0 top-11 w-48 rounded-2xl liquid-glass-strong shadow-xl py-1.5 z-30">
+              <div className="absolute right-0 top-10 w-52 rounded-2xl liquid-glass-strong shadow-xl py-1.5 z-30">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    setShowCustomize(true);
+                  }}
+                  className="w-full px-4 py-2 text-left text-sm font-semibold flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                  style={{ color: activeTheme.accent }}
+                >
+                  <Palette size={15} />
+                  <span>Customize Chat</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    void handleTogglePinChat();
+                  }}
+                  className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                >
+                  {isPinned ? <PinOff size={15} /> : <Pin size={15} />}
+                  <span>{isPinned ? 'Unpin Chat' : 'Pin Chat'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowMenu(false);
+                    void handleToggleMuteChat();
+                  }}
+                  className="w-full px-4 py-2 text-left text-sm flex items-center gap-2.5 hover:bg-[var(--bg-surface-variant)] cursor-pointer"
+                >
+                  {isMuted ? <Bell size={15} /> : <BellOff size={15} />}
+                  <span>{isMuted ? 'Unmute Notifications' : 'Mute Notifications'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1189,17 +1287,20 @@ export const ChatDetailPane: React.FC<{
                           }
                           setSelectedMsgActions(msg);
                         }}
-                        className={`px-3.5 py-2.5 shadow-sm cursor-pointer select-text transition-transform duration-150 active:scale-[0.98] ${
+                        style={isMine ? outgoingBubbleStyle : undefined}
+                        className={`px-3 py-2 shadow-sm cursor-pointer select-text transition-transform duration-150 active:scale-[0.98] ${
                           isFreshMsg ? 'animate-messenger-pop' : ''
                         } ${
                           isMine
-                            ? 'bg-gradient-to-br from-[#1E6FFF]/90 to-[#00C2A8]/82 text-white rounded-2xl rounded-br-xs border border-white/35 shadow-[0_4px_14px_rgba(30,111,255,0.20)]'
-                            : 'liquid-glass-bubble text-[var(--text-primary)] rounded-2xl rounded-bl-xs'
+                            ? 'text-white rounded-2xl rounded-br-sm border border-white/25 shadow-[0_3px_12px_rgba(15,23,42,0.16)]'
+                            : 'liquid-glass-bubble text-[var(--text-primary)] rounded-2xl rounded-bl-sm'
+                        } ${
+                          msg.type === 'TEXT' || msg.deleted ? 'max-w-[260px]' : ''
                         }`}
                       >
                         {msg.replyToPreview && !msg.deleted && (
                           <div
-                            className={`text-[11px] px-2.5 py-1 rounded-lg mb-1.5 line-clamp-2 ${
+                            className={`text-[10.5px] px-2 py-1 rounded-lg mb-1 line-clamp-2 ${
                               isMine ? 'bg-black/20 text-white/85' : 'bg-black/5 dark:bg-white/10 text-[var(--text-secondary)]'
                             }`}
                           >
@@ -1208,7 +1309,7 @@ export const ChatDetailPane: React.FC<{
                         )}
 
                         {msg.deleted ? (
-                          <span className="text-sm italic opacity-75">Message deleted</span>
+                          <span className="text-[13px] italic opacity-75">Message deleted</span>
                         ) : msg.type === 'VOICE' ? (
                           <AudioWaveformPlayer
                             mediaData={msg.mediaData}
@@ -1223,15 +1324,15 @@ export const ChatDetailPane: React.FC<{
                               e.stopPropagation();
                               if (!didSwipeRef.current) downloadFileMsg(msg);
                             }}
-                            className="flex items-center gap-2.5 text-left cursor-pointer"
+                            className="flex items-center gap-2 text-left cursor-pointer max-w-[216px]"
                           >
-                            <FileText size={20} className="shrink-0" />
+                            <FileText size={18} className="shrink-0" />
                             <div className="min-w-0">
-                              <div className="text-sm font-semibold truncate max-w-[190px]">
+                              <div className="text-[12.5px] font-semibold truncate max-w-[168px]">
                                 {msg.fileName || 'Attachment'}
                               </div>
-                              <div className="text-[11px] opacity-75">
-                                {Math.max(1, Math.round((msg.mediaSizeBytes || 1024) / 1024))} KB &bull; Click to save
+                              <div className="text-[10px] opacity-75">
+                                {Math.max(1, Math.round((msg.mediaSizeBytes || 1024) / 1024))} KB &bull; Save
                               </div>
                             </div>
                           </button>
@@ -1267,9 +1368,9 @@ export const ChatDetailPane: React.FC<{
                                 : 'Canceled';
 
                             return (
-                              <div className="flex items-center gap-3 min-w-[205px] max-w-[270px]">
+                              <div className="flex items-center gap-2 min-w-[168px] max-w-[224px]">
                                 <div
-                                  className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                                  className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                                     isMine
                                       ? isMissedOrDeclined
                                         ? 'bg-red-500/30 text-white'
@@ -1280,19 +1381,19 @@ export const ChatDetailPane: React.FC<{
                                   }`}
                                 >
                                   {isMissedOrDeclined ? (
-                                    <PhoneMissed size={17} />
+                                    <PhoneMissed size={14} />
                                   ) : isCanceled ? (
-                                    <PhoneOff size={17} />
+                                    <PhoneOff size={14} />
                                   ) : isVideoCall ? (
-                                    <Video size={17} />
+                                    <Video size={14} />
                                   ) : (
-                                    <Phone size={17} />
+                                    <Phone size={14} />
                                   )}
                                 </div>
                                 <div className="flex-1 min-w-0">
-                                  <div className="text-xs font-bold leading-snug">{callTitle}</div>
+                                  <div className="text-[11.5px] font-bold leading-tight">{callTitle}</div>
                                   <div
-                                    className={`text-[11px] leading-tight mt-0.5 ${
+                                    className={`text-[10px] leading-tight mt-0.5 ${
                                       isMine
                                         ? 'text-white/85'
                                         : isMissedOrDeclined
@@ -1310,7 +1411,7 @@ export const ChatDetailPane: React.FC<{
                                       e.stopPropagation();
                                       onStartCall(peerUser, chatId, isVideoCall);
                                     }}
-                                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition active:scale-95 ${
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 cursor-pointer transition active:scale-95 ${
                                       isMine
                                         ? 'bg-white/22 hover:bg-white/32 text-white'
                                         : 'bg-[#1E6FFF] hover:bg-[#1558D6] text-white'
@@ -1323,13 +1424,13 @@ export const ChatDetailPane: React.FC<{
                             );
                           })()
                         ) : (
-                          <p className="text-sm whitespace-pre-wrap break-words leading-relaxed">
+                          <p className="text-[13.5px] whitespace-pre-wrap break-words leading-snug">
                             {msg.text}
                           </p>
                         )}
 
                         <div
-                          className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
+                          className={`mt-0.5 flex items-center justify-end gap-1 text-[9.5px] ${
                             isMine ? 'text-white/75' : 'text-[var(--text-secondary)]'
                           }`}
                         >
@@ -1404,6 +1505,7 @@ export const ChatDetailPane: React.FC<{
                             title={rx.label}
                             onClick={() => {
                               setReactionPickerMsgId(null);
+                              playReactionPop();
                               void toggleMessageReaction(chatId, msg.id, msg.reactions, rx.emoji);
                             }}
                             className={`w-8 h-8 rounded-full flex items-center justify-center text-base transition cursor-pointer hover:scale-125 ${
@@ -1581,7 +1683,7 @@ export const ChatDetailPane: React.FC<{
           <form onSubmit={handleSendText} className="px-2 py-1.5 rounded-full liquid-glass-strong flex items-center gap-1.5">
             {recMode === 'HOLD' ? (
               <div
-                className={`flex-1 h-11 rounded-full px-4 flex items-center gap-3 ${
+                className={`flex-1 h-10 rounded-full px-3.5 flex items-center gap-2.5 ${
                   willCancelHold ? 'bg-red-500/15 text-red-600' : 'bg-[#1E6FFF]/12 text-[#1E6FFF]'
                 }`}
               >
@@ -1590,8 +1692,8 @@ export const ChatDetailPane: React.FC<{
                     willCancelHold ? 'bg-red-500' : 'bg-[#22C55E]'
                   }`}
                 />
-                <span className="font-bold text-sm">{formatDurationMs(recDuration)}</span>
-                <div className="flex-1 h-7 flex items-center gap-[2px]">
+                <span className="font-bold text-xs">{formatDurationMs(recDuration)}</span>
+                <div className="flex-1 h-6 flex items-center gap-[2px]">
                   {recBars.slice(-18).map((amp, i) => (
                     <div
                       key={i}
@@ -1600,17 +1702,19 @@ export const ChatDetailPane: React.FC<{
                     />
                   ))}
                 </div>
-                <span className="text-xs font-medium whitespace-nowrap">
+                <span className="text-[11px] font-medium whitespace-nowrap">
                   {willCancelHold ? 'Release to cancel' : '< Slide to cancel'}
                 </span>
               </div>
             ) : (
               <>
+                {/* 1. Camera */}
                 <label
                   title="Take photo"
-                  className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
+                  className="w-[34px] h-[34px] rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer shrink-0"
+                  style={{ color: activeTheme.accent }}
                 >
-                  <Camera size={18} />
+                  <Camera size={16} />
                   <input
                     type="file"
                     accept="image/*"
@@ -1619,24 +1723,41 @@ export const ChatDetailPane: React.FC<{
                     onChange={handlePickImage}
                   />
                 </label>
+                {/* 2. Gallery */}
                 <label
                   title="Send photo from gallery"
-                  className="w-9 h-9 rounded-full liquid-glass-icon flex items-center justify-center text-[#1E6FFF] cursor-pointer shrink-0"
+                  className="w-[34px] h-[34px] rounded-full liquid-glass-icon flex items-center justify-center cursor-pointer shrink-0"
+                  style={{ color: activeTheme.accent }}
                 >
-                  <ImageIcon size={18} />
+                  <ImageIcon size={16} />
                   <input type="file" accept="image/*" className="hidden" onChange={handlePickImage} />
                 </label>
+                {/* 3. Voice */}
+                <button
+                  type="button"
+                  onPointerDown={onMicPointerDown}
+                  onPointerMove={onMicPointerMove}
+                  onPointerUp={onMicPointerUp}
+                  onPointerCancel={cancelVoice}
+                  title="Tap or hold to record voice message"
+                  className="w-[34px] h-[34px] rounded-full liquid-glass-icon flex items-center justify-center shrink-0 transition-colors touch-none select-none cursor-pointer"
+                  style={{ color: activeTheme.accent }}
+                >
+                  <Mic size={16} />
+                </button>
+                {/* 4. Message */}
                 <input
                   type="text"
                   value={inputText}
                   onChange={(e) => handleTyping(e.target.value)}
                   placeholder="Message..."
-                  className="flex-1 px-2.5 py-1.5 rounded-full bg-transparent text-sm focus:outline-none"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-full bg-transparent text-[13.5px] focus:outline-none"
                 />
               </>
             )}
 
-            {!inputText.trim() ? (
+            {/* 5. Reaction (or Hold-rec cancel / Send button when typing) */}
+            {recMode === 'HOLD' ? (
               <button
                 type="button"
                 onPointerDown={onMicPointerDown}
@@ -1644,29 +1765,32 @@ export const ChatDetailPane: React.FC<{
                 onPointerUp={onMicPointerUp}
                 onPointerCancel={cancelVoice}
                 style={{
-                  transform:
-                    recMode === 'HOLD'
-                      ? `translateX(${Math.max(-110, holdDragX)}px) scale(${1.18 + recLevel * 0.25})`
-                      : undefined
+                  transform: `translateX(${Math.max(-110, holdDragX)}px) scale(${1.12 + recLevel * 0.22})`
                 }}
-                title="Tap or hold to record voice message"
-                className={`w-9 h-9 rounded-full text-white flex items-center justify-center shrink-0 shadow-md transition-colors touch-none select-none cursor-pointer ${
-                  willCancelHold
-                    ? 'bg-red-500'
-                    : recMode === 'HOLD'
-                    ? 'bg-[#22C55E]'
-                    : 'bg-[#1E6FFF] hover:bg-[#1558D6]'
+                className={`w-[34px] h-[34px] rounded-full text-white flex items-center justify-center shrink-0 shadow-md transition-colors touch-none select-none cursor-pointer ${
+                  willCancelHold ? 'bg-red-500' : 'bg-[#22C55E]'
                 }`}
               >
-                {willCancelHold ? <Trash2 size={17} /> : <Mic size={17} />}
+                {willCancelHold ? <Trash2 size={16} /> : <Mic size={16} />}
+              </button>
+            ) : inputText.trim() ? (
+              <button
+                type="submit"
+                style={outgoingBubbleStyle}
+                className="w-[34px] h-[34px] rounded-full text-white flex items-center justify-center shrink-0 shadow-md border border-white/30 cursor-pointer active:scale-95 transition"
+                aria-label="Send message"
+              >
+                <Send size={15} />
               </button>
             ) : (
               <button
-                type="submit"
-                className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#1E6FFF] to-[#00C2A8] text-white flex items-center justify-center shrink-0 shadow-md border border-white/40 cursor-pointer active:scale-95 transition"
-                aria-label="Send message"
+                type="button"
+                onClick={handleSendQuickEmoji}
+                title={`Send ${quickEmojiVal}`}
+                aria-label={`Send quick reaction ${quickEmojiVal}`}
+                className="w-[34px] h-[34px] rounded-full liquid-glass-icon flex items-center justify-center text-[17px] shrink-0 cursor-pointer active:scale-90 transition"
               >
-                <Send size={16} />
+                {quickEmojiVal}
               </button>
             )}
           </form>
@@ -2491,6 +2615,59 @@ export const ChatDetailPane: React.FC<{
             </div>
           </div>
         </div>
+      )}
+
+      {showCustomize && chat && (
+        <ChatCustomizeModal
+          chat={chat}
+          currentUser={currentUser}
+          peerUser={peerUser}
+          usersCache={usersCache}
+          messages={combinedMessages}
+          isPinned={isPinned}
+          isMuted={isMuted}
+          statusLabel={statusLabel}
+          onClose={() => setShowCustomize(false)}
+          onOpenProfile={() => {
+            if (isGroup) setShowMembers(true);
+            else if (peerUid) onOpenUserProfile(peerUid);
+          }}
+          onToggleMute={() => void handleToggleMuteChat()}
+          onTogglePin={() => void handleTogglePinChat()}
+          onSearchInChat={() => setShowSearch(true)}
+          onSelectTheme={async (themeId) => {
+            setChat((cur) => (cur ? { ...cur, themeId } : cur));
+            try {
+              await updateChatTheme(chat.id, themeId);
+              showToast('Chat theme updated');
+            } catch {
+              showToast('Could not update theme');
+            }
+          }}
+          onSelectQuickEmoji={async (emoji) => {
+            setChat((cur) => (cur ? { ...cur, quickEmoji: emoji } : cur));
+            try {
+              await updateChatQuickEmoji(chat.id, emoji);
+              showToast('Quick reaction updated');
+            } catch {
+              showToast('Could not update reaction');
+            }
+          }}
+          onSaveNickname={async (targetUid, nickname) => {
+            const clean = nickname.trim();
+            setChat((cur) => {
+              if (!cur) return cur;
+              const nextNicks = { ...(cur.nicknames || {}) };
+              if (clean) nextNicks[targetUid] = clean;
+              else delete nextNicks[targetUid];
+              return { ...cur, nicknames: nextNicks };
+            });
+            await updateChatNickname(chat.id, targetUid, clean);
+          }}
+          onOpenImage={(msg) => setLightboxMsg(msg)}
+          onDownloadFile={downloadFileMsg}
+          onShowToast={showToast}
+        />
       )}
 
       {toastText && (

@@ -126,6 +126,8 @@ export const AvatarView: React.FC<{
   return content;
 };
 
+const VOICE_SPEEDS = [1, 1.5, 2] as const;
+
 export const AudioWaveformPlayer: React.FC<{
   mediaData: string;
   durationMs: number;
@@ -136,7 +138,9 @@ export const AudioWaveformPlayer: React.FC<{
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [currentMs, setCurrentMs] = useState(0);
+  const [speedIdx, setSpeedIdx] = useState(0);
   const [audioErr, setAudioErr] = useState<string | null>(null);
+  const speed = VOICE_SPEEDS[speedIdx];
 
   const src =
     mediaData.startsWith('http') || mediaData.startsWith('data:')
@@ -145,8 +149,8 @@ export const AudioWaveformPlayer: React.FC<{
 
   const bars =
     waveform && waveform.length > 0
-      ? waveform.slice(0, 28)
-      : [22, 40, 62, 48, 76, 52, 34, 68, 82, 54, 42, 70, 56, 38, 60, 44, 30, 50, 66, 40];
+      ? waveform.slice(0, 24)
+      : [24, 42, 66, 48, 78, 52, 34, 68, 84, 54, 42, 72, 56, 38, 62, 44, 30, 50, 68, 40];
 
   useEffect(() => {
     return () => {
@@ -155,10 +159,18 @@ export const AudioWaveformPlayer: React.FC<{
     };
   }, []);
 
-  const togglePlay = () => {
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = speed;
+    }
+  }, [speed]);
+
+  const togglePlay = (e: React.MouseEvent) => {
+    e.stopPropagation();
     setAudioErr(null);
     if (!audioRef.current) {
       const audio = new Audio(src);
+      audio.playbackRate = speed;
       audioRef.current = audio;
       audio.ontimeupdate = () => {
         const dur = audio.duration && isFinite(audio.duration) ? audio.duration * 1000 : durationMs || 1;
@@ -175,6 +187,8 @@ export const AudioWaveformPlayer: React.FC<{
         setPlaying(false);
         setAudioErr('Audio format unsupported in this browser');
       };
+    } else {
+      audioRef.current.playbackRate = speed;
     }
 
     if (playing) {
@@ -191,27 +205,39 @@ export const AudioWaveformPlayer: React.FC<{
     }
   };
 
+  const cycleSpeed = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const nextIdx = (speedIdx + 1) % VOICE_SPEEDS.length;
+    setSpeedIdx(nextIdx);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = VOICE_SPEEDS[nextIdx];
+    }
+  };
+
+  const speedLabel = speed === 1.5 ? '1.5x' : `${speed}x`;
+
   return (
-    <div className="min-w-[205px] max-w-[260px]">
-      <div className="flex items-center gap-2.5">
+    <div className="min-w-[178px] max-w-[228px]">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={togglePlay}
           aria-label={playing ? 'Pause voice message' : 'Play voice message'}
-          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition cursor-pointer ${
+          className={`w-[30px] h-[30px] rounded-full flex items-center justify-center shrink-0 transition active:scale-90 cursor-pointer ${
             isMine
-              ? 'bg-white/20 hover:bg-white/30 text-white'
+              ? 'bg-white/22 hover:bg-white/32 text-white'
               : 'bg-[#1E6FFF] hover:bg-[#0B489B] text-white'
           }`}
         >
-          {playing ? <Pause size={16} /> : <Play size={16} className="ml-0.5" />}
+          {playing ? <Pause size={14} /> : <Play size={14} className="ml-0.5" />}
         </button>
-        <div className="flex-1 flex flex-col gap-1">
-          <div className="flex items-center gap-[2px] h-7">
+
+        <div className="flex-1 flex flex-col gap-0.5 min-w-0">
+          <div className="flex items-center gap-[2px] h-[18px]">
             {bars.map((amp, idx) => {
               const frac = idx / bars.length;
               const active = frac <= progress;
-              const h = Math.max(20, Math.min(100, Number(amp) || 30));
+              const h = Math.max(22, Math.min(100, Number(amp) || 30));
               return (
                 <div
                   key={idx}
@@ -230,16 +256,28 @@ export const AudioWaveformPlayer: React.FC<{
             })}
           </div>
           <div
-            className={`text-[10px] font-medium flex justify-between ${
-              isMine ? 'text-white/80' : 'text-slate-500 dark:text-slate-400'
+            className={`text-[10px] font-medium flex items-center justify-between leading-none ${
+              isMine ? 'text-white/85' : 'text-slate-500 dark:text-slate-400'
             }`}
           >
             <span>{playing ? formatDurationMs(currentMs) : formatDurationMs(durationMs)}</span>
-            <span>Voice</span>
+            <button
+              type="button"
+              onClick={cycleSpeed}
+              aria-label={`Playback speed ${speedLabel}. Tap to change.`}
+              title="Toggle playback speed (1x, 1.5x, 2x)"
+              className={`h-[18px] px-1.5 rounded-full text-[9.5px] font-bold transition active:scale-90 cursor-pointer ${
+                isMine
+                  ? 'bg-white/22 hover:bg-white/35 text-white'
+                  : 'bg-[#1E6FFF]/12 hover:bg-[#1E6FFF]/22 text-[#1E6FFF]'
+              }`}
+            >
+              {speedLabel}
+            </button>
           </div>
         </div>
       </div>
-      {audioErr && <p className="text-[11px] text-amber-300 mt-1">{audioErr}</p>}
+      {audioErr && <p className="text-[10px] text-amber-300 mt-1">{audioErr}</p>}
     </div>
   );
 };

@@ -453,7 +453,13 @@ object MediaUtils {
         }
     }
 
-    private val imageBitmapCache = LruCache<String, ImageBitmap>(160)
+    private val maxBitmapCacheBytes: Int =
+        (Runtime.getRuntime().maxMemory() / 8L).coerceIn(8L * 1024L * 1024L, 32L * 1024L * 1024L).toInt()
+
+    private val imageBitmapCache = object : LruCache<String, ImageBitmap>(maxBitmapCacheBytes) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width * value.height * 4).coerceAtLeast(1)
+    }
 
     private fun cacheKeyFor(data: String, maxDimension: Int): String =
         "${maxDimension}_${data.length}_${data.take(24)}_${data.takeLast(24)}"
@@ -773,6 +779,10 @@ class VoiceRecorder(private val context: Context) {
 }
 
 class VoicePlayer(private val context: Context) {
+    companion object {
+        val SPEED_OPTIONS = listOf(1.0f, 1.5f, 2.0f)
+    }
+
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
 
@@ -785,11 +795,45 @@ class VoicePlayer(private val context: Context) {
     private val _progress = MutableStateFlow(0f)
     val progress: StateFlow<Float> = _progress.asStateFlow()
 
+    private val _playbackSpeed = MutableStateFlow(1.0f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
     private val _playbackError = MutableStateFlow<String?>(null)
     val playbackError: StateFlow<String?> = _playbackError.asStateFlow()
 
     fun clearError() {
         _playbackError.value = null
+    }
+
+    fun cyclePlaybackSpeed(): Float {
+        val currentIndex = SPEED_OPTIONS.indexOfFirst { kotlin.math.abs(it - _playbackSpeed.value) < 0.05f }
+        val nextSpeed = SPEED_OPTIONS[(currentIndex + 1) % SPEED_OPTIONS.size]
+        _playbackSpeed.value = nextSpeed
+        val mp = mediaPlayer
+        if (mp != null) {
+            try {
+                // Only apply immediately while actively playing; calling setPlaybackParams
+                // on a paused MediaPlayer auto-resumes playback on many Android versions.
+                if (mp.isPlaying) {
+                    applyPlaybackSpeed(mp, nextSpeed)
+                }
+            } catch (_: Exception) {
+                // Speed will be applied when playback resumes
+            }
+        }
+        return nextSpeed
+    }
+
+    private fun applyPlaybackSpeed(mp: MediaPlayer, speed: Float) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val params = mp.playbackParams
+                params.speed = speed.coerceIn(0.5f, 2.5f)
+                mp.playbackParams = params
+            } catch (e: Exception) {
+                Log.w("VoicePlayer", "Failed to apply playback speed $speed", e)
+            }
+        }
     }
 
     fun togglePlay(messageId: String, mediaData: String, scope: CoroutineScope) {
@@ -802,6 +846,7 @@ class VoicePlayer(private val context: Context) {
                     _isPlaying.value = false
                 } else {
                     mp.start()
+                    applyPlaybackSpeed(mp, _playbackSpeed.value)
                     _isPlaying.value = true
                     startProgressLoop(scope)
                 }
@@ -882,6 +927,9 @@ class VoicePlayer(private val context: Context) {
                 prepare()
                 start()
             }
+            if (kotlin.math.abs(_playbackSpeed.value - 1.0f) >= 0.05f) {
+                applyPlaybackSpeed(mp, _playbackSpeed.value)
+            }
             mediaPlayer = mp
             _playingMessageId.value = messageId
             _isPlaying.value = true
@@ -901,6 +949,9 @@ class VoicePlayer(private val context: Context) {
                 setDataSource(url)
                 setOnPreparedListener { player ->
                     player.start()
+                    if (kotlin.math.abs(_playbackSpeed.value - 1.0f) >= 0.05f) {
+                        applyPlaybackSpeed(player, _playbackSpeed.value)
+                    }
                     _playingMessageId.value = messageId
                     _isPlaying.value = true
                     _progress.value = 0f

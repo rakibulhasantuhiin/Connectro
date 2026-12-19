@@ -38,12 +38,14 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
 object ConnectroNotificationManager {
-    const val CHANNEL_MESSAGES = "connectro_messages"
+    const val CHANNEL_MESSAGES = "connectro_messages_v2"
+    private const val LEGACY_CHANNEL_MESSAGES = "connectro_messages"
     const val CHANNEL_SOCIAL = "connectro_social"
     const val CHANNEL_UPDATES = "connectro_updates"
     const val CHANNEL_SYNC = "connectro_sync"
-    const val CHANNEL_CALLS = "connectro_calls_v2"
+    const val CHANNEL_CALLS = "connectro_calls_v3"
     private const val LEGACY_CHANNEL_CALLS = "connectro_calls"
+    private const val LEGACY_CHANNEL_CALLS_V2 = "connectro_calls_v2"
 
     const val SYNC_NOTIFICATION_ID = 1001
     const val UPDATE_NOTIFICATION_ID = 1002
@@ -79,6 +81,18 @@ object ConnectroNotificationManager {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
+        try {
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES)
+            manager.deleteNotificationChannel(CHANNEL_SYNC)
+            manager.cancel(SYNC_NOTIFICATION_ID)
+        } catch (_: Exception) {}
+
+        val messageSoundUri = com.example.audio.ConnectroSoundEffects.getMessageReceiveUri(context)
+        val messageSoundAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         val messagesChannel = NotificationChannel(
             CHANNEL_MESSAGES,
             "Messages",
@@ -86,6 +100,7 @@ object ConnectroNotificationManager {
         ).apply {
             description = "Instant message notifications with quick reply"
             enableVibration(true)
+            setSound(messageSoundUri, messageSoundAttrs)
             setShowBadge(true)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
         }
@@ -109,23 +124,12 @@ object ConnectroNotificationManager {
             setShowBadge(true)
         }
 
-        val syncChannel = NotificationChannel(
-            CHANNEL_SYNC,
-            "Live Connection",
-            NotificationManager.IMPORTANCE_MIN
-        ).apply {
-            description = "Keeps real-time messages and follow alerts active"
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
-        }
-
         try {
             manager.deleteNotificationChannel(LEGACY_CHANNEL_CALLS)
+            manager.deleteNotificationChannel(LEGACY_CHANNEL_CALLS_V2)
         } catch (_: Exception) {}
 
-        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        val ringtoneUri = com.example.audio.ConnectroSoundEffects.getIncomingRingUri(context)
         val ringtoneAttrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -146,7 +150,7 @@ object ConnectroNotificationManager {
         }
 
         manager.createNotificationChannels(
-            listOf(messagesChannel, socialChannel, updatesChannel, syncChannel, callsChannel)
+            listOf(messagesChannel, socialChannel, updatesChannel, callsChannel)
         )
     }
 
@@ -158,27 +162,18 @@ object ConnectroNotificationManager {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun buildSyncServiceNotification(context: Context): android.app.Notification {
-        ensureChannels(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    fun cancelLegacySyncNotification(context: Context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(SYNC_NOTIFICATION_ID)
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {}
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.deleteNotificationChannel(CHANNEL_SYNC)
+                manager.cancel(SYNC_NOTIFICATION_ID)
+            } catch (_: Exception) {}
         }
-        val contentPending = PendingIntent.getActivity(
-            context,
-            9001,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(context, CHANNEL_SYNC)
-            .setSmallIcon(R.drawable.ic_notif_message)
-            .setColor(CONNECTRO_ACCENT)
-            .setContentTitle("Connectro")
-            .setContentText("Instant messages & alerts active")
-            .setContentIntent(contentPending)
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .build()
     }
 
     fun showMessageNotification(

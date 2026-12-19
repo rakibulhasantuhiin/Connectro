@@ -83,6 +83,9 @@
         "lastMessageSenderId": { "type": "string" },
         "lastMessageAt": { "type": "string", "format": "date-time" },
         "typingUids": { "type": "array" },
+        "themeId": { "type": "string" },
+        "quickEmoji": { "type": "string" },
+        "nicknames": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -99,6 +102,8 @@
         "role": { "type": "string", "enum": ["ADMIN", "MEMBER"] },
         "unreadCount": { "type": "integer" },
         "muted": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "pinnedAt": { "type": "string", "format": "date-time" },
         "lastReadAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -131,6 +136,8 @@
         "ringDurationSec": { "type": "integer" },
         "deliveredTo": { "type": "array" },
         "seenBy": { "type": "array" },
+        "edited": { "type": "boolean" },
+        "editedAt": { "type": "string", "format": "date-time" },
         "deleted": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

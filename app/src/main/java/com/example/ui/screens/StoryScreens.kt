@@ -65,6 +65,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TextFields
@@ -1164,6 +1166,7 @@ fun StoriesViewerScreen(
     }
 
     var isHoldingPause by remember { mutableStateOf(false) }
+    var isManuallyPaused by remember(currentStory.id) { mutableStateOf(false) }
 
     LaunchedEffect(currentStory.id) {
         socialViewModel.recordStoryView(currentStory, currentUser)
@@ -1181,6 +1184,7 @@ fun StoriesViewerScreen(
                 val paused = !isResumed ||
                     showViewersSheet ||
                     isHoldingPause ||
+                    isManuallyPaused ||
                     isReplyFocused ||
                     replyText.isNotBlank() ||
                     isSendingReply ||
@@ -1221,6 +1225,8 @@ fun StoriesViewerScreen(
         )
     }
 
+    val cardShape = RoundedCornerShape(20.dp)
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1228,96 +1234,19 @@ fun StoriesViewerScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
+            .padding(top = 6.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Clean top header ABOVE the story media frame (no name overlay over story photo)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color.Black)
-                .padding(horizontal = 14.dp, vertical = 10.dp)
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                stories.forEachIndexed { idx, _ ->
-                    LinearProgressIndicator(
-                        progress = {
-                            when {
-                                idx < index -> 1f
-                                idx == index -> progress
-                                else -> 0f
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.3f)
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable {
-                            onOpenUserProfile(currentStory.userId)
-                        }
-                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                        .testTag("story_author_profile_button")
-                ) {
-                    AvatarView(
-                        avatarData = currentStory.authorAvatar,
-                        displayName = currentStory.authorName,
-                        size = 38.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        text = formatStoryTimestamp(currentStory.createdAt),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (isOwner) {
-                        IconButton(
-                            onClick = {
-                                socialViewModel.deleteStory(currentStory.id, onDeleted = onClose)
-                            },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = "Delete story", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                    ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close story", tint = Color.White, modifier = Modifier.size(20.dp))
-                    }
-                }
-            }
-        }
-
-        // Story Media Canvas + Liquid Glass Interaction Overlay
+        // 1. Facebook Stories-style full-bleed rounded media card with overlaid header & caption
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .clip(cardShape)
+                .background(Color(0xFF0E131D))
         ) {
+            // Tap left/right to navigate, hold to pause
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1330,7 +1259,7 @@ fun StoriesViewerScreen(
                                 if (released) {
                                     if (isReplyFocused) {
                                         focusManager.clearFocus()
-                                    } else if (offset.x < size.width / 2f) {
+                                    } else if (offset.x < size.width * 0.35f) {
                                         if (index > 0) index--
                                     } else {
                                         if (index < stories.lastIndex) index++ else onClose()
@@ -1361,8 +1290,8 @@ fun StoriesViewerScreen(
                 } else if (currentStory.mediaData.startsWith("http://") || currentStory.mediaData.startsWith("https://")) {
                     AsyncImage(
                         model = currentStory.mediaData,
-                        contentDescription = "Full HD Story photo",
-                        contentScale = ContentScale.Fit,
+                        contentDescription = "Story photo",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -1373,19 +1302,150 @@ fun StoriesViewerScreen(
                         Image(
                             bitmap = bmp,
                             contentDescription = "Story photo",
-                            contentScale = ContentScale.Fit,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
             }
 
-            // Facebook-style Floating Upward Emoji Animations Overlay
+            // Overlaid Top Progress Bars + Author Profile (Avatar, Name, Timestamp) + Controls
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.62f), Color.Black.copy(alpha = 0.22f), Color.Transparent)
+                        )
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    stories.forEachIndexed { idx, _ ->
+                        LinearProgressIndicator(
+                            progress = {
+                                when {
+                                    idx < index -> 1f
+                                    idx == index -> progress
+                                    else -> 0f
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(2.5.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.34f)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .clickable { onOpenUserProfile(currentStory.userId) }
+                            .padding(end = 6.dp)
+                            .testTag("story_author_profile_button")
+                    ) {
+                        AvatarView(
+                            avatarData = currentStory.authorAvatar,
+                            displayName = currentStory.authorName,
+                            size = 36.dp
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = currentStory.authorName.ifBlank { "Story" },
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = formatStoryTimestamp(currentStory.createdAt),
+                                color = Color.White.copy(alpha = 0.80f),
+                                fontSize = 11.sp,
+                                lineHeight = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.34f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                .clickable { isManuallyPaused = !isManuallyPaused }
+                                .testTag("story_pause_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isManuallyPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                contentDescription = if (isManuallyPaused) "Resume story" else "Pause story",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (isOwner) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.34f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                    .clickable {
+                                        socialViewModel.deleteStory(currentStory.id, onDeleted = onClose)
+                                    }
+                                    .testTag("story_delete_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "Delete story",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.34f))
+                                .border(0.8.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                                .clickable(onClick = onClose)
+                                .testTag("story_close_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Close story",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Facebook-style Floating Upward Emoji Animations Overlay inside story frame
             if (floatingReactions.isNotEmpty()) {
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(bottom = 128.dp)
+                        .padding(bottom = 24.dp)
                 ) {
                     val containerWidthPx = with(LocalDensity.current) { maxWidth.toPx() }
                     floatingReactions.forEach { particle ->
@@ -1402,86 +1462,59 @@ fun StoriesViewerScreen(
                 }
             }
 
-            // Bottom Caption + Liquid Glass Reactions / Direct Reply Dock / Owner Activity
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                        )
-                    )
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (currentStory.caption.isNotBlank()) {
-                    Text(
-                        text = currentStory.caption,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    )
-                }
-
-                if (isOwner) {
-                    Surface(
-                        onClick = {
-                            socialViewModel.loadStoryViewers(currentStory.id)
-                            activityTab = if (reactions.isNotEmpty()) 0 else 1
-                            showViewersSheet = true
-                        },
-                        shape = RoundedCornerShape(24.dp),
-                        color = Color.White.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.36f)),
-                        modifier = Modifier.testTag("story_activity_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "${viewers.size} Viewers  •  ${reactions.size} Reactions",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+            // Subtle bottom caption + transient feedback pill inside story card
+            if (currentStory.caption.isNotBlank() || replyError != null || sentReplyChatId != null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
                             )
-                        }
+                        )
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (currentStory.caption.isNotBlank()) {
+                        Text(
+                            text = currentStory.caption,
+                            color = Color.White,
+                            fontSize = 14.5.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
-                } else {
                     if (replyError != null) {
                         Surface(
-                            color = Color(0xFFEF4444).copy(alpha = 0.25f),
+                            color = Color(0xFFEF4444).copy(alpha = 0.34f),
                             border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.55f)),
-                            shape = RoundedCornerShape(16.dp)
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Text(
                                 text = replyError!!,
                                 color = Color.White,
-                                style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
-
                     if (sentReplyChatId != null) {
                         Surface(
-                            color = Color(0xFF0EA5E9).copy(alpha = 0.28f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.42f)),
-                            shape = RoundedCornerShape(20.dp),
+                            color = Color(0xFF0EA5E9).copy(alpha = 0.38f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(18.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Reply delivered to ${currentStory.authorName.split(" ").firstOrNull() ?: "chat"}",
+                                    text = "Reply sent to ${currentStory.authorName.split(" ").firstOrNull() ?: "chat"}",
                                     color = Color.White,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1492,189 +1525,211 @@ fun StoriesViewerScreen(
                                         val cid = sentReplyChatId
                                         sentReplyChatId = null
                                         if (cid != null) onOpenChat(cid)
-                                    }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Filled.Chat,
                                         contentDescription = null,
                                         tint = CyanPulse,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Open Chat", color = CyanPulse, fontWeight = FontWeight.Bold)
+                                    Text("Open Chat", color = CyanPulse, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    // Liquid Glass Reaction + Direct Message Reply Dock
-                    Surface(
-                        shape = RoundedCornerShape(28.dp),
-                        color = Color.White.copy(alpha = 0.13f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f)),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.fillMaxWidth()
+        // 2. Slim Facebook Stories-style Bottom Interaction Bar (BELOW media card — zero photo overlap!)
+        if (isOwner) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Surface(
+                    onClick = {
+                        socialViewModel.loadStoryViewers(currentStory.id)
+                        activityTab = if (reactions.isNotEmpty()) 0 else 1
+                        showViewersSheet = true
+                    },
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color.White.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                    modifier = Modifier.testTag("story_activity_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.White.copy(alpha = 0.16f),
-                                            Color(0xFF0F172A).copy(alpha = 0.42f)
-                                        )
-                                    )
-                                )
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // 5 Compact Facebook-style Circular Story Reactions
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                StoryReactionType.entries.forEachIndexed { slotIdx, reactionType ->
-                                    val selected = myReaction == reactionType
-                                    val animatedScale by animateFloatAsState(
-                                        targetValue = if (selected) 1.18f else 1f,
-                                        animationSpec = spring(
-                                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                                            stiffness = Spring.StiffnessMedium
-                                        ),
-                                        label = "reaction_scale_${reactionType.name}"
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                spawnFloatingEmojiBurst(reactionType.emoji, slotIdx)
-                                                socialViewModel.reactToStory(currentStory, currentUser, reactionType)
-                                            }
-                                            .testTag("story_reaction_${reactionType.name.lowercase()}"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .scale(animatedScale)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (selected) {
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                CobaltPrimary.copy(alpha = 0.80f),
-                                                                CyanPulse.copy(alpha = 0.68f)
-                                                            )
-                                                        )
-                                                    } else {
-                                                        Brush.linearGradient(
-                                                            listOf(
-                                                                Color.White.copy(alpha = 0.22f),
-                                                                Color.White.copy(alpha = 0.10f)
-                                                            )
-                                                        )
-                                                    }
-                                                )
-                                                .border(
-                                                    width = if (selected) 1.5.dp else 1.dp,
-                                                    color = if (selected) CyanPulse else Color.White.copy(alpha = 0.30f),
-                                                    shape = CircleShape
-                                                ),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(text = reactionType.emoji, fontSize = 18.sp)
-                                        }
-                                    }
+                        Icon(Icons.Filled.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                        Text(
+                            text = "${viewers.size} viewers • ${reactions.size} reactions",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                if (reactions.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                        reactions.mapNotNull { StoryReactionType.safeValueOf(it.reactionType) }
+                            .distinct()
+                            .take(4)
+                            .forEach { rt ->
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1E293B))
+                                        .border(1.dp, Color.Black, CircleShape)
+                                ) {
+                                    Text(text = rt.emoji, fontSize = 14.sp)
                                 }
                             }
+                    }
+                }
+            }
+        } else {
+            // Single sleek horizontal row: Reply pill + horizontally scrollable reaction emojis
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Rounded Reply Input Pill
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(21.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(
+                            width = 1.dp,
+                            color = if (isReplyFocused) CyanPulse else Color.White.copy(alpha = 0.30f),
+                            shape = RoundedCornerShape(21.dp)
+                        )
+                        .padding(start = 14.dp, end = if (replyText.isNotBlank()) 4.dp else 12.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.CenterStart,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (replyText.isEmpty()) {
+                            Text(
+                                text = "Send message...",
+                                color = Color.White.copy(alpha = 0.72f),
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
+                        BasicTextField(
+                            value = replyText,
+                            onValueChange = {
+                                replyText = it.take(500)
+                                replyError = null
+                            },
+                            singleLine = true,
+                            cursorBrush = SolidColor(CyanPulse),
+                            textStyle = TextStyle(
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Normal
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { submitStoryReply() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isReplyFocused = it.isFocused }
+                                .testTag("story_reply_input")
+                        )
+                    }
+                    if (replyText.isNotBlank() || isSendingReply) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Brush.linearGradient(listOf(CobaltPrimary, CyanPulse)))
+                                .clickable(enabled = !isSendingReply) { submitStoryReply() }
+                                .testTag("story_reply_send_button")
+                        ) {
+                            if (isSendingReply) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send story reply",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
-                            // Liquid Glass Direct DM Reply Bar
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(24.dp))
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isReplyFocused) CyanPulse else Color.White.copy(alpha = 0.30f),
-                                            shape = RoundedCornerShape(24.dp)
-                                        )
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                                ) {
-                                    if (replyText.isEmpty()) {
-                                        Text(
-                                            text = "Reply to story...",
-                                            color = Color.White.copy(alpha = 0.65f),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = replyText,
-                                        onValueChange = {
-                                            replyText = it.take(500)
-                                            replyError = null
-                                        },
-                                        singleLine = true,
-                                        cursorBrush = SolidColor(CyanPulse),
-                                        textStyle = TextStyle(
-                                            color = Color.White,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Normal
-                                        ),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                        keyboardActions = KeyboardActions(onSend = { submitStoryReply() }),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .onFocusChanged { isReplyFocused = it.isFocused }
-                                            .testTag("story_reply_input")
+                // Scrollable Facebook-style reaction circles right beside the reply bar
+                if (!isReplyFocused && replyText.isEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StoryReactionType.entries.forEachIndexed { slotIdx, reactionType ->
+                            val selected = myReaction == reactionType
+                            val animatedScale by animateFloatAsState(
+                                targetValue = if (selected) 1.15f else 1f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                ),
+                                label = "reaction_scale_${reactionType.name}"
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .scale(animatedScale)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) {
+                                            Brush.linearGradient(
+                                                listOf(CobaltPrimary.copy(alpha = 0.85f), CyanPulse.copy(alpha = 0.72f))
+                                            )
+                                        } else {
+                                            Brush.linearGradient(
+                                                listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.09f))
+                                            )
+                                        }
                                     )
-                                }
-
-                                IconButton(
-                                    onClick = { submitStoryReply() },
-                                    enabled = replyText.isNotBlank() && !isSendingReply,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(44.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (replyText.isNotBlank()) {
-                                                Brush.linearGradient(listOf(CobaltPrimary, CyanPulse))
-                                            } else {
-                                                Brush.linearGradient(
-                                                    listOf(
-                                                        Color.White.copy(alpha = 0.16f),
-                                                        Color.White.copy(alpha = 0.10f)
-                                                    )
-                                                )
-                                            }
-                                        )
-                                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-                                        .testTag("story_reply_send_button")
-                                ) {
-                                    if (isSendingReply) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            color = Color.White,
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.AutoMirrored.Filled.Send,
-                                            contentDescription = "Send story reply",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(19.dp)
-                                        )
+                                    .border(
+                                        width = if (selected) 1.4.dp else 0.8.dp,
+                                        color = if (selected) CyanPulse else Color.White.copy(alpha = 0.24f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable {
+                                        spawnFloatingEmojiBurst(reactionType.emoji, slotIdx)
+                                        socialViewModel.reactToStory(currentStory, currentUser, reactionType)
                                     }
-                                }
+                                    .testTag("story_reaction_${reactionType.name.lowercase()}")
+                            ) {
+                                Text(text = reactionType.emoji, fontSize = 18.sp)
                             }
                         }
                     }

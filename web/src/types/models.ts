@@ -48,6 +48,9 @@ export interface Chat {
   lastMessageSenderId: string;
   lastMessageAt?: Timestamp | null;
   typingUids: string[];
+  themeId?: string;
+  quickEmoji?: string;
+  nicknames?: Record<string, string>;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -60,9 +63,134 @@ export interface ChatMember {
   role: 'ADMIN' | 'MEMBER';
   unreadCount: number;
   muted: boolean;
+  pinned?: boolean;
+  pinnedAt?: Timestamp | null;
   lastReadAt?: Timestamp | null;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export interface ChatThemeSpec {
+  id: string;
+  label: string;
+  outgoingStart: string;
+  outgoingEnd: string;
+  accent: string;
+  backdropDarkTop: string;
+  backdropDarkBottom: string;
+  backdropLightTop: string;
+  backdropLightBottom: string;
+}
+
+export const CHAT_THEMES: ReadonlyArray<ChatThemeSpec> = [
+  {
+    id: 'classic',
+    label: 'Classic',
+    outgoingStart: '#1E6FFF',
+    outgoingEnd: '#00C2A8',
+    accent: '#2563EB',
+    backdropDarkTop: '#071022',
+    backdropDarkBottom: '#0A192F',
+    backdropLightTop: '#EAF2FF',
+    backdropLightBottom: '#ECF7F8'
+  },
+  {
+    id: 'love',
+    label: 'Love',
+    outgoingStart: '#FF3377',
+    outgoingEnd: '#FF6B9E',
+    accent: '#E11D64',
+    backdropDarkTop: '#1E0814',
+    backdropDarkBottom: '#150A18',
+    backdropLightTop: '#FFEEF4',
+    backdropLightBottom: '#FFF4F8'
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    outgoingStart: '#0284C7',
+    outgoingEnd: '#06B6D4',
+    accent: '#0284C7',
+    backdropDarkTop: '#041724',
+    backdropDarkBottom: '#071D2E',
+    backdropLightTop: '#E0F5FE',
+    backdropLightBottom: '#EDF9FF'
+  },
+  {
+    id: 'sunset',
+    label: 'Sunset',
+    outgoingStart: '#F97316',
+    outgoingEnd: '#EC4899',
+    accent: '#EA580C',
+    backdropDarkTop: '#1F100B',
+    backdropDarkBottom: '#1B0C17',
+    backdropLightTop: '#FFF1E6',
+    backdropLightBottom: '#FFEEF4'
+  },
+  {
+    id: 'berry',
+    label: 'Berry',
+    outgoingStart: '#9333EA',
+    outgoingEnd: '#EC4899',
+    accent: '#9333EA',
+    backdropDarkTop: '#160921',
+    backdropDarkBottom: '#140B1F',
+    backdropLightTop: '#F6ECFF',
+    backdropLightBottom: '#FFEFF7'
+  },
+  {
+    id: 'emerald',
+    label: 'Emerald',
+    outgoingStart: '#059669',
+    outgoingEnd: '#14B8A6',
+    accent: '#059669',
+    backdropDarkTop: '#051A16',
+    backdropDarkBottom: '#081C1E',
+    backdropLightTop: '#E6FAF3',
+    backdropLightBottom: '#ECFCF9'
+  },
+  {
+    id: 'aurora',
+    label: 'Aurora',
+    outgoingStart: '#4F46E5',
+    outgoingEnd: '#06B6D4',
+    accent: '#4F46E5',
+    backdropDarkTop: '#0B0E24',
+    backdropDarkBottom: '#071A26',
+    backdropLightTop: '#EEEDFF',
+    backdropLightBottom: '#EAF8FC'
+  },
+  {
+    id: 'midnight',
+    label: 'Graphite',
+    outgoingStart: '#334155',
+    outgoingEnd: '#0F172A',
+    accent: '#64748B',
+    backdropDarkTop: '#090D14',
+    backdropDarkBottom: '#0F141D',
+    backdropLightTop: '#EEF1F5',
+    backdropLightBottom: '#F4F6F9'
+  }
+];
+
+export function getChatTheme(id?: string | null): ChatThemeSpec {
+  const key = (id || 'classic').toLowerCase();
+  return CHAT_THEMES.find((t) => t.id === key) || CHAT_THEMES[0];
+}
+
+export const QUICK_EMOJIS: ReadonlyArray<string> = [
+  '👍', '❤️', '😂', '🥰', '😮', '😢',
+  '😡', '🔥', '🎉', '👏', '✨', '🙏',
+  '💯', '😍', '🤣', '😘', '🫡', '🤝'
+];
+
+export function resolveChatDisplayName(
+  chat: Chat | null | undefined,
+  uid: string,
+  fallback: string
+): string {
+  const nick = chat?.nicknames?.[uid];
+  return nick && nick.trim().length > 0 ? nick.trim() : fallback;
 }
 
 export interface Message {

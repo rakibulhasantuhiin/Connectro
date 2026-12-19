@@ -59,7 +59,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -125,6 +127,10 @@ fun SettingsScreen(
         } else {
             false
         }
+    }
+    val isIgnoringBatteryOptimization = remember(context) {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
     }
 
     Scaffold(
@@ -220,7 +226,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Instant Background Calls & Messages", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Keep real-time calls and message alerts active on mobile data even after exiting the app",
+                            "Silently receive messages & calls without any persistent notification and auto-resume after reboot",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -231,6 +237,24 @@ fun SettingsScreen(
                         modifier = Modifier.testTag("settings_bg_notif_switch")
                     )
                 }
+            }
+
+            if (!isIgnoringBatteryOptimization) {
+                SettingsTile(
+                    icon = Icons.Filled.BatteryChargingFull,
+                    title = "Allow Unrestricted Battery",
+                    subtitle = "Prevent your phone from pausing Connectro in the background so messages and calls arrive instantly",
+                    iconTint = OnlineGreen,
+                    onClick = {
+                        try {
+                            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {}
+                    },
+                    modifier = Modifier.testTag("settings_battery_optimization_tile")
+                )
             }
 
             if (needsFullScreenCallPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

@@ -100,6 +100,72 @@ class ChatRepository(
                 throw error
             }
 
+    fun observeChatMember(chatId: String, uid: String): Flow<ChatMember?> =
+        db.collection("chatMembers").document("${chatId}_${uid}")
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) null
+                else snap.toObject(ChatMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val fe = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                if (fe == null && error is CancellationException) throw error
+                if (auth.currentUser?.uid == uid) handleFirestoreError(fe ?: error, OperationType.GET, "chatMembers/${chatId}_${uid}")
+                throw error
+            }
+
+    suspend fun setChatPinned(
+        chatId: String,
+        memberUids: List<String>,
+        pinned: Boolean
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val docRef = db.collection("chatMembers").document("${chatId}_${uid}")
+        return try {
+            val updatePayload = mapOf(
+                "pinned" to pinned,
+                "pinnedAt" to if (pinned) FieldValue.serverTimestamp() else null,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            withTimeoutOrNull(1400L) {
+                try {
+                    docRef.update(updatePayload).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        val safeMembers = (memberUids + uid).filter { it.isNotBlank() }.distinct()
+                        if (safeMembers.size < 2) throw e
+                        docRef.set(
+                            mapOf(
+                                "chatId" to chatId,
+                                "userId" to uid,
+                                "memberUids" to safeMembers,
+                                "role" to "MEMBER",
+                                "unreadCount" to 0L,
+                                "muted" to false,
+                                "pinned" to pinned,
+                                "pinnedAt" to if (pinned) FieldValue.serverTimestamp() else null,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } else {
+                        throw e
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chatMembers/${chatId}_${uid}")
+            Result.failure(e)
+        }
+    }
+
     companion object {
         private val blockedPairCache = ConcurrentHashMap<String, Pair<Boolean, Long>>()
         private val loggedCallIds = ConcurrentHashMap.newKeySet<String>()
@@ -650,6 +716,153 @@ class ChatRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId/messages/$messageId")
+        Result.failure(e)
+    }
+
+    suspend fun setChatMuted(
+        chatId: String,
+        memberUids: List<String>,
+        muted: Boolean
+    ): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        val docRef = db.collection("chatMembers").document("${chatId}_${uid}")
+        return try {
+            withTimeoutOrNull(1400L) {
+                try {
+                    docRef.update(
+                        mapOf(
+                            "muted" to muted,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                        val safeMembers = (memberUids + uid).filter { it.isNotBlank() }.distinct()
+                        if (safeMembers.size < 2) throw e
+                        docRef.set(
+                            mapOf(
+                                "chatId" to chatId,
+                                "userId" to uid,
+                                "memberUids" to safeMembers,
+                                "role" to "MEMBER",
+                                "unreadCount" to 0L,
+                                "muted" to muted,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } else {
+                        throw e
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "chatMembers/${chatId}_${uid}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateChatTheme(chatId: String, themeId: String): Result<Unit> = try {
+        requireUserId()
+        val safeTheme = themeId.trim().lowercase().take(32).ifBlank { "classic" }
+        withTimeoutOrNull(1400L) {
+            db.collection("chats").document(chatId).update(
+                mapOf(
+                    "themeId" to safeTheme,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+        Result.failure(e)
+    }
+
+    suspend fun updateQuickEmoji(chatId: String, emoji: String): Result<Unit> = try {
+        requireUserId()
+        val safeEmoji = emoji.trim().take(12).ifBlank { "👍" }
+        withTimeoutOrNull(1400L) {
+            db.collection("chats").document(chatId).update(
+                mapOf(
+                    "quickEmoji" to safeEmoji,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+        Result.failure(e)
+    }
+
+    suspend fun updateChatNickname(
+        chatId: String,
+        targetUid: String,
+        nickname: String
+    ): Result<Unit> = try {
+        requireUserId()
+        val clean = nickname.trim().take(40)
+        val value: Any = if (clean.isEmpty()) FieldValue.delete() else clean
+        withTimeoutOrNull(1400L) {
+            db.collection("chats").document(chatId).update(
+                mapOf(
+                    "nicknames.$targetUid" to value,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+        Result.failure(e)
+    }
+
+    suspend fun editMessage(
+        chatId: String,
+        messageId: String,
+        newText: String,
+        updateChatPreview: Boolean = false
+    ): Result<Unit> = try {
+        requireUserId()
+        val clean = newText.trim().take(4000)
+        require(clean.isNotBlank()) { "Message cannot be empty" }
+        withTimeoutOrNull(1400L) {
+            db.collection("chats").document(chatId).collection("messages").document(messageId).update(
+                mapOf(
+                    "text" to clean,
+                    "edited" to true,
+                    "editedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (updateChatPreview) {
+                db.collection("chats").document(chatId).update(
+                    mapOf(
+                        "lastMessageText" to clean.take(120),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+        }
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

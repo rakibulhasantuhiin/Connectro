@@ -3,78 +3,63 @@ package com.example.notifications
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.content.ContextCompat
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
+/**
+ * Legacy service kept purely to gracefully retire any previous foreground sync notification
+ * from earlier builds and delegate silent background syncing to ConnectroSyncJobService +
+ * ConnectroLiveSyncManager without showing a persistent notification.
+ */
 class ConnectroSyncService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val uid = intent?.getStringExtra(EXTRA_UID) ?: Firebase.auth.currentUser?.uid
-        if (uid.isNullOrBlank()) {
-            runningUid = null
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-
-        val notification = ConnectroNotificationManager.buildSyncServiceNotification(this)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                ConnectroNotificationManager.SYNC_NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Exception) {}
         } else {
-            startForeground(ConnectroNotificationManager.SYNC_NOTIFICATION_ID, notification)
+            @Suppress("DEPRECATION")
+            try {
+                stopForeground(true)
+            } catch (_: Exception) {}
         }
+        ConnectroNotificationManager.cancelLegacySyncNotification(applicationContext)
 
-        runningUid = uid
-        ConnectroLiveSyncManager.start(applicationContext, uid)
-        return START_STICKY
-    }
-
-    override fun onTimeout(startId: Int, fgsType: Int) {
-        runningUid = null
+        val uid = intent?.getStringExtra(EXTRA_UID) ?: Firebase.auth.currentUser?.uid
+        if (!uid.isNullOrBlank() && ConnectroLiveSyncManager.isBackgroundSyncEnabled(applicationContext)) {
+            ConnectroLiveSyncManager.start(applicationContext, uid)
+            ConnectroSyncJobService.scheduleAll(applicationContext)
+        }
         stopSelf(startId)
-    }
-
-    override fun onDestroy() {
-        runningUid = null
-        super.onDestroy()
+        return START_NOT_STICKY
     }
 
     companion object {
         private const val EXTRA_UID = "extra_uid"
-        @Volatile
-        private var runningUid: String? = null
 
         fun start(context: Context, uid: String) {
             if (uid.isBlank()) return
             val appCtx = context.applicationContext
-            if (runningUid == uid) {
-                ConnectroLiveSyncManager.start(appCtx, uid)
-                return
-            }
-            val intent = Intent(appCtx, ConnectroSyncService::class.java).apply {
-                putExtra(EXTRA_UID, uid)
-            }
+            ConnectroNotificationManager.cancelLegacySyncNotification(appCtx)
+            ConnectroLiveSyncManager.setBackgroundSyncEnabled(appCtx, true)
+            ConnectroLiveSyncManager.start(appCtx, uid)
+            ConnectroSyncJobService.scheduleAll(appCtx)
             try {
-                ContextCompat.startForegroundService(appCtx, intent)
-            } catch (_: Exception) {
-                // Fallback to in-process live sync if OS restricts background FGS start
-                ConnectroLiveSyncManager.start(appCtx, uid)
-            }
+                appCtx.stopService(Intent(appCtx, ConnectroSyncService::class.java))
+            } catch (_: Exception) {}
         }
 
         fun stop(context: Context) {
-            runningUid = null
+            val appCtx = context.applicationContext
+            ConnectroNotificationManager.cancelLegacySyncNotification(appCtx)
+            ConnectroSyncJobService.cancelAll(appCtx)
             try {
-                context.applicationContext.stopService(Intent(context.applicationContext, ConnectroSyncService::class.java))
+                appCtx.stopService(Intent(appCtx, ConnectroSyncService::class.java))
             } catch (_: Exception) {}
         }
     }

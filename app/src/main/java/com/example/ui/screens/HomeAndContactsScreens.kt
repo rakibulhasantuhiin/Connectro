@@ -4,9 +4,19 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
+import com.example.ui.theme.MotionSpecs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +50,9 @@ import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -51,6 +63,8 @@ import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -81,8 +95,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -140,6 +157,7 @@ fun HomeChatListScreen(
 
     var showSearch by remember { mutableStateOf(false) }
     var chatFilterTab by remember { mutableStateOf("ALL") }
+    var pinErrorMessage by remember { mutableStateOf<String?>(null) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -276,8 +294,22 @@ fun HomeChatListScreen(
         val incomingRequests = remember(successChats, currentUser.uid) {
             successChats?.filter { it.isIncomingRequestFor(currentUser.uid) }.orEmpty()
         }
-        val inboxChats = remember(successChats, currentUser.uid) {
-            successChats?.filter { !it.isIncomingRequestFor(currentUser.uid) }.orEmpty()
+        val inboxChats = remember(successChats, currentUser.uid, chatMembers) {
+            successChats?.filter { !it.isIncomingRequestFor(currentUser.uid) }
+                ?.sortedWith(
+                    compareByDescending<Chat> { chatMembers[it.id]?.pinned == true }
+                        .thenByDescending { chat ->
+                            if (chatMembers[chat.id]?.pinned == true) {
+                                (chatMembers[chat.id]?.pinnedAt ?: chat.lastMessageAt ?: chat.updatedAt ?: chat.createdAt)?.toDate()?.time ?: 0L
+                            } else {
+                                0L
+                            }
+                        }
+                        .thenByDescending { chat ->
+                            (chat.lastMessageAt ?: chat.updatedAt ?: chat.createdAt)?.toDate()?.time ?: 0L
+                        }
+                )
+                .orEmpty()
         }
         val activeTab = if (incomingRequests.isEmpty() && chatFilterTab == "REQUESTS") {
             "ALL"
@@ -293,6 +325,14 @@ fun HomeChatListScreen(
                 title.contains(trimmed, ignoreCase = true) ||
                     chat.lastMessageText.contains(trimmed, ignoreCase = true)
             }
+        }
+        val pinnedFilteredChats = remember(filteredChats, chatMembers, activeTab) {
+            if (activeTab == "REQUESTS") emptyList()
+            else filteredChats.filter { chatMembers[it.id]?.pinned == true }
+        }
+        val unpinnedFilteredChats = remember(filteredChats, chatMembers, activeTab) {
+            if (activeTab == "REQUESTS") filteredChats
+            else filteredChats.filter { chatMembers[it.id]?.pinned != true }
         }
 
         LazyColumn(
@@ -343,6 +383,42 @@ fun HomeChatListScreen(
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 }
                             )
+                        }
+                    }
+                }
+            }
+
+            if (pinErrorMessage != null) {
+                item(key = "pin_error_banner", contentType = "error_banner") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .testTag("pin_error_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = pinErrorMessage ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { pinErrorMessage = null },
+                                modifier = Modifier.testTag("dismiss_pin_error_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss error",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -418,11 +494,38 @@ fun HomeChatListScreen(
                                 onAction = if (activeTab == "REQUESTS") null else onOpenContacts
                             )
                         }
-                    } else {
-                        items(filtered, key = { it.id }, contentType = { "chat_row" }) { chat ->
+                    } else if (activeTab == "ALL" && pinnedFilteredChats.isNotEmpty()) {
+                        item(key = "pinned_section_header", contentType = "section_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 6.dp)
+                                    .testTag("pinned_chats_header"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .graphicsLayer { rotationZ = 45f }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Pinned (${pinnedFilteredChats.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        items(pinnedFilteredChats, key = { it.id }, contentType = { "chat_row" }) { chat ->
                             val otherUid = chat.memberUids.firstOrNull { it != currentUser.uid }
                             val otherUser = otherUid?.let { peerProfiles[it] }
-                            val unread = chatMembers[chat.id]?.unreadCount ?: 0L
+                            val member = chatMembers[chat.id]
+                            val unread = member?.unreadCount ?: 0L
+                            val isMuted = member?.muted == true
                             ChatListRow(
                                 chat = chat,
                                 currentUid = currentUser.uid,
@@ -430,10 +533,119 @@ fun HomeChatListScreen(
                                 nowMs = nowMs,
                                 title = resolveChatTitle(chat, currentUser.uid, peerProfiles),
                                 unreadCount = unread,
+                                isPinned = true,
+                                isMuted = isMuted,
                                 isIncomingRequest = chat.isIncomingRequestFor(currentUser.uid),
                                 isOutgoingRequest = chat.isOutgoingRequestFrom(currentUser.uid),
                                 onAcceptRequest = { chatListViewModel.acceptMessageRequest(chat) },
                                 onDeclineRequest = { chatListViewModel.declineMessageRequest(chat.id) },
+                                onTogglePin = {
+                                    chatListViewModel.toggleChatPin(chat, pinned = false) { res ->
+                                        res.onFailure { err ->
+                                            pinErrorMessage = err.message ?: "Failed to unpin chat"
+                                        }
+                                    }
+                                },
+                                onToggleMute = {
+                                    chatListViewModel.toggleChatMute(chat, muted = !isMuted) { res ->
+                                        res.onFailure { err ->
+                                            pinErrorMessage = err.message ?: "Failed to update mute"
+                                        }
+                                    }
+                                },
+                                onClick = { onOpenChat(chat.id) },
+                                onOpenProfile = {
+                                    if (otherUid != null) onOpenUserProfile(otherUid)
+                                }
+                            )
+                        }
+                        if (unpinnedFilteredChats.isNotEmpty()) {
+                            item(key = "recent_section_header", contentType = "section_header") {
+                                Text(
+                                    text = "Recent",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 6.dp)
+                                )
+                            }
+                            items(unpinnedFilteredChats, key = { it.id }, contentType = { "chat_row" }) { chat ->
+                                val otherUid = chat.memberUids.firstOrNull { it != currentUser.uid }
+                                val otherUser = otherUid?.let { peerProfiles[it] }
+                                val member = chatMembers[chat.id]
+                                val unread = member?.unreadCount ?: 0L
+                                val isMuted = member?.muted == true
+                                ChatListRow(
+                                    chat = chat,
+                                    currentUid = currentUser.uid,
+                                    otherUser = otherUser,
+                                    nowMs = nowMs,
+                                    title = resolveChatTitle(chat, currentUser.uid, peerProfiles),
+                                    unreadCount = unread,
+                                    isPinned = false,
+                                    isMuted = isMuted,
+                                    isIncomingRequest = chat.isIncomingRequestFor(currentUser.uid),
+                                    isOutgoingRequest = chat.isOutgoingRequestFrom(currentUser.uid),
+                                    onAcceptRequest = { chatListViewModel.acceptMessageRequest(chat) },
+                                    onDeclineRequest = { chatListViewModel.declineMessageRequest(chat.id) },
+                                    onTogglePin = {
+                                        chatListViewModel.toggleChatPin(chat, pinned = true) { res ->
+                                            res.onFailure { err ->
+                                                pinErrorMessage = err.message ?: "Failed to pin chat"
+                                            }
+                                        }
+                                    },
+                                    onToggleMute = {
+                                        chatListViewModel.toggleChatMute(chat, muted = !isMuted) { res ->
+                                            res.onFailure { err ->
+                                                pinErrorMessage = err.message ?: "Failed to update mute"
+                                            }
+                                        }
+                                    },
+                                    onClick = { onOpenChat(chat.id) },
+                                    onOpenProfile = {
+                                        if (otherUid != null) onOpenUserProfile(otherUid)
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        items(filtered, key = { it.id }, contentType = { "chat_row" }) { chat ->
+                            val otherUid = chat.memberUids.firstOrNull { it != currentUser.uid }
+                            val otherUser = otherUid?.let { peerProfiles[it] }
+                            val member = chatMembers[chat.id]
+                            val unread = member?.unreadCount ?: 0L
+                            val isPinned = member?.pinned == true
+                            val isMuted = member?.muted == true
+                            ChatListRow(
+                                chat = chat,
+                                currentUid = currentUser.uid,
+                                otherUser = otherUser,
+                                nowMs = nowMs,
+                                title = resolveChatTitle(chat, currentUser.uid, peerProfiles),
+                                unreadCount = unread,
+                                isPinned = isPinned,
+                                isMuted = isMuted,
+                                isIncomingRequest = chat.isIncomingRequestFor(currentUser.uid),
+                                isOutgoingRequest = chat.isOutgoingRequestFrom(currentUser.uid),
+                                onAcceptRequest = { chatListViewModel.acceptMessageRequest(chat) },
+                                onDeclineRequest = { chatListViewModel.declineMessageRequest(chat.id) },
+                                onTogglePin = {
+                                    chatListViewModel.toggleChatPin(chat, pinned = !isPinned) { res ->
+                                        res.onFailure { err ->
+                                            pinErrorMessage = err.message ?: "Failed to update pin"
+                                        }
+                                    }
+                                },
+                                onToggleMute = {
+                                    chatListViewModel.toggleChatMute(chat, muted = !isMuted) { res ->
+                                        res.onFailure { err ->
+                                            pinErrorMessage = err.message ?: "Failed to update mute"
+                                        }
+                                    }
+                                },
                                 onClick = { onOpenChat(chat.id) },
                                 onOpenProfile = {
                                     if (otherUid != null) onOpenUserProfile(otherUid)
@@ -526,6 +738,10 @@ private fun StoriesStrip(
     }
 }
 
+private val CachedChatRowShape = RoundedCornerShape(18.dp)
+private val CachedSkeletonLineShape = RoundedCornerShape(6.dp)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatListRow(
     chat: Chat,
@@ -534,24 +750,81 @@ private fun ChatListRow(
     nowMs: Long = System.currentTimeMillis(),
     title: String,
     unreadCount: Long,
+    isPinned: Boolean = false,
+    isMuted: Boolean = false,
     isIncomingRequest: Boolean = false,
     isOutgoingRequest: Boolean = false,
     onAcceptRequest: () -> Unit = {},
     onDeclineRequest: () -> Unit = {},
+    onTogglePin: () -> Unit = {},
+    onToggleMute: () -> Unit = {},
     onClick: () -> Unit,
     onOpenProfile: () -> Unit
 ) {
     val isGroup = ChatType.safeValueOf(chat.type) == ChatType.GROUP
     val isTyping = chat.typingUids.any { it != currentUid }
+    val haptic = LocalHapticFeedback.current
+    var showRowMenu by remember { mutableStateOf(false) }
+    val pinnedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 4.dp)
-            .liquidGlass(RoundedCornerShape(18.dp), elevationAlpha = 0.85f)
-            .clickable(onClick = onClick)
+            .liquidGlass(CachedChatRowShape, elevationAlpha = 0.85f)
+            .then(
+                if (isPinned) Modifier.border(1.dp, pinnedBorderColor, CachedChatRowShape)
+                else Modifier
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    if (!isIncomingRequest) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showRowMenu = true
+                    }
+                }
+            )
             .padding(horizontal = 12.dp, vertical = 11.dp)
             .testTag("chat_item_${chat.id}")
     ) {
+        if (!isIncomingRequest) {
+            DropdownMenu(
+                expanded = showRowMenu,
+                onDismissRequest = { showRowMenu = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text(if (isPinned) "Unpin chat" else "Pin chat") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = null,
+                            tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = if (isPinned) Modifier.graphicsLayer { rotationZ = 45f } else Modifier
+                        )
+                    },
+                    modifier = Modifier.testTag("chat_row_pin_action_${chat.id}"),
+                    onClick = {
+                        showRowMenu = false
+                        onTogglePin()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (isMuted) "Unmute notifications" else "Mute notifications") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (isMuted) Icons.Filled.Notifications else Icons.Filled.NotificationsOff,
+                            contentDescription = null,
+                            tint = if (isMuted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    modifier = Modifier.testTag("chat_row_mute_action_${chat.id}"),
+                    onClick = {
+                        showRowMenu = false
+                        onToggleMute()
+                    }
+                )
+            }
+        }
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -579,7 +852,7 @@ private fun ChatListRow(
                                     .weight(1f)
                                     .padding(end = 24.dp, top = 4.dp)
                                     .height(14.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(CachedSkeletonLineShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
                             )
                         }
@@ -635,6 +908,29 @@ private fun ChatListRow(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (isMuted) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsOff,
+                                contentDescription = "Muted chat",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .testTag("chat_mute_badge_${chat.id}")
+                            )
+                        }
+                        if (isPinned) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = "Pinned chat",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .graphicsLayer { rotationZ = 45f }
+                                    .testTag("chat_pin_badge_${chat.id}")
+                            )
+                        }
                         if (unreadCount > 0L) {
                             Spacer(Modifier.width(8.dp))
                             Surface(
@@ -694,10 +990,11 @@ private fun resolveChatTitle(
         return chat.title.ifBlank { "Group Chat" }
     }
     val otherUid = chat.memberUids.firstOrNull { it != currentUid } ?: currentUid
-    val peer = profiles[otherUid] ?: return ""
-    return peer.displayName.ifBlank {
+    val peer = profiles[otherUid]
+    val fallback = peer?.displayName?.ifBlank {
         peer.username.takeIf { it.isNotBlank() }?.let { "@$it" } ?: ""
-    }
+    }.orEmpty()
+    return chat.displayNameFor(otherUid, fallback)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -930,7 +1227,22 @@ fun ContactsSearchScreen(
                 Spacer(Modifier.height(8.dp))
             }
 
-            if (selectedTab == 0) {
+            AnimatedContent(
+                targetState = selectedTab,
+                transitionSpec = {
+                    val dir = if (targetState > initialState) 1 else -1
+                    (slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.16f).toInt() } +
+                        fadeIn(MotionSpecs.OverlayFadeSpring)) togetherWith
+                        (slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.16f).toInt() } +
+                            fadeOut(tween(120)))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                label = "people_tab_swap"
+            ) { activeTab ->
+            if (activeTab == 0) {
+                Column(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1103,6 +1415,7 @@ fun ContactsSearchScreen(
                         }
                     }
                 }
+                }
             } else {
                 val mergedProfiles = remember(peerProfiles, searchResults) {
                     val discoveredMap = ((searchResults as? UiState.Success)?.data ?: emptyList()).associateBy { it.uid }
@@ -1129,8 +1442,9 @@ fun ContactsSearchScreen(
                     },
                     emptyTitle = "No call history yet",
                     emptySubtitle = "Your outgoing, incoming, and missed audio & video calls will show up here.",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxSize()
                 )
+            }
             }
         }
     }

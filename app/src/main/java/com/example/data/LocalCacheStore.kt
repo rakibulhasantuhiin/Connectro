@@ -128,6 +128,19 @@ class LocalCacheStore(context: Context, uid: String) {
                         lastMessageSenderId = o.optString("lastMessageSenderId", ""),
                         lastMessageAt = msToTs(o.optLong("lastMessageAtMs", 0L)),
                         typingUids = emptyList(),
+                        themeId = o.optString("themeId", "classic").ifBlank { "classic" },
+                        quickEmoji = o.optString("quickEmoji", "👍").ifBlank { "👍" },
+                        nicknames = run {
+                            val nickObj = o.optJSONObject("nicknames") ?: return@run emptyMap()
+                            val out = LinkedHashMap<String, String>()
+                            val keys = nickObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val v = nickObj.optString(k, "")
+                                if (k.isNotBlank() && v.isNotBlank()) out[k] = v
+                            }
+                            out
+                        },
                         createdAt = msToTs(o.optLong("createdAtMs", 0L)),
                         updatedAt = msToTs(o.optLong("updatedAtMs", 0L))
                     )
@@ -154,6 +167,9 @@ class LocalCacheStore(context: Context, uid: String) {
                     put("lastMessageType", c.lastMessageType)
                     put("lastMessageSenderId", c.lastMessageSenderId)
                     put("lastMessageAtMs", tsToMs(c.lastMessageAt))
+                    put("themeId", c.themeId)
+                    put("quickEmoji", c.quickEmoji)
+                    put("nicknames", JSONObject(c.nicknames))
                     put("createdAtMs", tsToMs(c.createdAt))
                     put("updatedAtMs", tsToMs(c.updatedAt))
                 }
@@ -180,6 +196,8 @@ class LocalCacheStore(context: Context, uid: String) {
                     role = o.optString("role", "MEMBER"),
                     unreadCount = o.optLong("unreadCount", 0L),
                     muted = o.optBoolean("muted", false),
+                    pinned = o.optBoolean("pinned", false),
+                    pinnedAt = msToTs(o.optLong("pinnedAtMs", 0L)),
                     lastReadAt = msToTs(o.optLong("lastReadAtMs", 0L))
                 )
             }
@@ -201,6 +219,8 @@ class LocalCacheStore(context: Context, uid: String) {
                     put("role", m.role)
                     put("unreadCount", m.unreadCount)
                     put("muted", m.muted)
+                    put("pinned", m.pinned)
+                    put("pinnedAtMs", tsToMs(m.pinnedAt))
                     put("lastReadAtMs", tsToMs(m.lastReadAt))
                 }
                 arr.put(o)
@@ -237,6 +257,8 @@ class LocalCacheStore(context: Context, uid: String) {
                         replyToPreview = o.optString("replyToPreview", ""),
                         deliveredTo = jsonArrayToStrings(o.optJSONArray("deliveredTo")),
                         seenBy = jsonArrayToStrings(o.optJSONArray("seenBy")),
+                        edited = o.optBoolean("edited", false),
+                        editedAt = msToTs(o.optLong("editedAtMs", 0L)),
                         deleted = o.optBoolean("deleted", false),
                         createdAt = msToTs(o.optLong("createdAtMs", 0L)),
                         updatedAt = msToTs(o.optLong("updatedAtMs", 0L)),
@@ -276,6 +298,8 @@ class LocalCacheStore(context: Context, uid: String) {
                     put("replyToPreview", m.replyToPreview)
                     put("deliveredTo", JSONArray(m.deliveredTo))
                     put("seenBy", JSONArray(m.seenBy))
+                    put("edited", m.edited)
+                    put("editedAtMs", tsToMs(m.editedAt))
                     put("deleted", m.deleted)
                     put("createdAtMs", tsToMs(m.createdAt))
                     put("updatedAtMs", tsToMs(m.updatedAt))

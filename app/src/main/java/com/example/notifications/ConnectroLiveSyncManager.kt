@@ -49,8 +49,12 @@ object ConnectroLiveSyncManager {
     private const val KEY_WATERMARK_MS = "watermark_ms"
     private const val KEY_NOTIFIED_KEYS = "notified_keys"
     private const val KEY_NOTIFIED_UPDATE_VERSION = "notified_update_version"
+    private const val KEY_BACKGROUND_SYNC_ENABLED = "background_sync_enabled"
+    private const val KEY_MUTED_CHAT_IDS = "muted_chat_ids"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var appContextRef: Context? = null
     private var currentUid: String? = null
     private var chatsListener: ListenerRegistration? = null
     private var notificationsListener: ListenerRegistration? = null
@@ -68,6 +72,33 @@ object ConnectroLiveSyncManager {
 
     private val profileCache = ConcurrentHashMap<String, CachedProfile>()
     private val recentMessageSignatures = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val mutedChatIds = ConcurrentHashMap.newKeySet<String>()
+
+    fun isBackgroundSyncEnabled(context: Context): Boolean {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BACKGROUND_SYNC_ENABLED, true)
+    }
+
+    fun setBackgroundSyncEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_BACKGROUND_SYNC_ENABLED, enabled)
+            .apply()
+    }
+
+    fun setChatMutedLocal(chatId: String, muted: Boolean) {
+        if (muted) mutedChatIds.add(chatId) else mutedChatIds.remove(chatId)
+        appContextRef?.let { ctx ->
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            synchronized(prefs) {
+                val updated = prefs.getStringSet(KEY_MUTED_CHAT_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+                if (muted) updated.add(chatId) else updated.remove(chatId)
+                prefs.edit().putStringSet(KEY_MUTED_CHAT_IDS, updated).apply()
+            }
+        }
+    }
 
     private val _availableUpdate = MutableStateFlow<AppReleaseInfo?>(null)
     val availableUpdate: StateFlow<AppReleaseInfo?> = _availableUpdate.asStateFlow()
@@ -82,12 +113,16 @@ object ConnectroLiveSyncManager {
         stop()
 
         val appContext = context.applicationContext
+        appContextRef = appContext
         currentUid = uid
+        com.example.audio.ConnectroSoundEffects.warmup(appContext)
         ConnectroNotificationManager.ensureChannels(appContext)
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_WATERMARK_MS)) {
             prefs.edit().putLong(KEY_WATERMARK_MS, System.currentTimeMillis() - 4_000L).apply()
         }
+        val savedMuted = prefs.getStringSet(KEY_MUTED_CHAT_IDS, emptySet()).orEmpty()
+        mutedChatIds.addAll(savedMuted)
 
         val db = FirestoreProvider.getInstance(appContext)
         try {
@@ -116,6 +151,8 @@ object ConnectroLiveSyncManager {
                     if (chat.lastMessageText.isBlank()) continue
                     if (msgTime < watermark) continue
                     if (ActiveChatTracker.activeChatId.value == chat.id) continue
+                    val cachedMuted = com.example.data.MessageMemoryCache.getChatMembers(uid)[chat.id]?.muted == true
+                    if (mutedChatIds.contains(chat.id) || cachedMuted) continue
 
                     val sig = "${senderId}_${chat.lastMessageText.hashCode()}"
                     val prevSig = recentMessageSignatures[chat.id]
@@ -225,6 +262,21 @@ object ConnectroLiveSyncManager {
             }
 
         refreshContactWatchers(appContext, uid)
+    }
+
+    /**
+     * Ensures live listeners are attached and briefly wakes network sync so
+     * JobScheduler/boot wakeups can deliver missed messages, calls, and alerts
+     * silently without displaying a persistent foreground notification.
+     */
+    suspend fun refreshOnce(context: Context, uid: String, maxWaitMs: Long = 6_500L) {
+        if (uid.isBlank()) return
+        val appContext = context.applicationContext
+        start(appContext, uid)
+        try {
+            FirestoreProvider.getInstance(appContext).enableNetwork()
+        } catch (_: Exception) {}
+        kotlinx.coroutines.delay(maxWaitMs.coerceIn(1_500L, 12_000L))
     }
 
     fun refreshContactWatchers(context: Context, uid: String) {

@@ -76,13 +76,17 @@ class ChatListViewModel(
         chatRepo.observeChatMembers(currentUserId),
         _diskMembers
     ) { live, disk ->
-        if (live.isNotEmpty()) {
+        val resolved = if (live.isNotEmpty()) {
             MessageMemoryCache.putChatMembers(currentUserId, live)
             viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(live) }
             live
         } else {
             disk
         }
+        resolved.forEach { (chatId, member) ->
+            com.example.notifications.ConnectroLiveSyncManager.setChatMutedLocal(chatId, member.muted)
+        }
+        resolved
     }.catch { emit(_diskMembers.value) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialCachedMembers)
 
@@ -331,6 +335,45 @@ class ChatListViewModel(
     fun createGroupChat(title: String, memberUids: List<String>, onResult: (Result<String>) -> Unit) {
         viewModelScope.launch {
             onResult(chatRepo.createGroupChat(title, memberUids))
+        }
+    }
+
+    fun toggleChatPin(chat: Chat, pinned: Boolean, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = chatRepo.setChatPinned(chat.id, chat.memberUids, pinned)
+            if (res.isSuccess) {
+                val currentMap = _diskMembers.value.ifEmpty { MessageMemoryCache.getChatMembers(currentUserId) }
+                val existing = currentMap[chat.id]
+                if (existing != null) {
+                    val updated = existing.copy(
+                        pinned = pinned,
+                        pinnedAt = if (pinned) com.google.firebase.Timestamp.now() else null
+                    )
+                    val nextMap = currentMap + (chat.id to updated)
+                    _diskMembers.value = nextMap
+                    MessageMemoryCache.putChatMembers(currentUserId, nextMap)
+                    viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(nextMap) }
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun toggleChatMute(chat: Chat, muted: Boolean, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = chatRepo.setChatMuted(chat.id, chat.memberUids, muted)
+            if (res.isSuccess) {
+                com.example.notifications.ConnectroLiveSyncManager.setChatMutedLocal(chat.id, muted)
+                val currentMap = _diskMembers.value.ifEmpty { MessageMemoryCache.getChatMembers(currentUserId) }
+                val existing = currentMap[chat.id]
+                if (existing != null) {
+                    val nextMap = currentMap + (chat.id to existing.copy(muted = muted))
+                    _diskMembers.value = nextMap
+                    MessageMemoryCache.putChatMembers(currentUserId, nextMap)
+                    viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(nextMap) }
+                }
+            }
+            onResult(res)
         }
     }
 }

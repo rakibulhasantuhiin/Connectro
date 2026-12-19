@@ -11,8 +11,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,6 +24,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
+import com.example.ui.theme.MotionSpecs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -217,14 +222,36 @@ fun ConnectroApp(
 
     if (authUser == null) {
         var showSignIn by rememberSaveable { mutableStateOf(false) }
-        if (!showSignIn) {
-            WelcomeScreen(onGetStarted = { showSignIn = true })
-        } else {
-            BackHandler { showSignIn = false }
-            GoogleSignInScreen(
-                onAuthSuccess = { },
-                onBackToWelcome = { showSignIn = false }
-            )
+        AnimatedContent(
+            targetState = showSignIn,
+            transitionSpec = {
+                if (targetState) {
+                    (slideInHorizontally(MotionSpecs.NavSlideSpring) { (it * 0.28f).toInt() } +
+                        fadeIn(MotionSpecs.OverlayFadeSpring) +
+                        scaleIn(initialScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)) togetherWith
+                        (slideOutHorizontally(MotionSpecs.NavSlideSpring) { -(it * 0.14f).toInt() } +
+                            fadeOut(tween(150)) +
+                            scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring))
+                } else {
+                    (slideInHorizontally(MotionSpecs.NavSlideSpring) { -(it * 0.14f).toInt() } +
+                        fadeIn(MotionSpecs.OverlayFadeSpring) +
+                        scaleIn(initialScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)) togetherWith
+                        (slideOutHorizontally(MotionSpecs.NavSlideSpring) { (it * 0.28f).toInt() } +
+                            fadeOut(tween(150)) +
+                            scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring))
+                }
+            },
+            label = "welcome_signin_transition"
+        ) { onSignIn ->
+            if (!onSignIn) {
+                WelcomeScreen(onGetStarted = { showSignIn = true })
+            } else {
+                BackHandler { showSignIn = false }
+                GoogleSignInScreen(
+                    onAuthSuccess = { },
+                    onBackToWelcome = { showSignIn = false }
+                )
+            }
         }
         return
     }
@@ -326,15 +353,14 @@ private fun AuthenticatedAppTree(
     }
 
     LaunchedEffect(uid, profileReady, backgroundNotificationsEnabled) {
+        ConnectroLiveSyncManager.setBackgroundSyncEnabled(context, backgroundNotificationsEnabled)
+        ConnectroNotificationManager.cancelLegacySyncNotification(context)
         if (profileReady) {
             ConnectroLiveSyncManager.start(context, uid)
             if (backgroundNotificationsEnabled) {
-                ConnectroSyncService.start(context, uid)
+                com.example.notifications.ConnectroSyncJobService.scheduleAll(context)
             } else {
                 ConnectroSyncService.stop(context)
-                try {
-                    NotificationManagerCompat.from(context).cancel(ConnectroNotificationManager.SYNC_NOTIFICATION_ID)
-                } catch (_: Exception) {}
             }
         }
     }
@@ -345,11 +371,12 @@ private fun AuthenticatedAppTree(
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     ConnectroCallManager.onAppForegroundChanged(true, context)
+                    ConnectroNotificationManager.cancelLegacySyncNotification(context)
                     sessionViewModel.startPresenceHeartbeat()
                     if (profileReady) {
                         ConnectroLiveSyncManager.start(context, uid)
                         if (backgroundNotificationsEnabled) {
-                            ConnectroSyncService.start(context, uid)
+                            com.example.notifications.ConnectroSyncJobService.scheduleAll(context)
                         } else {
                             ConnectroSyncService.stop(context)
                         }
@@ -358,7 +385,11 @@ private fun AuthenticatedAppTree(
                 Lifecycle.Event.ON_STOP -> {
                     ConnectroCallManager.onAppForegroundChanged(false, context)
                     sessionViewModel.stopPresenceHeartbeat()
-                    if (!backgroundNotificationsEnabled) {
+                    if (backgroundNotificationsEnabled && profileReady) {
+                        ConnectroLiveSyncManager.start(context, uid)
+                        com.example.notifications.ConnectroSyncJobService.scheduleAll(context)
+                        com.example.notifications.ConnectroSyncJobService.scheduleImmediateCheck(context, delayMs = 3_000L)
+                    } else if (!backgroundNotificationsEnabled) {
                         ConnectroLiveSyncManager.stop()
                         ConnectroSyncService.stop(context)
                     }
@@ -619,7 +650,19 @@ private fun ConnectroMainNavHost(
     val showTopLevelNav = currentRoute in topLevelRoutes
     val totalAlertsBadge = unreadNotificationsCount + incomingFollowRequestsCount
 
-    val liquidEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    val tabOrder = remember {
+        mapOf(
+            ConnectroRoutes.CHATS to 0,
+            ConnectroRoutes.CONTACTS to 1,
+            ConnectroRoutes.NOTIFICATIONS to 2,
+            ConnectroRoutes.MY_PROFILE to 3
+        )
+    }
+    fun tabDirection(from: String?, to: String?): Int {
+        val f = tabOrder[from] ?: return 0
+        val t = tabOrder[to] ?: return 0
+        return if (t >= f) 1 else -1
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -724,28 +767,60 @@ private fun ConnectroMainNavHost(
                         navController = navController,
                         startDestination = ConnectroRoutes.CHATS,
                         enterTransition = {
-                            fadeIn(animationSpec = tween(200, easing = liquidEase)) +
-                                slideInHorizontally(animationSpec = tween(210, easing = liquidEase)) { it / 10 }
+                            fadeIn(animationSpec = MotionSpecs.OverlayFadeSpring) +
+                                slideInHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { (it * 0.22f).toInt() } +
+                                scaleIn(initialScale = 0.97f, animationSpec = MotionSpecs.ModalScaleSpring)
                         },
                         exitTransition = {
-                            fadeOut(animationSpec = tween(160, easing = liquidEase)) +
-                                slideOutHorizontally(animationSpec = tween(180, easing = liquidEase)) { -it / 14 }
+                            fadeOut(animationSpec = tween(150)) +
+                                slideOutHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { -(it * 0.08f).toInt() } +
+                                scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                         },
                         popEnterTransition = {
-                            fadeIn(animationSpec = tween(190, easing = liquidEase)) +
-                                slideInHorizontally(animationSpec = tween(200, easing = liquidEase)) { -it / 12 }
+                            fadeIn(animationSpec = MotionSpecs.OverlayFadeSpring) +
+                                slideInHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { -(it * 0.10f).toInt() } +
+                                scaleIn(initialScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                         },
                         popExitTransition = {
-                            fadeOut(animationSpec = tween(160, easing = liquidEase)) +
-                                slideOutHorizontally(animationSpec = tween(190, easing = liquidEase)) { it / 8 }
+                            fadeOut(animationSpec = tween(150)) +
+                                slideOutHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { (it * 0.28f).toInt() } +
+                                scaleOut(targetScale = 0.97f, animationSpec = MotionSpecs.ModalScaleSpring)
                         }
                     ) {
                         composable(
                             route = ConnectroRoutes.CHATS,
-                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
+                            enterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            exitTransition = {
+                                val target = targetState.destination.route
+                                if (target in tabOrder) {
+                                    val dir = tabDirection(initialState.destination.route, target)
+                                    fadeOut(tween(120)) +
+                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                } else {
+                                    fadeOut(tween(140)) +
+                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popEnterTransition = {
+                                val from = initialState.destination.route
+                                if (from in tabOrder) {
+                                    val dir = tabDirection(from, targetState.destination.route)
+                                    fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                        slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                } else {
+                                    fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                        scaleIn(initialScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popExitTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeOut(tween(120)) +
+                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                            }
                         ) {
                             HomeChatListScreen(
                                 currentUser = currentUser,
@@ -787,10 +862,32 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.CONTACTS,
-                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
+                            enterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            exitTransition = {
+                                val target = targetState.destination.route
+                                if (target in tabOrder) {
+                                    val dir = tabDirection(initialState.destination.route, target)
+                                    fadeOut(tween(120)) +
+                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                } else {
+                                    fadeOut(tween(140)) +
+                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popEnterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            popExitTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeOut(tween(120)) +
+                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                            }
                         ) {
                             ContactsSearchScreen(
                                 currentUser = currentUser,
@@ -807,10 +904,32 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.NOTIFICATIONS,
-                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
+                            enterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            exitTransition = {
+                                val target = targetState.destination.route
+                                if (target in tabOrder) {
+                                    val dir = tabDirection(initialState.destination.route, target)
+                                    fadeOut(tween(120)) +
+                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                } else {
+                                    fadeOut(tween(140)) +
+                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popEnterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            popExitTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeOut(tween(120)) +
+                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                            }
                         ) {
                             NotificationsScreen(
                                 sessionViewModel = sessionViewModel,
@@ -830,10 +949,32 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.MY_PROFILE,
-                            enterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            exitTransition = { fadeOut(tween(120, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(150, easing = liquidEase)) },
-                            popExitTransition = { fadeOut(tween(120, easing = liquidEase)) }
+                            enterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            exitTransition = {
+                                val target = targetState.destination.route
+                                if (target in tabOrder) {
+                                    val dir = tabDirection(initialState.destination.route, target)
+                                    fadeOut(tween(120)) +
+                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                } else {
+                                    fadeOut(tween(140)) +
+                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popEnterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                            },
+                            popExitTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeOut(tween(120)) +
+                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                            }
                         ) {
                             UserProfileScreen(
                                 targetUid = currentUser.uid,
@@ -858,7 +999,25 @@ private fun ConnectroMainNavHost(
 
                         composable(
                             route = ConnectroRoutes.CHAT_DETAIL,
-                            arguments = listOf(navArgument("chatId") { type = NavType.StringType })
+                            arguments = listOf(navArgument("chatId") { type = NavType.StringType }),
+                            enterTransition = {
+                                slideInHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { (it * 0.35f).toInt() } +
+                                    fadeIn(animationSpec = MotionSpecs.OverlayFadeSpring)
+                            },
+                            exitTransition = {
+                                slideOutHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { -(it * 0.10f).toInt() } +
+                                    scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring) +
+                                    fadeOut(animationSpec = tween(140))
+                            },
+                            popEnterTransition = {
+                                slideInHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { -(it * 0.10f).toInt() } +
+                                    scaleIn(initialScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring) +
+                                    fadeIn(animationSpec = MotionSpecs.OverlayFadeSpring)
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { (it * 0.42f).toInt() } +
+                                    fadeOut(animationSpec = tween(150))
+                            }
                         ) { entry ->
                             val chatId = Uri.decode(entry.arguments?.getString("chatId").orEmpty())
                             val detailVm: ChatDetailViewModel = viewModel(
@@ -955,14 +1114,16 @@ private fun ConnectroMainNavHost(
                         composable(
                             route = ConnectroRoutes.CREATE_STORY,
                             enterTransition = {
-                                fadeIn(tween(220, easing = liquidEase)) +
-                                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = liquidEase))
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    scaleIn(initialScale = 0.90f, animationSpec = MotionSpecs.ModalScaleSpring) +
+                                    slideInVertically(MotionSpecs.ModalSlideSpring) { (it * 0.08f).toInt() }
                             },
-                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(200, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(150)) },
+                            popEnterTransition = { fadeIn(MotionSpecs.OverlayFadeSpring) },
                             popExitTransition = {
-                                fadeOut(tween(200, easing = liquidEase)) +
-                                    scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = liquidEase))
+                                fadeOut(tween(150)) +
+                                    scaleOut(targetScale = 0.90f, animationSpec = MotionSpecs.ModalScaleSpring) +
+                                    slideOutVertically(MotionSpecs.ModalSlideSpring) { (it * 0.08f).toInt() }
                             }
                         ) {
                             CreateStoryScreen(
@@ -976,14 +1137,14 @@ private fun ConnectroMainNavHost(
                         composable(
                             route = ConnectroRoutes.STORY_VIEWER,
                             enterTransition = {
-                                fadeIn(tween(220, easing = liquidEase)) +
-                                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = liquidEase))
+                                fadeIn(MotionSpecs.OverlayFadeSpring) +
+                                    scaleIn(initialScale = 0.90f, animationSpec = MotionSpecs.ModalScaleSpring)
                             },
-                            exitTransition = { fadeOut(tween(180, easing = liquidEase)) },
-                            popEnterTransition = { fadeIn(tween(200, easing = liquidEase)) },
+                            exitTransition = { fadeOut(tween(150)) },
+                            popEnterTransition = { fadeIn(MotionSpecs.OverlayFadeSpring) },
                             popExitTransition = {
-                                fadeOut(tween(200, easing = liquidEase)) +
-                                    scaleOut(targetScale = 0.94f, animationSpec = tween(200, easing = liquidEase))
+                                fadeOut(tween(150)) +
+                                    scaleOut(targetScale = 0.90f, animationSpec = MotionSpecs.ModalScaleSpring)
                             }
                         ) {
                             StoriesViewerScreen(
@@ -1121,8 +1282,10 @@ private fun ConnectroMainNavHost(
         val showFloatingBanner = activeCall != null && activeCall!!.isMinimizedInApp
         AnimatedVisibility(
             visible = showFloatingBanner,
-            enter = slideInVertically { -it } + fadeIn(),
-            exit = slideOutVertically { -it } + fadeOut(),
+            enter = slideInVertically(animationSpec = MotionSpecs.BannerSlideSpring) { -it - 24 } +
+                fadeIn(MotionSpecs.OverlayFadeSpring),
+            exit = slideOutVertically(animationSpec = MotionSpecs.ModalSlideSpring) { -it - 24 } +
+                fadeOut(tween(140)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
@@ -1381,8 +1544,21 @@ private fun MessengerGlassTabItem(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
-    val activeBg = MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.14f else 0f)
-    val contentTint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val activeBg by animateColorAsState(
+        targetValue = MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.14f else 0f),
+        animationSpec = androidx.compose.animation.core.spring(stiffness = 500f),
+        label = "tab_bg"
+    )
+    val contentTint by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = androidx.compose.animation.core.spring(stiffness = 500f),
+        label = "tab_tint"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.12f else 1.0f,
+        animationSpec = MotionSpecs.BouncyScaleSpring,
+        label = "tab_icon_scale"
+    )
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
@@ -1398,6 +1574,10 @@ private fun MessengerGlassTabItem(
                 if (badgeCount > 0) {
                     Badge { Text(badgeCount.coerceAtMost(99).toString()) }
                 }
+            },
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
             }
         ) {
             Icon(

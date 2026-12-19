@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.ConnectroSoundEffects
 import com.example.data.ChatRepository
 import com.example.data.LocalCacheStore
 import com.example.data.MediaUtils
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -46,6 +48,26 @@ class ChatDetailViewModel(
     val chatState: StateFlow<Chat?> = chatRepo.observeChat(chatId)
         .catch { emit(initialCachedChat) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, initialCachedChat)
+
+    private val initialMember = MessageMemoryCache.getChatMembers(currentUserId)[chatId]
+    private val initialIsChatPinned = initialMember?.pinned == true
+    private val initialIsChatMuted = initialMember?.muted == true
+    private val chatMemberState = chatRepo.observeChatMember(chatId, currentUserId)
+        .onEach { member ->
+            if (member != null) {
+                com.example.notifications.ConnectroLiveSyncManager.setChatMutedLocal(chatId, member.muted)
+            }
+        }
+        .catch { emit(initialMember) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialMember)
+
+    val isChatPinned: StateFlow<Boolean> = chatMemberState
+        .map { it?.pinned == true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialIsChatPinned)
+
+    val isChatMuted: StateFlow<Boolean> = chatMemberState
+        .map { it?.muted == true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), initialIsChatMuted)
 
     val userChats: StateFlow<List<Chat>> = chatRepo.observeChats(currentUserId)
         .onEach { chats ->
@@ -97,6 +119,10 @@ class ChatDetailViewModel(
 
     private val _diskCachedMessages = MutableStateFlow(initialCachedMessages)
     private var prewarmedSignature: String = ""
+    private var hasSeenLiveMessagesSnapshot = false
+    private val seenLiveMessageIds = HashSet<String>().apply {
+        initialCachedMessages.forEach { add(it.id) }
+    }
 
     val messagesState: StateFlow<UiState<List<Message>>> = combine(
         chatRepo.observeLatestMessages(chatId, currentUserId, pageSize = 35),
@@ -104,6 +130,28 @@ class ChatDetailViewModel(
         _deletedForMeIds,
         _diskCachedMessages
     ) { latest, older, deletedForMe, diskFallback ->
+        if (latest.isNotEmpty()) {
+            if (!hasSeenLiveMessagesSnapshot) {
+                hasSeenLiveMessagesSnapshot = true
+                latest.forEach { seenLiveMessageIds.add(it.id) }
+            } else {
+                val nowMs = System.currentTimeMillis()
+                val shouldChime = !isChatMuted.value && latest.any { msg ->
+                    val isNew = seenLiveMessageIds.add(msg.id)
+                    val msgMs = msg.createdAt?.toDate()?.time ?: nowMs
+                    isNew &&
+                        !msg.deleted &&
+                        !msg.isPendingSync &&
+                        msg.senderId.isNotBlank() &&
+                        msg.senderId != currentUserId &&
+                        MessageType.safeValueOf(msg.type) != MessageType.CALL &&
+                        (nowMs - msgMs) <= 20_000L
+                }
+                if (shouldChime) {
+                    appContext?.let { ConnectroSoundEffects.playMessageReceive(it) }
+                }
+            }
+        }
         val sourceLatest = if (latest.isNotEmpty()) {
             MessageMemoryCache.put(chatId, latest)
             viewModelScope.launch(Dispatchers.IO) { localCache?.saveMessages(chatId, latest) }
@@ -151,6 +199,7 @@ class ChatDetailViewModel(
     private var peerObserveJob: Job? = null
 
     init {
+        appContext?.let { ConnectroSoundEffects.warmup(it) }
         if (initialCachedMessages.isEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
                 val diskMsgs = localCache?.loadMessages(chatId).orEmpty()
@@ -314,6 +363,9 @@ class ChatDetailViewModel(
             typingActiveSent = false
             viewModelScope.launch { chatRepo.setTyping(chatId, false) }
         }
+        if (text.trim().isNotEmpty()) {
+            appContext?.let { ConnectroSoundEffects.playMessageSend(it) }
+        }
         viewModelScope.launch {
             chatRepo.sendMessage(
                 chat = chat,
@@ -354,6 +406,7 @@ class ChatDetailViewModel(
                         replyTo = _replyTo.value
                     ).onSuccess {
                         _replyTo.value = null
+                        appContext?.let { ConnectroSoundEffects.playMessageSend(it) }
                     }.onFailure { err ->
                         _actionError.value = err.message ?: "Failed to send voice message"
                     }
@@ -366,6 +419,7 @@ class ChatDetailViewModel(
 
     fun sendImage(sender: UserProfile, dataUri: String, sizeBytes: Long) {
         val chat = chatState.value ?: return
+        appContext?.let { ConnectroSoundEffects.playMessageSend(it) }
         viewModelScope.launch {
             chatRepo.sendMessage(
                 chat = chat,
@@ -386,6 +440,7 @@ class ChatDetailViewModel(
 
     fun sendFile(sender: UserProfile, base64: String, fileName: String, mimeType: String, sizeBytes: Long) {
         val chat = chatState.value ?: return
+        appContext?.let { ConnectroSoundEffects.playMessageSend(it) }
         viewModelScope.launch {
             chatRepo.sendMessage(
                 chat = chat,
@@ -559,6 +614,87 @@ class ChatDetailViewModel(
             ).onSuccess { onReported() }
                 .onFailure { err -> _actionError.value = err.message ?: "Failed to submit report" }
         }
+    }
+
+    fun togglePin(onResult: (Result<Unit>) -> Unit = {}) {
+        val targetPinned = !isChatPinned.value
+        val members = chatState.value?.memberUids.orEmpty()
+        viewModelScope.launch {
+            val res = chatRepo.setChatPinned(chatId, members, targetPinned)
+            if (res.isSuccess) {
+                val cached = MessageMemoryCache.getChatMembers(currentUserId)
+                val existing = cached[chatId]
+                if (existing != null) {
+                    val nextMap = cached + (chatId to existing.copy(
+                        pinned = targetPinned,
+                        pinnedAt = if (targetPinned) com.google.firebase.Timestamp.now() else null
+                    ))
+                    MessageMemoryCache.putChatMembers(currentUserId, nextMap)
+                    viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(nextMap) }
+                }
+            } else {
+                _actionError.value = res.exceptionOrNull()?.message ?: "Failed to update pin"
+            }
+            onResult(res)
+        }
+    }
+
+    fun toggleMute(onResult: (Result<Unit>) -> Unit = {}) {
+        val targetMuted = !isChatMuted.value
+        val members = chatState.value?.memberUids.orEmpty()
+        viewModelScope.launch {
+            val res = chatRepo.setChatMuted(chatId, members, targetMuted)
+            if (res.isSuccess) {
+                com.example.notifications.ConnectroLiveSyncManager.setChatMutedLocal(chatId, targetMuted)
+                val cached = MessageMemoryCache.getChatMembers(currentUserId)
+                val existing = cached[chatId]
+                if (existing != null) {
+                    val nextMap = cached + (chatId to existing.copy(muted = targetMuted))
+                    MessageMemoryCache.putChatMembers(currentUserId, nextMap)
+                    viewModelScope.launch(Dispatchers.IO) { localCache?.saveChatMembers(nextMap) }
+                }
+            } else {
+                _actionError.value = res.exceptionOrNull()?.message ?: "Failed to update mute"
+            }
+            onResult(res)
+        }
+    }
+
+    fun setChatTheme(themeId: String, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = chatRepo.updateChatTheme(chatId, themeId)
+            res.onFailure { _actionError.value = it.message ?: "Failed to update theme" }
+            onResult(res)
+        }
+    }
+
+    fun setQuickEmoji(emoji: String, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = chatRepo.updateQuickEmoji(chatId, emoji)
+            res.onFailure { _actionError.value = it.message ?: "Failed to update quick emoji" }
+            onResult(res)
+        }
+    }
+
+    fun setNickname(targetUid: String, nickname: String, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = chatRepo.updateChatNickname(chatId, targetUid, nickname)
+            res.onFailure { _actionError.value = it.message ?: "Failed to update nickname" }
+            onResult(res)
+        }
+    }
+
+    fun editMessage(message: Message, newText: String, isLatest: Boolean, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = chatRepo.editMessage(chatId, message.id, newText, updateChatPreview = isLatest)
+            res.onFailure { _actionError.value = it.message ?: "Failed to edit message" }
+            onResult(res)
+        }
+    }
+
+    fun sendQuickEmoji(sender: UserProfile) {
+        val emoji = chatState.value?.quickEmoji?.takeIf { it.isNotBlank() } ?: "👍"
+        sendText(sender, emoji)
     }
 
     fun clearError() {
