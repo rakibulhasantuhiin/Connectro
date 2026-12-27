@@ -43,8 +43,8 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -530,99 +530,22 @@ fun FeedPostCard(
                 }
             }
 
-            // Reactions & Stats Strip
-            if (totalReactions > 0L || post.commentsCount > 0L || post.sharesCount > 0L) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (totalReactions > 0L) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenReactors)
-                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                .testTag("feed_reactors_btn_${post.id}")
-                        ) {
-                            val badges = topReactions.ifEmpty { listOf(PostReactionType.LIKE) }
-                            Box(
-                                modifier = Modifier
-                                    .width((16 + (badges.size - 1) * 14).dp)
-                                    .height(22.dp)
-                            ) {
-                                badges.forEachIndexed { idx, r ->
-                                    Box(
-                                        modifier = Modifier
-                                            .offset(x = (idx * 13).dp)
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surface)
-                                            .border(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                                                CircleShape
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(r.emoji, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "$totalReactions",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    val rightStats = buildList {
-                        if (post.commentsCount > 0L) {
-                            add(if (post.commentsCount == 1L) "1 comment" else "${post.commentsCount} comments")
-                        }
-                        if (post.sharesCount > 0L) {
-                            add(if (post.sharesCount == 1L) "1 share" else "${post.sharesCount} shares")
-                        }
-                    }.joinToString(" · ")
-                    if (rightStats.isNotEmpty()) {
-                        Text(
-                            text = rightStats,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(onClick = onOpenComments)
-                                .padding(horizontal = 6.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            } else {
-                Spacer(Modifier.height(6.dp))
-            }
-
             HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f)
             )
 
-            // Balanced 3-Button Centered Action Bar + Overlay Popup Reaction Picker (ZERO layout shift!)
+            // Reference-matched Action Bar: Left Like/Comment/Share + counts, Right overlapping glossy badge cluster
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (showReactionPopup) {
-                    val yOffsetPx = with(density) { -62.dp.roundToPx() }
+                    val yOffsetPx = with(density) { -58.dp.roundToPx() }
                     Popup(
-                        alignment = Alignment.TopCenter,
-                        offset = IntOffset(0, yOffsetPx),
+                        alignment = Alignment.TopStart,
+                        offset = IntOffset(with(density) { 8.dp.roundToPx() }, yOffsetPx),
                         onDismissRequest = { showReactionPopup = false },
                         properties = PopupProperties(focusable = true)
                     ) {
                         FloatingReactionPickerDock(
-                            isDark = isDark,
                             postId = post.id,
                             myReaction = myReaction,
                             onSelect = { reaction ->
@@ -638,9 +561,8 @@ fun FeedPostCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     val targetActiveColor = myReaction?.let { Color(it.colorHex) }
                         ?: MaterialTheme.colorScheme.onSurfaceVariant
@@ -650,10 +572,10 @@ fun FeedPostCard(
                         label = "react_color_${post.id}"
                     )
 
-                    // 1. Like / React (tap to toggle, LONG-PRESS for all 7 reactions)
+                    // 1. Like + count (tap to toggle, LONG-PRESS for dark floating 7-badge dock)
                     Row(
                         modifier = Modifier
-                            .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .combinedClickable(
@@ -667,9 +589,8 @@ fun FeedPostCard(
                                     showReactionPopup = true
                                 }
                             )
-                            .padding(horizontal = 6.dp)
+                            .padding(horizontal = 10.dp)
                             .testTag("feed_like_btn_${post.id}"),
-                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         AnimatedContent(
@@ -686,64 +607,66 @@ fun FeedPostCard(
                             }
                         ) { current ->
                             if (current != null) {
-                                Text(current.emoji, fontSize = 19.sp)
+                                ReactionBadgeIcon(type = current, size = 20.dp)
                             } else {
                                 Icon(
-                                    imageVector = Icons.Outlined.FavoriteBorder,
+                                    imageVector = Icons.Outlined.ThumbUp,
                                     contentDescription = "Like (hold for reactions)",
                                     tint = activeColor,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = myReaction?.label ?: "Like",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = activeColor,
-                            fontWeight = if (myReaction != null) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        if (totalReactions > 0L) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "$totalReactions",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = activeColor,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
 
-                    // 2. Comment (opens full-screen Post Detail & Comments)
+                    // 2. Comment + count
                     Row(
                         modifier = Modifier
-                            .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onOpenComments)
-                            .padding(horizontal = 6.dp)
+                            .padding(horizontal = 10.dp)
                             .testTag("feed_comment_btn_${post.id}"),
-                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.ChatBubbleOutline,
                             contentDescription = "Comment",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Comment",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        if (post.commentsCount > 0L) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${post.commentsCount}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
                     }
 
-                    // 3. Share
+                    // 3. Share + count
                     Row(
                         modifier = Modifier
-                            .weight(1f)
+                            .minimumInteractiveComponentSize()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onShare)
-                            .padding(horizontal = 6.dp)
+                            .padding(horizontal = 10.dp)
                             .testTag("feed_share_btn_${post.id}"),
-                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -752,14 +675,38 @@ fun FeedPostCard(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Share",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
+                        if (post.sharesCount > 0L) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${post.sharesCount}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    // Right-side overlapping glossy reaction badge cluster
+                    if (totalReactions > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable(onClick = onOpenReactors)
+                                .padding(horizontal = 8.dp)
+                                .testTag("feed_reactors_btn_${post.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ReactionBadgeStack(
+                                types = topReactions.ifEmpty { listOf(PostReactionType.LIKE) },
+                                badgeSize = 20.dp,
+                                ringColor = if (isDark) Color(0xFF152036) else Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -769,12 +716,11 @@ fun FeedPostCard(
 
 @Composable
 private fun FloatingReactionPickerDock(
-    isDark: Boolean,
     postId: String,
     myReaction: PostReactionType?,
     onSelect: (PostReactionType) -> Unit
 ) {
-    val dockScale = remember { Animatable(0.82f) }
+    val dockScale = remember { Animatable(0.84f) }
     val dockAlpha = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
@@ -784,60 +730,57 @@ private fun FloatingReactionPickerDock(
 
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = if (isDark) Color(0xF516223A) else Color(0xFCFFFFFF),
-        border = BorderStroke(1.dp, if (isDark) Color(0x36FFFFFF) else Color(0x1E0F172A)),
-        shadowElevation = 14.dp,
+        color = Color(0xF5242526),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shadowElevation = 16.dp,
         modifier = Modifier
-            .padding(horizontal = 12.dp)
             .graphicsLayer {
                 scaleX = dockScale.value
                 scaleY = dockScale.value
                 alpha = dockAlpha.value
-                translationY = (1f - dockScale.value) * 28f
+                translationY = (1f - dockScale.value) * 24f
             }
     ) {
         Row(
             modifier = Modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .padding(horizontal = 7.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             PostReactionType.entries.forEachIndexed { index, reaction ->
                 val isSelected = myReaction == reaction
                 val itemScale = remember { Animatable(0.4f) }
                 LaunchedEffect(Unit) {
-                    delay(index * 22L)
+                    delay(index * 20L)
                     itemScale.animateTo(
-                        targetValue = if (isSelected) 1.18f else 1f,
+                        targetValue = if (isSelected) 1.15f else 1f,
                         animationSpec = spring(dampingRatio = 0.5f, stiffness = 640f)
                     )
                 }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(
-                            if (isSelected) Color(reaction.colorHex).copy(alpha = 0.18f)
+                            if (isSelected) Color.White.copy(alpha = 0.16f)
                             else Color.Transparent
                         )
+                        .border(
+                            width = if (isSelected) 1.5.dp else 0.dp,
+                            color = if (isSelected) Color.White.copy(alpha = 0.78f) else Color.Transparent,
+                            shape = CircleShape
+                        )
                         .clickable { onSelect(reaction) }
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
                         .graphicsLayer {
                             scaleX = itemScale.value
                             scaleY = itemScale.value
                         }
                         .testTag("feed_react_${postId}_${reaction.name}")
                 ) {
-                    Text(text = reaction.emoji, fontSize = 23.sp)
-                    Text(
-                        text = reaction.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                        color = if (isSelected) Color(reaction.colorHex) else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1
-                    )
+                    ReactionBadgeIcon(type = reaction, size = 34.dp)
                 }
             }
         }

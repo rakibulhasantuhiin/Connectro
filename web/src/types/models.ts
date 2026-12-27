@@ -19,6 +19,7 @@ export interface UserProfile {
   birthYear: number;
   bio: string;
   avatarData: string;
+  coverData?: string;
   accountPrivacy: AccountPrivacy;
   verified: boolean;
   banned: boolean;

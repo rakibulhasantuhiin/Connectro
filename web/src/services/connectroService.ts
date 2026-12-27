@@ -380,6 +380,15 @@ export async function updateAccountPrivacy(privacy: AccountPrivacy): Promise<voi
   });
 }
 
+export async function updateCoverPhoto(coverData: string): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Please sign in first.');
+  await updateDoc(doc(db, 'users', uid), {
+    coverData: coverData.slice(0, 540_000),
+    updatedAt: serverTimestamp()
+  });
+}
+
 let lastPresenceWriteMs = 0;
 let lastPresenceOnlineState: boolean | null = null;
 

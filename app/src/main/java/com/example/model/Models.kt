@@ -233,6 +233,7 @@ data class UserProfile(
     val birthYear: Long = 2000L,
     val bio: String = "",
     val avatarData: String = "",
+    val coverData: String = "",
     val accountPrivacy: String = AccountPrivacy.PUBLIC.name,
     val verified: Boolean = false,
     val banned: Boolean = false,

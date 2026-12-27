@@ -413,6 +413,100 @@ object MediaUtils {
         }
     }
 
+    /**
+     * Automatically center-crops and resizes any picked image into the exact
+     * profile cover banner ratio (1000x340) so it fits cleanly without stretching.
+     */
+    suspend fun compressCoverPhotoToBase64(
+        context: Context,
+        uri: Uri,
+        targetWidth: Int = 1000,
+        targetHeight: Int = 340,
+        maxBytes: Int = 310_000
+    ): Result<EncodedMedia> = withContext(Dispatchers.IO) {
+        try {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return@withContext Result.failure(IllegalArgumentException("Could not open selected image."))
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+
+            var sampleSize = 1
+            while (options.outWidth / sampleSize > targetWidth * 2 || options.outHeight / sampleSize > targetWidth * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return@withContext Result.failure(IllegalArgumentException("Unsupported image format."))
+            val original = applyExifOrientation(bytes, decoded)
+
+            val srcW = original.width.coerceAtLeast(1)
+            val srcH = original.height.coerceAtLeast(1)
+            val targetRatio = targetWidth.toFloat() / targetHeight.toFloat()
+            val srcRatio = srcW.toFloat() / srcH.toFloat()
+
+            val cropX: Int
+            val cropY: Int
+            val cropW: Int
+            val cropH: Int
+            if (srcRatio > targetRatio) {
+                cropH = srcH
+                cropW = (srcH * targetRatio).toInt().coerceIn(1, srcW)
+                cropX = ((srcW - cropW) / 2).coerceAtLeast(0)
+                cropY = 0
+            } else {
+                cropW = srcW
+                cropH = (srcW / targetRatio).toInt().coerceIn(1, srcH)
+                cropX = 0
+                cropY = ((srcH - cropH) * 0.42f).toInt().coerceAtLeast(0)
+            }
+
+            val cropped = Bitmap.createBitmap(original, cropX, cropY, cropW, cropH)
+            if (cropped != original) original.recycle()
+
+            var working = Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
+            if (working != cropped) cropped.recycle()
+
+            var quality = 88
+            var compressed: ByteArray
+            do {
+                val out = ByteArrayOutputStream()
+                working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                compressed = out.toByteArray()
+                quality -= 8
+            } while (compressed.size > maxBytes && quality >= 44)
+
+            if (compressed.size > maxBytes) {
+                val smaller = Bitmap.createScaledBitmap(working, 750, 255, true)
+                if (smaller != working) working.recycle()
+                working = smaller
+                quality = 78
+                do {
+                    val out = ByteArrayOutputStream()
+                    working.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    compressed = out.toByteArray()
+                    quality -= 8
+                } while (compressed.size > maxBytes && quality >= 40)
+            }
+            working.recycle()
+
+            if (compressed.size > maxBytes) {
+                return@withContext Result.failure(IllegalArgumentException("Cover photo is too large. Please pick a smaller image."))
+            }
+            val b64 = Base64.encodeToString(compressed, Base64.NO_WRAP)
+            Result.success(
+                EncodedMedia(
+                    dataUriOrBase64 = "data:image/jpeg;base64,$b64",
+                    mimeType = "image/jpeg",
+                    fileName = "cover_${System.currentTimeMillis()}.jpg",
+                    sizeBytes = compressed.size.toLong()
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Cover photo compression failed", e)
+            Result.failure(e)
+        }
+    }
+
     suspend fun encodeAttachment(
         context: Context,
         uri: Uri,

@@ -396,6 +396,30 @@ class UserRepository(
         }
     }
 
+    suspend fun updateCoverPhoto(coverData: String): Result<Unit> {
+        val uid = try {
+            requireUserId()
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+        return try {
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "coverData" to coverData.take(540_000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePresence(
         online: Boolean,
         sessionId: String,

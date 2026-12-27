@@ -1077,6 +1077,9 @@ private fun ConnectroMainNavHost(
                                 },
                                 onOpenPostDetail = { postId, focusComment ->
                                     navController.navigate(ConnectroRoutes.postDetail(postId, focusComment))
+                                },
+                                onUpdateCoverPhoto = { coverData, cb ->
+                                    sessionViewModel.updateCoverPhoto(coverData, cb)
                                 }
                             )
                         }
@@ -1193,7 +1196,10 @@ private fun ConnectroMainNavHost(
                                 },
                                 onOpenPostDetail = { postId, focusComment ->
                                     navController.navigate(ConnectroRoutes.postDetail(postId, focusComment))
-                                }
+                                },
+                                onUpdateCoverPhoto = if (targetUid == currentUser.uid) {
+                                    { coverData, cb -> sessionViewModel.updateCoverPhoto(coverData, cb) }
+                                } else null
                             )
                         }
 

@@ -174,6 +174,17 @@ class SessionViewModel(
         }
     }
 
+    fun updateCoverPhoto(coverData: String, onResult: (Result<Unit>) -> Unit = {}) {
+        viewModelScope.launch {
+            _profileError.value = null
+            val res = userRepo.updateCoverPhoto(coverData)
+            res.onFailure { err ->
+                _profileError.value = err.message ?: "Failed to update cover photo"
+            }
+            onResult(res)
+        }
+    }
+
     fun startPresenceHeartbeat() {
         if (heartbeatJob?.isActive == true) return
         heartbeatJob = viewModelScope.launch {

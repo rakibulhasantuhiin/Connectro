@@ -48,6 +48,7 @@ import {
   topReactionTypes
 } from '../types/models';
 import { AvatarView, ErrorAlert, LoadingSpinner, NameWithBadge } from './CommonUi';
+import { ReactionBadgeIcon, ReactionBadgeStack } from './ReactionIcons';
 
 function resolveMediaSrc(raw?: string): string {
   if (!raw) return '';
@@ -361,145 +362,128 @@ export const FeedPostCard: React.FC<{
         </div>
       )}
 
-      {/* Counts Summary Row */}
-      {(totalReactions > 0 || post.commentsCount > 0 || post.sharesCount > 0) && (
-        <div className="px-4 pt-2.5 pb-1.5 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
-          <button
-            type="button"
-            onClick={totalReactions > 0 ? onOpenReactors : undefined}
-            className={`inline-flex items-center gap-1.5 min-h-[24px] ${
-              totalReactions > 0 ? 'hover:underline cursor-pointer' : 'cursor-default'
-            }`}
-          >
-            {topReactions.length > 0 && (
-              <span className="inline-flex -space-x-1">
-                {topReactions.map((r) => (
-                  <span
-                    key={r.type}
-                    className="w-5 h-5 rounded-full bg-white dark:bg-[#18243A] ring-1 ring-slate-900/10 dark:ring-white/15 flex items-center justify-center text-[11px]"
-                  >
-                    {r.emoji}
-                  </span>
-                ))}
-              </span>
-            )}
-            {totalReactions > 0 && <span className="font-semibold">{totalReactions}</span>}
-          </button>
+      <div className="mx-3 mt-1.5 border-t border-slate-900/8 dark:border-white/10" />
 
-          <div className="flex items-center gap-3">
-            {post.commentsCount > 0 && (
-              <button
-                type="button"
-                onClick={onOpenComments}
-                className="hover:underline cursor-pointer"
+      {/* Reference-matched Action Row: Left Like/Comment/Share + counts, Right overlapping glossy reaction badges */}
+      <div className="relative px-3 py-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-0.5">
+          {/* Like / Hover + Long-press + Right-click Floating Dark Reaction Dock */}
+          <div
+            ref={dockWrapRef}
+            className="relative flex items-center"
+            onPointerEnter={handlePointerEnterLike}
+            onPointerLeave={handlePointerLeaveLike}
+          >
+            {showDock && (
+              <div
+                role="menu"
+                aria-label="Choose a reaction"
+                className="absolute bottom-full left-0 mb-2 z-30 flex items-center gap-1 px-2 py-1.5 rounded-full bg-[#242526]/95 backdrop-blur-xl border border-white/14 shadow-[0_12px_32px_rgba(0,0,0,0.45)] animate-feed-dock whitespace-nowrap"
               >
-                {post.commentsCount} {post.commentsCount === 1 ? 'comment' : 'comments'}
-              </button>
+                {POST_REACTIONS.map((item, idx) => {
+                  const isSelected = myReaction === item.type;
+                  return (
+                    <button
+                      key={item.type}
+                      type="button"
+                      title={item.label}
+                      aria-label={item.label}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleTriggerReact(item.type, false);
+                      }}
+                      style={{ animationDelay: `${idx * 20}ms` }}
+                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-transform duration-150 hover:scale-125 hover:-translate-y-1.5 active:scale-95 cursor-pointer animate-feed-emoji ${
+                        isSelected ? 'ring-2 ring-white/80 bg-white/12 scale-110' : ''
+                      }`}
+                    >
+                      <ReactionBadgeIcon type={item.type} size={34} />
+                    </button>
+                  );
+                })}
+              </div>
             )}
-            {post.sharesCount > 0 && (
-              <span>
-                {post.sharesCount} {post.sharesCount === 1 ? 'share' : 'shares'}
-              </span>
-            )}
-          </div>
-        </div>
-      )}
 
-      <div className="mx-3 mt-1.5 border-t border-slate-900/10 dark:border-white/10" />
-
-      {/* Balanced 3-button centered Action Bar (ZERO layout shift — floating reaction overlay!) */}
-      <div className="relative px-2 py-1 grid grid-cols-3 items-center gap-1">
-        {/* Like / Long-press or Hover Reaction Overlay */}
-        <div
-          ref={dockWrapRef}
-          className="relative flex justify-center"
-          onPointerEnter={handlePointerEnterLike}
-          onPointerLeave={handlePointerLeaveLike}
-        >
-          {showDock && (
-            <div
-              role="menu"
-              aria-label="Choose a reaction"
-              className="absolute bottom-full left-1/2 mb-2 z-30 flex items-center gap-0.5 px-2.5 py-1.5 rounded-full liquid-glass-strong border border-white/40 dark:border-white/20 shadow-2xl animate-feed-dock whitespace-nowrap"
+            <button
+              type="button"
+              onPointerDown={handleTouchDownLike}
+              onPointerUp={handleTouchUpLike}
+              onPointerCancel={handleTouchUpLike}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                setShowDock(true);
+              }}
+              onClick={() => {
+                if (didLongPressRef.current) {
+                  didLongPressRef.current = false;
+                  return;
+                }
+                handleTriggerReact(myReaction || 'LIKE', false);
+              }}
+              style={activeMeta ? { color: activeMeta.color } : undefined}
+              className={`min-h-[44px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-sm font-semibold transition hover:bg-[var(--bg-surface-variant)]/75 active:scale-95 cursor-pointer select-none ${
+                activeMeta ? '' : 'text-[var(--text-secondary)]'
+              }`}
+              aria-label={activeMeta ? `${activeMeta.label} reaction` : 'Like (hover or hold for reactions)'}
             >
-              {POST_REACTIONS.map((item, idx) => {
-                const isSelected = myReaction === item.type;
-                return (
-                  <button
-                    key={item.type}
-                    type="button"
-                    title={item.label}
-                    aria-label={item.label}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleTriggerReact(item.type, false);
-                    }}
-                    style={{ animationDelay: `${idx * 22}ms` }}
-                    className={`w-10 h-10 rounded-full flex items-center justify-center text-2xl transition-transform duration-150 hover:scale-135 hover:-translate-y-1.5 active:scale-95 cursor-pointer animate-feed-emoji ${
-                      isSelected ? 'bg-[#1E6FFF]/18 ring-1 ring-[#1E6FFF]/40' : ''
-                    }`}
-                  >
-                    {item.emoji}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+              <span
+                key={`${reactPulseKey}_${myReaction || 'none'}`}
+                className={reactPulseKey > 0 ? 'animate-feed-pulse inline-flex' : 'inline-flex'}
+              >
+                {activeMeta ? (
+                  <ReactionBadgeIcon type={activeMeta.type} size={20} />
+                ) : (
+                  <ThumbsUp size={19} strokeWidth={1.8} />
+                )}
+              </span>
+              {totalReactions > 0 && (
+                <span className="tabular-nums text-[13px] font-semibold">{totalReactions}</span>
+              )}
+            </button>
+          </div>
 
+          {/* Comment + count */}
           <button
             type="button"
-            onPointerDown={handleTouchDownLike}
-            onPointerUp={handleTouchUpLike}
-            onPointerCancel={handleTouchUpLike}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              setShowDock(true);
-            }}
-            onClick={() => {
-              if (didLongPressRef.current) {
-                didLongPressRef.current = false;
-                return;
-              }
-              handleTriggerReact(myReaction || 'LIKE', false);
-            }}
-            style={activeMeta ? { color: activeMeta.color } : undefined}
-            className={`w-full min-h-[44px] rounded-2xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold transition hover:bg-[var(--bg-surface-variant)]/75 active:scale-95 cursor-pointer select-none ${
-              activeMeta ? '' : 'text-[var(--text-secondary)]'
-            }`}
+            onClick={onOpenComments}
+            aria-label="Comment"
+            className="min-h-[44px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]/75 active:scale-95 transition cursor-pointer"
           >
-            <span
-              key={`${reactPulseKey}_${myReaction || 'none'}`}
-              className={reactPulseKey > 0 ? 'animate-feed-pulse inline-flex' : 'inline-flex'}
-            >
-              {activeMeta ? (
-                <span className="text-lg leading-none">{activeMeta.emoji}</span>
-              ) : (
-                <ThumbsUp size={18} />
-              )}
-            </span>
-            <span>{activeMeta ? activeMeta.label : 'Like'}</span>
+            <MessageCircle size={19} strokeWidth={1.8} />
+            {post.commentsCount > 0 && (
+              <span className="tabular-nums text-[13px] font-semibold">{post.commentsCount}</span>
+            )}
+          </button>
+
+          {/* Share + count */}
+          <button
+            type="button"
+            onClick={onShare}
+            aria-label="Share"
+            className="min-h-[44px] px-2.5 rounded-xl inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]/75 active:scale-95 transition cursor-pointer"
+          >
+            <Share2 size={18} strokeWidth={1.8} />
+            {post.sharesCount > 0 && (
+              <span className="tabular-nums text-[13px] font-semibold">{post.sharesCount}</span>
+            )}
           </button>
         </div>
 
-        {/* Comment */}
-        <button
-          type="button"
-          onClick={onOpenComments}
-          className="w-full min-h-[44px] rounded-2xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]/75 active:scale-95 transition cursor-pointer"
-        >
-          <MessageCircle size={18} />
-          <span>Comment</span>
-        </button>
-
-        {/* Share */}
-        <button
-          type="button"
-          onClick={onShare}
-          className="w-full min-h-[44px] rounded-2xl flex items-center justify-center gap-2 text-xs sm:text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-surface-variant)]/75 active:scale-95 transition cursor-pointer"
-        >
-          <Share2 size={18} />
-          <span>Share</span>
-        </button>
+        {/* Right-side overlapping glossy reaction badge cluster */}
+        {totalReactions > 0 && (
+          <button
+            type="button"
+            onClick={onOpenReactors}
+            aria-label={`View ${totalReactions} reactions`}
+            className="min-h-[40px] px-2 rounded-full inline-flex items-center hover:bg-[var(--bg-surface-variant)]/60 transition cursor-pointer shrink-0"
+          >
+            <ReactionBadgeStack
+              types={topReactions.map((r) => r.type)}
+              size={20}
+              ringClassName="ring-white dark:ring-[#152036]"
+            />
+          </button>
+        )}
       </div>
     </article>
   );
@@ -582,7 +566,9 @@ export const ReactorsModal: React.FC<{
                   : 'bg-[var(--bg-surface-variant)] text-[var(--text-primary)]'
               }`}
             >
-              <span>{r.emoji}</span>
+              <span className="inline-flex items-center">
+                <ReactionBadgeIcon type={r.type} size={16} />
+              </span>
               <span>{countsByType[r.type]}</span>
             </button>
           ))}
@@ -610,8 +596,8 @@ export const ReactorsModal: React.FC<{
                 >
                   <div className="relative shrink-0">
                     <AvatarView avatarData={r.userAvatar} displayName={r.userName} size="sm" />
-                    <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-white dark:bg-[#11192B] ring-1 ring-black/10 flex items-center justify-center text-[11px]">
-                      {meta?.emoji || '👍'}
+                    <span className="absolute -bottom-1 -right-1 inline-flex rounded-full ring-2 ring-white dark:ring-[#11192B]">
+                      <ReactionBadgeIcon type={meta?.type || 'LIKE'} size={18} />
                     </span>
                   </div>
                   <div className="min-w-0 flex-1">

@@ -62,6 +62,7 @@ service cloud.firestore {
              (!('createdAt' in data) || data.createdAt == null || (data.createdAt is timestamp && data.createdAt <= request.time)) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time &&
              (!('avatarData' in data) || data.avatarData == null || (data.avatarData is string && data.avatarData.size() <= 550000)) &&
+             (!('coverData' in data) || data.coverData == null || (data.coverData is string && data.coverData.size() <= 550000)) &&
              (!('lastSeenAt' in data) || data.lastSeenAt == null || (data.lastSeenAt is timestamp && data.lastSeenAt <= request.time)) &&
              (!('lastHeartbeatAt' in data) || data.lastHeartbeatAt == null || (data.lastHeartbeatAt is timestamp && data.lastHeartbeatAt <= request.time)) &&
              (!('activeSessionId' in data) || data.activeSessionId == null || (data.activeSessionId is string && data.activeSessionId.size() <= 64)) &&
@@ -431,7 +432,7 @@ service cloud.firestore {
                        incoming().followersCount == 0 &&
                        incoming().followingCount == 0 &&
                        incoming().keys().hasAll(['uid', 'displayName', 'displayNameLower', 'username', 'birthYear', 'bio', 'accountPrivacy', 'verified', 'banned', 'online', 'profileCompleted', 'discoverable', 'followersCount', 'followingCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'accountPrivacy', 'verified', 'banned', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'followersCount', 'followingCount', 'phoneNumber', 'phoneHash', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'coverData', 'accountPrivacy', 'verified', 'banned', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'followersCount', 'followingCount', 'phoneNumber', 'phoneHash', 'createdAt', 'updatedAt']) &&
                        isValidUser(incoming());
       allow update: if isSignedIn() && isValidId(userId) &&
                        incoming().uid == existing().uid &&
@@ -442,7 +443,7 @@ service cloud.firestore {
                           (!('banned' in existing()) || existing().banned != true) &&
                           (!('verified' in existing()) || incoming().verified == existing().verified) &&
                           (!('banned' in existing()) || incoming().banned == existing().banned) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'accountPrivacy', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'phoneNumber', 'phoneHash', 'updatedAt']) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'displayNameLower', 'username', 'usernameChangedAt', 'birthDay', 'birthMonth', 'birthYear', 'bio', 'avatarData', 'coverData', 'accountPrivacy', 'online', 'lastSeenAt', 'lastHeartbeatAt', 'activeSessionId', 'profileCompleted', 'discoverable', 'phoneNumber', 'phoneHash', 'updatedAt']) &&
                           (
                             (incoming().username == existing().username &&
                              (!incoming().diff(existing()).affectedKeys().hasAny(['usernameChangedAt']) || incoming().usernameChangedAt == null)) ||

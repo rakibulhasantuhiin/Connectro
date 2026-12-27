@@ -87,6 +87,71 @@ export async function compressImageToDataUri(
   };
 }
 
+/**
+ * Automatically center-crops and resizes any selected image into the exact
+ * Connectro profile cover banner aspect ratio (1000x340) under Firestore's limit.
+ */
+export async function compressCoverPhotoToDataUri(
+  file: File,
+  targetWidth = 1000,
+  targetHeight = 340,
+  maxCharLength = 420_000
+): Promise<EncodedMedia> {
+  const srcUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(srcUrl);
+
+  const srcW = Math.max(1, img.width);
+  const srcH = Math.max(1, img.height);
+  const targetRatio = targetWidth / targetHeight;
+  const srcRatio = srcW / srcH;
+
+  let sx = 0;
+  let sy = 0;
+  let sWidth = srcW;
+  let sHeight = srcH;
+
+  if (srcRatio > targetRatio) {
+    // Source is wider than banner -> crop left/right evenly
+    sWidth = srcH * targetRatio;
+    sx = (srcW - sWidth) / 2;
+  } else {
+    // Source is taller than banner -> crop top/bottom slightly favoring upper-center
+    sHeight = srcW / targetRatio;
+    sy = (srcH - sHeight) * 0.42;
+  }
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unsupported');
+
+  let w = targetWidth;
+  let h = targetHeight;
+  let quality = 0.88;
+  let dataUri = '';
+
+  for (let attempt = 0; attempt < 8; attempt++) {
+    canvas.width = w;
+    canvas.height = h;
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(img, sx, sy, sWidth, sHeight, 0, 0, w, h);
+    dataUri = canvas.toDataURL('image/jpeg', quality);
+    if (dataUri.length <= maxCharLength) break;
+    if (quality > 0.56) {
+      quality -= 0.08;
+    } else {
+      w = Math.max(600, Math.round(w * 0.86));
+      h = Math.max(204, Math.round(w / targetRatio));
+    }
+  }
+
+  return {
+    dataUri,
+    mimeType: 'image/jpeg',
+    fileName: file.name || 'cover.jpg',
+    sizeBytes: Math.round((dataUri.length * 3) / 4)
+  };
+}
+
 export async function renderFullHdStoryWithOverlays(
   file: File,
   textOverlays: StoryTextOverlay[],

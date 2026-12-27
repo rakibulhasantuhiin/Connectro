@@ -850,7 +850,15 @@ internal fun ReactorsBottomSheet(
                         FilterChip(
                             selected = filterType == type,
                             onClick = { filterType = if (filterType == type) null else type },
-                            label = { Text("${type.emoji} $count") }
+                            label = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    ReactionBadgeIcon(type = type, size = 16.dp)
+                                    Text("$count")
+                                }
+                            }
                         )
                     }
                 }
@@ -916,7 +924,7 @@ internal fun ReactorsBottomSheet(
                                         .size(20.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(type.emoji, fontSize = 11.sp)
+                                        ReactionBadgeIcon(type = type, size = 18.dp)
                                     }
                                 }
                             }
