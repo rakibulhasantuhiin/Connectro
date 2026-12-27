@@ -58,6 +58,21 @@ object MotionSpecs {
         dampingRatio = 0.85f,
         stiffness = 480f
     )
+
+    val TabSlideSpring = spring<IntOffset>(
+        dampingRatio = 0.94f,
+        stiffness = 1250f
+    )
+
+    val TabIndicatorSpring = spring<Float>(
+        dampingRatio = 0.88f,
+        stiffness = 1150f
+    )
+
+    val TabIconScaleSpring = spring<Float>(
+        dampingRatio = 0.82f,
+        stiffness = 950f
+    )
 }
 
 /**

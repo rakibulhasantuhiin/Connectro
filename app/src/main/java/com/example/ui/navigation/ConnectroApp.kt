@@ -14,6 +14,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,8 +30,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.graphicsLayer
 import com.example.ui.theme.MotionSpecs
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +47,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,6 +62,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Notifications
@@ -97,11 +106,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -126,8 +141,10 @@ import com.example.calls.ConnectroCallManager
 import com.example.calls.formatCallTimer
 import com.example.data.AuthService
 import com.example.data.ChatRepository
+import com.example.data.FeedRepository
 import com.example.data.FirestoreProvider
 import com.example.data.NetworkStatus
+import com.example.data.SavedMessagesRepository
 import com.example.data.StoryRepository
 import com.example.data.ThemePreferences
 import com.example.data.UserRepository
@@ -158,14 +175,19 @@ import com.example.ui.screens.AdminUsersScreen
 import com.example.ui.screens.AdminVerificationsScreen
 import com.example.ui.screens.CallHistoryScreen
 import com.example.ui.screens.ChatDetailScreen
+import com.example.ui.screens.ComposerInitialTab
 import com.example.ui.screens.ContactsSearchScreen
+import com.example.ui.screens.CreatePostScreen
 import com.example.ui.screens.CreateStoryScreen
+import com.example.ui.screens.FeedScreen
 import com.example.ui.screens.FollowersFollowingScreen
 import com.example.ui.screens.GoogleSignInScreen
 import com.example.ui.screens.HomeChatListScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.PostDetailScreen
 import com.example.ui.screens.PrivacySettingsScreen
 import com.example.ui.screens.ProfileSetupScreen
+import com.example.ui.screens.SavedMessagesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StoriesViewerScreen
 import com.example.ui.screens.UserProfileScreen
@@ -175,6 +197,8 @@ import com.example.ui.theme.OnlineGreen
 import com.example.viewmodel.AdminViewModel
 import com.example.viewmodel.ChatDetailViewModel
 import com.example.viewmodel.ChatListViewModel
+import com.example.viewmodel.FeedViewModel
+import com.example.viewmodel.SavedMessagesViewModel
 import com.example.viewmodel.SessionViewModel
 import com.example.viewmodel.SocialViewModel
 import com.google.firebase.Firebase
@@ -183,6 +207,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 object ConnectroRoutes {
     const val CHATS = "chats"
+    const val FEED = "feed"
     const val CONTACTS = "contacts"
     const val NOTIFICATIONS = "notifications"
     const val MY_PROFILE = "my_profile"
@@ -191,9 +216,12 @@ object ConnectroRoutes {
     const val EDIT_PROFILE = "edit_profile"
     const val FOLLOWERS = "followers/{uid}/{isPublic}"
     const val CREATE_STORY = "create_story"
+    const val CREATE_POST = "create_post?tab={tab}"
+    const val POST_DETAIL = "post/{postId}?focusComment={focusComment}"
     const val STORY_VIEWER = "story_viewer"
     const val VERIFICATION = "verification"
     const val SETTINGS = "settings"
+    const val SAVED_MESSAGES = "saved_messages"
     const val CALL_HISTORY = "call_history"
     const val PRIVACY = "privacy"
     const val ADMIN_DASHBOARD = "admin_dashboard"
@@ -204,6 +232,8 @@ object ConnectroRoutes {
     fun chatDetail(chatId: String) = "chat/${Uri.encode(chatId)}"
     fun userProfile(uid: String) = "user/${Uri.encode(uid)}"
     fun followers(uid: String, isPublic: Boolean) = "followers/${Uri.encode(uid)}/$isPublic"
+    fun createPost(tab: ComposerInitialTab = ComposerInitialTab.NONE) = "create_post?tab=${tab.name}"
+    fun postDetail(postId: String, focusComment: Boolean = false) = "post/${Uri.encode(postId)}?focusComment=$focusComment"
 }
 
 @Composable
@@ -296,6 +326,8 @@ private fun AuthenticatedAppTree(
     val userRepo = remember(db) { UserRepository(db) }
     val chatRepo = remember(db) { ChatRepository(db) }
     val storyRepo = remember(db) { StoryRepository(db) }
+    val feedRepo = remember(db) { FeedRepository(db) }
+    val savedRepo = remember(db) { SavedMessagesRepository(db) }
     val verifRepo = remember(db) { VerificationAndAdminRepository(db) }
 
     LaunchedEffect(uid, authEmail) {
@@ -314,6 +346,18 @@ private fun AuthenticatedAppTree(
         key = "chat_list_$uid",
         factory = viewModelFactory {
             initializer { ChatListViewModel(chatRepo, userRepo, storyRepo, uid, context.applicationContext) }
+        }
+    )
+    val feedViewModel: FeedViewModel = viewModel(
+        key = "feed_$uid",
+        factory = viewModelFactory {
+            initializer { FeedViewModel(feedRepo, uid) }
+        }
+    )
+    val savedMessagesViewModel: SavedMessagesViewModel = viewModel(
+        key = "saved_$uid",
+        factory = viewModelFactory {
+            initializer { SavedMessagesViewModel(savedRepo, uid) }
         }
     )
     val socialViewModel: SocialViewModel = viewModel(
@@ -482,6 +526,8 @@ private fun AuthenticatedAppTree(
                     chatRepo = chatRepo,
                     sessionViewModel = sessionViewModel,
                     chatListViewModel = chatListViewModel,
+                    feedViewModel = feedViewModel,
+                    savedMessagesViewModel = savedMessagesViewModel,
                     socialViewModel = socialViewModel,
                     adminViewModel = adminViewModel,
                     onSignOut = performSignOut,
@@ -571,6 +617,8 @@ private fun ConnectroMainNavHost(
     chatRepo: ChatRepository,
     sessionViewModel: SessionViewModel,
     chatListViewModel: ChatListViewModel,
+    feedViewModel: FeedViewModel,
+    savedMessagesViewModel: SavedMessagesViewModel,
     socialViewModel: SocialViewModel,
     adminViewModel: AdminViewModel,
     onSignOut: () -> Unit,
@@ -585,6 +633,7 @@ private fun ConnectroMainNavHost(
     var activeStoryIndex by remember { mutableIntStateOf(0) }
 
     val availableUpdate by ConnectroLiveSyncManager.availableUpdate.collectAsStateWithLifecycle()
+    val savedIds by savedMessagesViewModel.savedIds.collectAsStateWithLifecycle()
     val activeCall by ConnectroCallManager.activeCall.collectAsStateWithLifecycle()
     val callDurationSec by ConnectroCallManager.callDurationSeconds.collectAsStateWithLifecycle()
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -639,6 +688,7 @@ private fun ConnectroMainNavHost(
 
     val topLevelRoutes = remember {
         setOf(
+            ConnectroRoutes.FEED,
             ConnectroRoutes.CHATS,
             ConnectroRoutes.CONTACTS,
             ConnectroRoutes.NOTIFICATIONS,
@@ -650,10 +700,11 @@ private fun ConnectroMainNavHost(
 
     val tabOrder = remember {
         mapOf(
-            ConnectroRoutes.CHATS to 0,
-            ConnectroRoutes.CONTACTS to 1,
-            ConnectroRoutes.NOTIFICATIONS to 2,
-            ConnectroRoutes.MY_PROFILE to 3
+            ConnectroRoutes.FEED to 0,
+            ConnectroRoutes.CHATS to 1,
+            ConnectroRoutes.CONTACTS to 2,
+            ConnectroRoutes.NOTIFICATIONS to 3,
+            ConnectroRoutes.MY_PROFILE to 4
         )
     }
     fun tabDirection(from: String?, to: String?): Int {
@@ -689,69 +740,20 @@ private fun ConnectroMainNavHost(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 bottomBar = {
                     if (showTopLevelNav && !useRail) {
-                        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(30.dp),
-                                color = if (isDark) Color(0xDC11192D) else Color(0xEAFFFFFF),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (isDark) Color(0x36FFFFFF) else Color(0xB8FFFFFF)
-                                ),
-                                shadowElevation = 12.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 520.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    MessengerGlassTabItem(
-                                        selected = currentRoute == ConnectroRoutes.CHATS,
-                                        icon = Icons.AutoMirrored.Filled.Chat,
-                                        label = "Chats",
-                                        onClick = { navigateToTab(navController, ConnectroRoutes.CHATS) },
-                                        testTag = "nav_chats",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    MessengerGlassTabItem(
-                                        selected = currentRoute == ConnectroRoutes.CONTACTS,
-                                        icon = Icons.Filled.Contacts,
-                                        label = "People",
-                                        onClick = { navigateToTab(navController, ConnectroRoutes.CONTACTS) },
-                                        testTag = "nav_contacts",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    MessengerGlassTabItem(
-                                        selected = currentRoute == ConnectroRoutes.NOTIFICATIONS,
-                                        icon = Icons.Filled.Notifications,
-                                        label = "Alerts",
-                                        badgeCount = totalAlertsBadge,
-                                        onClick = { navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS) },
-                                        testTag = "nav_notifications",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    MessengerGlassTabItem(
-                                        selected = currentRoute == ConnectroRoutes.MY_PROFILE,
-                                        icon = Icons.Filled.Person,
-                                        label = "Profile",
-                                        onClick = { navigateToTab(navController, ConnectroRoutes.MY_PROFILE) },
-                                        testTag = "nav_profile",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
+                        val bottomTabs = remember(totalAlertsBadge) {
+                            listOf(
+                                BottomTabSpec(ConnectroRoutes.FEED, "Home", Icons.Filled.Home, "nav_feed"),
+                                BottomTabSpec(ConnectroRoutes.CHATS, "Chats", Icons.AutoMirrored.Filled.Chat, "nav_chats"),
+                                BottomTabSpec(ConnectroRoutes.CONTACTS, "People", Icons.Filled.Contacts, "nav_contacts"),
+                                BottomTabSpec(ConnectroRoutes.NOTIFICATIONS, "Alerts", Icons.Filled.Notifications, "nav_notifications", badgeCount = totalAlertsBadge),
+                                BottomTabSpec(ConnectroRoutes.MY_PROFILE, "Profile", Icons.Filled.Person, "nav_profile")
+                            )
                         }
+                        FloatingLiquidBottomNav(
+                            tabs = bottomTabs,
+                            currentRoute = currentRoute,
+                            onSelectRoute = { route -> navigateToTab(navController, route) }
+                        )
                     }
                 },
                 modifier = Modifier.weight(1f)
@@ -763,7 +765,7 @@ private fun ConnectroMainNavHost(
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = ConnectroRoutes.CHATS,
+                        startDestination = ConnectroRoutes.FEED,
                         enterTransition = {
                             fadeIn(animationSpec = MotionSpecs.OverlayFadeSpring) +
                                 slideInHorizontally(animationSpec = MotionSpecs.NavSlideSpring) { (it * 0.22f).toInt() } +
@@ -789,35 +791,35 @@ private fun ConnectroMainNavHost(
                             route = ConnectroRoutes.CHATS,
                             enterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             exitTransition = {
                                 val target = targetState.destination.route
                                 if (target in tabOrder) {
                                     val dir = tabDirection(initialState.destination.route, target)
-                                    fadeOut(tween(120)) +
-                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                    fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                        slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                                 } else {
-                                    fadeOut(tween(140)) +
-                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                    fadeOut(tween(110, easing = FastOutLinearInEasing)) +
+                                        scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                                 }
                             },
                             popEnterTransition = {
                                 val from = initialState.destination.route
                                 if (from in tabOrder) {
                                     val dir = tabDirection(from, targetState.destination.route)
-                                    fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                        slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                    fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                                 } else {
-                                    fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                        scaleIn(initialScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                    fadeIn(tween(120, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                                 }
                             },
                             popExitTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeOut(tween(120)) +
-                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                             }
                         ) {
                             HomeChatListScreen(
@@ -859,32 +861,100 @@ private fun ConnectroMainNavHost(
                         }
 
                         composable(
-                            route = ConnectroRoutes.CONTACTS,
+                            route = ConnectroRoutes.FEED,
                             enterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             exitTransition = {
                                 val target = targetState.destination.route
                                 if (target in tabOrder) {
                                     val dir = tabDirection(initialState.destination.route, target)
-                                    fadeOut(tween(120)) +
-                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                    fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                        slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                                 } else {
-                                    fadeOut(tween(140)) +
-                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                    fadeOut(tween(110, easing = FastOutLinearInEasing)) +
+                                        scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popEnterTransition = {
+                                val from = initialState.destination.route
+                                if (from in tabOrder) {
+                                    val dir = tabDirection(from, targetState.destination.route)
+                                    fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                        slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
+                                } else {
+                                    fadeIn(tween(120, easing = FastOutSlowInEasing)) +
+                                        scaleIn(initialScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                }
+                            },
+                            popExitTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
+                            }
+                        ) {
+                            val storiesState by chatListViewModel.storiesState.collectAsStateWithLifecycle()
+                            FeedScreen(
+                                currentUser = currentUser,
+                                isAdmin = isAdmin,
+                                feedViewModel = feedViewModel,
+                                savedMessagesViewModel = savedMessagesViewModel,
+                                storiesState = storiesState,
+                                onOpenStoryViewer = { stories, index ->
+                                    activeStories = stories
+                                    activeStoryIndex = index
+                                    navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                },
+                                onOpenCreateStory = {
+                                    navController.navigate(ConnectroRoutes.CREATE_STORY)
+                                },
+                                onOpenSearch = {
+                                    navigateToTab(navController, ConnectroRoutes.CONTACTS)
+                                },
+                                onOpenCreatePost = { tab ->
+                                    navController.navigate(ConnectroRoutes.createPost(tab))
+                                },
+                                onOpenPostDetail = { postId, focusComment ->
+                                    navController.navigate(ConnectroRoutes.postDetail(postId, focusComment))
+                                },
+                                onOpenSettings = {
+                                    navController.navigate(ConnectroRoutes.SETTINGS)
+                                },
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.CONTACTS,
+                            enterTransition = {
+                                val dir = tabDirection(initialState.destination.route, targetState.destination.route)
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
+                            },
+                            exitTransition = {
+                                val target = targetState.destination.route
+                                if (target in tabOrder) {
+                                    val dir = tabDirection(initialState.destination.route, target)
+                                    fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                        slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
+                                } else {
+                                    fadeOut(tween(110, easing = FastOutLinearInEasing)) +
+                                        scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                                 }
                             },
                             popEnterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             popExitTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeOut(tween(120)) +
-                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                             }
                         ) {
                             ContactsSearchScreen(
@@ -904,29 +974,29 @@ private fun ConnectroMainNavHost(
                             route = ConnectroRoutes.NOTIFICATIONS,
                             enterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             exitTransition = {
                                 val target = targetState.destination.route
                                 if (target in tabOrder) {
                                     val dir = tabDirection(initialState.destination.route, target)
-                                    fadeOut(tween(120)) +
-                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                    fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                        slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                                 } else {
-                                    fadeOut(tween(140)) +
-                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                    fadeOut(tween(110, easing = FastOutLinearInEasing)) +
+                                        scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                                 }
                             },
                             popEnterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             popExitTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeOut(tween(120)) +
-                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                             }
                         ) {
                             NotificationsScreen(
@@ -949,31 +1019,32 @@ private fun ConnectroMainNavHost(
                             route = ConnectroRoutes.MY_PROFILE,
                             enterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             exitTransition = {
                                 val target = targetState.destination.route
                                 if (target in tabOrder) {
                                     val dir = tabDirection(initialState.destination.route, target)
-                                    fadeOut(tween(120)) +
-                                        slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                    fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                        slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                                 } else {
-                                    fadeOut(tween(140)) +
-                                        scaleOut(targetScale = 0.95f, animationSpec = MotionSpecs.ModalScaleSpring)
+                                    fadeOut(tween(110, easing = FastOutLinearInEasing)) +
+                                        scaleOut(targetScale = 0.96f, animationSpec = MotionSpecs.ModalScaleSpring)
                                 }
                             },
                             popEnterTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeIn(MotionSpecs.OverlayFadeSpring) +
-                                    slideInHorizontally(MotionSpecs.PaneSlideSpring) { dir * (it * 0.08f).toInt() }
+                                fadeIn(tween(110, easing = FastOutSlowInEasing)) +
+                                    slideInHorizontally(MotionSpecs.TabSlideSpring) { dir * (it * 0.04f).toInt() }
                             },
                             popExitTransition = {
                                 val dir = tabDirection(initialState.destination.route, targetState.destination.route)
-                                fadeOut(tween(120)) +
-                                    slideOutHorizontally(MotionSpecs.PaneSlideSpring) { -dir * (it * 0.06f).toInt() }
+                                fadeOut(tween(80, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(MotionSpecs.TabSlideSpring) { -dir * (it * 0.03f).toInt() }
                             }
                         ) {
+                            val storiesState by chatListViewModel.storiesState.collectAsStateWithLifecycle()
                             UserProfileScreen(
                                 targetUid = currentUser.uid,
                                 currentUser = currentUser,
@@ -991,6 +1062,21 @@ private fun ConnectroMainNavHost(
                                 },
                                 onOpenChat = { chatId ->
                                     navController.navigate(ConnectroRoutes.chatDetail(chatId))
+                                },
+                                onOpenSavedMessages = {
+                                    navController.navigate(ConnectroRoutes.SAVED_MESSAGES)
+                                },
+                                isAdmin = isAdmin,
+                                feedViewModel = feedViewModel,
+                                savedMessagesViewModel = savedMessagesViewModel,
+                                storiesState = storiesState,
+                                onOpenStoryViewer = { stories, index ->
+                                    activeStories = stories
+                                    activeStoryIndex = index
+                                    navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                },
+                                onOpenPostDetail = { postId, focusComment ->
+                                    navController.navigate(ConnectroRoutes.postDetail(postId, focusComment))
                                 }
                             )
                         }
@@ -1047,6 +1133,24 @@ private fun ConnectroMainNavHost(
                                     activeStories = stories
                                     activeStoryIndex = index
                                     navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                },
+                                savedIds = savedIds,
+                                onToggleBookmark = { message, chatTitle, chatType ->
+                                    savedMessagesViewModel.toggleBookmark(message, chatTitle, chatType) { res ->
+                                        res.onSuccess { savedNow ->
+                                            val label = if (savedNow) "Saved to Saved Messages" else "Removed from Saved Messages"
+                                            Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "Could not update bookmark",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                onOpenSavedMessages = {
+                                    navController.navigate(ConnectroRoutes.SAVED_MESSAGES)
                                 }
                             )
                         }
@@ -1056,6 +1160,7 @@ private fun ConnectroMainNavHost(
                             arguments = listOf(navArgument("uid") { type = NavType.StringType })
                         ) { entry ->
                             val targetUid = Uri.decode(entry.arguments?.getString("uid").orEmpty())
+                            val storiesState by chatListViewModel.storiesState.collectAsStateWithLifecycle()
                             UserProfileScreen(
                                 targetUid = targetUid,
                                 currentUser = currentUser,
@@ -1073,6 +1178,21 @@ private fun ConnectroMainNavHost(
                                 },
                                 onOpenChat = { chatId ->
                                     navController.navigate(ConnectroRoutes.chatDetail(chatId))
+                                },
+                                onOpenSavedMessages = if (targetUid == currentUser.uid) {
+                                    { navController.navigate(ConnectroRoutes.SAVED_MESSAGES) }
+                                } else null,
+                                isAdmin = isAdmin,
+                                feedViewModel = feedViewModel,
+                                savedMessagesViewModel = savedMessagesViewModel,
+                                storiesState = storiesState,
+                                onOpenStoryViewer = { stories, index ->
+                                    activeStories = stories
+                                    activeStoryIndex = index
+                                    navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                },
+                                onOpenPostDetail = { postId, focusComment ->
+                                    navController.navigate(ConnectroRoutes.postDetail(postId, focusComment))
                                 }
                             )
                         }
@@ -1133,6 +1253,87 @@ private fun ConnectroMainNavHost(
                         }
 
                         composable(
+                            route = ConnectroRoutes.CREATE_POST,
+                            arguments = listOf(
+                                navArgument("tab") {
+                                    type = NavType.StringType
+                                    defaultValue = ComposerInitialTab.NONE.name
+                                }
+                            ),
+                            enterTransition = {
+                                slideInVertically(MotionSpecs.ModalSlideSpring) { it } +
+                                    fadeIn(MotionSpecs.OverlayFadeSpring)
+                            },
+                            exitTransition = { fadeOut(tween(140)) },
+                            popEnterTransition = { fadeIn(MotionSpecs.OverlayFadeSpring) },
+                            popExitTransition = {
+                                slideOutVertically(MotionSpecs.ModalSlideSpring) { it } +
+                                    fadeOut(tween(140))
+                            }
+                        ) { entry ->
+                            val tabArg = entry.arguments?.getString("tab").orEmpty()
+                            val initialTab = remember(tabArg) {
+                                ComposerInitialTab.entries.firstOrNull { it.name == tabArg } ?: ComposerInitialTab.NONE
+                            }
+                            CreatePostScreen(
+                                currentUser = currentUser,
+                                feedViewModel = feedViewModel,
+                                initialTab = initialTab,
+                                onClose = { navController.popBackStack() },
+                                onPublished = { navController.popBackStack() }
+                            )
+                        }
+
+                        composable(
+                            route = ConnectroRoutes.POST_DETAIL,
+                            arguments = listOf(
+                                navArgument("postId") { type = NavType.StringType },
+                                navArgument("focusComment") {
+                                    type = NavType.BoolType
+                                    defaultValue = false
+                                }
+                            ),
+                            enterTransition = {
+                                slideInHorizontally(MotionSpecs.NavSlideSpring) { (it * 0.35f).toInt() } +
+                                    fadeIn(MotionSpecs.OverlayFadeSpring)
+                            },
+                            exitTransition = {
+                                slideOutHorizontally(MotionSpecs.NavSlideSpring) { -(it * 0.10f).toInt() } +
+                                    fadeOut(tween(140))
+                            },
+                            popEnterTransition = {
+                                slideInHorizontally(MotionSpecs.NavSlideSpring) { -(it * 0.10f).toInt() } +
+                                    fadeIn(MotionSpecs.OverlayFadeSpring)
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(MotionSpecs.NavSlideSpring) { (it * 0.42f).toInt() } +
+                                    fadeOut(tween(150))
+                            }
+                        ) { entry ->
+                            val postId = Uri.decode(entry.arguments?.getString("postId").orEmpty())
+                            val focusComment = entry.arguments?.getBoolean("focusComment") ?: false
+                            val storiesState by chatListViewModel.storiesState.collectAsStateWithLifecycle()
+                            PostDetailScreen(
+                                postId = postId,
+                                currentUser = currentUser,
+                                isAdmin = isAdmin,
+                                feedViewModel = feedViewModel,
+                                savedMessagesViewModel = savedMessagesViewModel,
+                                storiesState = storiesState,
+                                focusCommentOnOpen = focusComment,
+                                onBack = { navController.popBackStack() },
+                                onOpenStoryViewer = { stories, index ->
+                                    activeStories = stories
+                                    activeStoryIndex = index
+                                    navController.navigate(ConnectroRoutes.STORY_VIEWER)
+                                },
+                                onOpenUserProfile = { targetUid ->
+                                    navController.navigate(ConnectroRoutes.userProfile(targetUid))
+                                }
+                            )
+                        }
+
+                        composable(
                             route = ConnectroRoutes.STORY_VIEWER,
                             enterTransition = {
                                 fadeIn(MotionSpecs.OverlayFadeSpring) +
@@ -1188,6 +1389,8 @@ private fun ConnectroMainNavHost(
                                     navigateToTab(navController, ConnectroRoutes.NOTIFICATIONS)
                                 },
                                 onOpenCallHistory = { navController.navigate(ConnectroRoutes.CALL_HISTORY) },
+                                savedMessagesCount = savedIds.size,
+                                onOpenSavedMessages = { navController.navigate(ConnectroRoutes.SAVED_MESSAGES) },
                                 onOpenAdminPanel = {
                                     if (isAdmin) {
                                         navController.navigate(ConnectroRoutes.ADMIN_DASHBOARD)
@@ -1207,6 +1410,19 @@ private fun ConnectroMainNavHost(
                                         },
                                         onError
                                     )
+                                }
+                            )
+                        }
+
+                        composable(ConnectroRoutes.SAVED_MESSAGES) {
+                            SavedMessagesScreen(
+                                savedMessagesViewModel = savedMessagesViewModel,
+                                onBack = { navController.popBackStack() },
+                                onOpenChat = { cid ->
+                                    navController.navigate(ConnectroRoutes.chatDetail(cid))
+                                },
+                                onOpenPost = { postId ->
+                                    navController.navigate(ConnectroRoutes.postDetail(postId, false))
                                 }
                             )
                         }
@@ -1523,6 +1739,7 @@ private fun AppUpdateAlertDialog(
 }
 
 private fun navigateToTab(navController: NavHostController, route: String) {
+    if (navController.currentDestination?.route == route) return
     navController.navigate(route) {
         popUpTo(navController.graph.findStartDestination().id) {
             saveState = true
@@ -1532,67 +1749,231 @@ private fun navigateToTab(navController: NavHostController, route: String) {
     }
 }
 
+private data class BottomTabSpec(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val testTag: String,
+    val badgeCount: Int = 0
+)
+
 @Composable
-private fun MessengerGlassTabItem(
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    badgeCount: Int = 0,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier
+private fun FloatingLiquidBottomNav(
+    tabs: List<BottomTabSpec>,
+    currentRoute: String?,
+    onSelectRoute: (String) -> Unit
 ) {
-    val activeBg by animateColorAsState(
-        targetValue = MaterialTheme.colorScheme.primary.copy(alpha = if (selected) 0.14f else 0f),
-        animationSpec = androidx.compose.animation.core.spring(stiffness = 500f),
-        label = "tab_bg"
-    )
-    val contentTint by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = androidx.compose.animation.core.spring(stiffness = 500f),
-        label = "tab_tint"
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 1.0f,
-        animationSpec = MotionSpecs.BouncyScaleSpring,
-        label = "tab_icon_scale"
-    )
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
-            .background(activeBg)
-            .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 4.dp)
-            .testTag(testTag),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        BadgedBox(
-            badge = {
-                if (badgeCount > 0) {
-                    Badge { Text(badgeCount.coerceAtMost(99).toString()) }
-                }
-            },
-            modifier = Modifier.graphicsLayer {
-                scaleX = iconScale
-                scaleY = iconScale
-            }
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = contentTint,
-                modifier = Modifier.size(22.dp)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.4f
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
+    var optimisticRoute by remember { mutableStateOf(currentRoute ?: tabs.first().route) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != null && tabs.any { it.route == currentRoute }) {
+            optimisticRoute = currentRoute
+        }
+    }
+
+    val activeIndex = remember(optimisticRoute, tabs) {
+        tabs.indexOfFirst { it.route == optimisticRoute }.coerceAtLeast(0)
+    }
+
+    val pillPosition = remember { Animatable(activeIndex.toFloat()) }
+    var isDragging by remember { mutableStateOf(false) }
+    var lastHapticIndex by remember { mutableIntStateOf(activeIndex) }
+
+    LaunchedEffect(activeIndex, isDragging) {
+        if (!isDragging) {
+            pillPosition.animateTo(
+                targetValue = activeIndex.toFloat(),
+                animationSpec = MotionSpecs.TabIndicatorSpring
             )
         }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = contentTint,
-            maxLines = 1
-        )
+    }
+
+    val capsuleShape = RoundedCornerShape(30.dp)
+    val pillShape = RoundedCornerShape(24.dp)
+    val capsuleBg = if (isDark) Color(0xE8101829) else Color(0xF5FFFFFF)
+    val capsuleBorder = if (isDark) Color(0x28FFFFFF) else Color(0x180F172A)
+    val pillBrush = remember(isDark) {
+        if (isDark) {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0x30FFFFFF),
+                    Color(0x1890B8FF)
+                )
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(
+                    Color(0x160F172A),
+                    Color(0x0E1E6FFF)
+                )
+            )
+        }
+    }
+    val pillBorderColor = if (isDark) Color(0x24FFFFFF) else Color(0x120F172A)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = capsuleShape,
+            color = capsuleBg,
+            border = BorderStroke(0.8.dp, capsuleBorder),
+            shadowElevation = if (isDark) 14.dp else 10.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 520.dp)
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 5.dp, vertical = 5.dp)
+                    .pointerInput(tabs) {
+                        val count = tabs.size
+                        if (count <= 0) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { startOffset ->
+                                isDragging = true
+                                val slotW = size.width.toFloat() / count
+                                val raw = ((startOffset.x / slotW) - 0.5f).coerceIn(0f, (count - 1).toFloat())
+                                lastHapticIndex = kotlin.math.round(raw).toInt().coerceIn(0, count - 1)
+                                scope.launch { pillPosition.snapTo(raw) }
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                val slotW = size.width.toFloat() / count
+                                val raw = ((change.position.x / slotW) - 0.5f).coerceIn(0f, (count - 1).toFloat())
+                                val hovered = kotlin.math.round(raw).toInt().coerceIn(0, count - 1)
+                                if (hovered != lastHapticIndex) {
+                                    lastHapticIndex = hovered
+                                    optimisticRoute = tabs[hovered].route
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectRoute(tabs[hovered].route)
+                                }
+                                scope.launch { pillPosition.snapTo(raw) }
+                            },
+                            onDragEnd = {
+                                isDragging = false
+                                val finalIndex = kotlin.math.round(pillPosition.value).toInt().coerceIn(0, count - 1)
+                                val target = tabs[finalIndex].route
+                                optimisticRoute = target
+                                onSelectRoute(target)
+                                scope.launch {
+                                    pillPosition.animateTo(
+                                        targetValue = finalIndex.toFloat(),
+                                        animationSpec = MotionSpecs.TabIndicatorSpring
+                                    )
+                                }
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                scope.launch {
+                                    pillPosition.animateTo(
+                                        targetValue = activeIndex.toFloat(),
+                                        animationSpec = MotionSpecs.TabIndicatorSpring
+                                    )
+                                }
+                            }
+                        )
+                    }
+            ) {
+                val count = tabs.size.coerceAtLeast(1)
+                val slotWidthDp = maxWidth / count
+                val slotWidthPx = with(density) { slotWidthDp.toPx() }
+                val indicatorHeightDp = 50.dp
+
+                // Single GPU-accelerated sliding glass pill (zero per-tab blue border artifacts)
+                Box(
+                    modifier = Modifier
+                        .width(slotWidthDp)
+                        .height(indicatorHeightDp)
+                        .graphicsLayer {
+                            translationX = pillPosition.value * slotWidthPx
+                        }
+                        .clip(pillShape)
+                        .background(pillBrush)
+                        .border(0.6.dp, pillBorderColor, pillShape)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEachIndexed { index, spec ->
+                        val isSelected = index == activeIndex
+                        val contentTint by animateColorAsState(
+                            targetValue = if (isSelected) {
+                                if (isDark) Color.White else MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            },
+                            animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+                            label = "tab_tint_${spec.route}"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.07f else 1.0f,
+                            animationSpec = MotionSpecs.TabIconScaleSpring,
+                            label = "tab_scale_${spec.route}"
+                        )
+                        val interactionSource = remember { MutableInteractionSource() }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = indicatorHeightDp)
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    onClick = {
+                                        if (optimisticRoute != spec.route) {
+                                            optimisticRoute = spec.route
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectRoute(spec.route)
+                                        }
+                                    }
+                                )
+                                .testTag(spec.testTag),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            BadgedBox(
+                                badge = {
+                                    if (spec.badgeCount > 0) {
+                                        Badge { Text(spec.badgeCount.coerceAtMost(99).toString()) }
+                                    }
+                                },
+                                modifier = Modifier.graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = spec.icon,
+                                    contentDescription = spec.label,
+                                    tint = contentTint,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = spec.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentTint,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1602,6 +1983,13 @@ private fun NavRailItemsHelper(
     currentRoute: String?,
     onSelect: (String) -> Unit
 ) {
+    NavigationRailItem(
+        selected = currentRoute == ConnectroRoutes.FEED,
+        onClick = { onSelect(ConnectroRoutes.FEED) },
+        icon = { Icon(Icons.Filled.Home, contentDescription = "Home") },
+        label = { Text("Home") },
+        modifier = Modifier.testTag("nav_feed")
+    )
     NavigationRailItem(
         selected = currentRoute == ConnectroRoutes.CHATS,
         onClick = { onSelect(ConnectroRoutes.CHATS) },

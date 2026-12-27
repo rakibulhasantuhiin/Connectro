@@ -66,6 +66,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallMissed
 import androidx.compose.material.icons.filled.CameraAlt
@@ -165,6 +166,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -189,6 +191,7 @@ import com.example.calls.ConnectroCallManager
 import com.example.data.ChatRepository
 import com.example.data.MediaUtils
 import com.example.data.NetworkStatus
+import com.example.data.SavedMessagesRepository
 import com.example.data.VoicePlayer
 import com.example.data.VoiceRecorder
 import com.example.model.CallStatus
@@ -240,7 +243,10 @@ fun ChatDetailScreen(
     networkStatus: NetworkStatus = NetworkStatus(),
     lowDataMode: Boolean = false,
     allStories: List<Story> = emptyList(),
-    onOpenStoryViewer: ((List<Story>, Int) -> Unit)? = null
+    onOpenStoryViewer: ((List<Story>, Int) -> Unit)? = null,
+    savedIds: Set<String> = emptySet(),
+    onToggleBookmark: ((Message, String, ChatType) -> Unit)? = null,
+    onOpenSavedMessages: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -766,6 +772,17 @@ fun ChatDetailScreen(
                                         showCallHistoryDialog = true
                                     }
                                 )
+                                if (onOpenSavedMessages != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Saved Messages") },
+                                        leadingIcon = { Icon(Icons.Filled.Bookmark, null, tint = activeTheme.accent) },
+                                        modifier = Modifier.testTag("chat_menu_saved_messages"),
+                                        onClick = {
+                                            showMenu = false
+                                            onOpenSavedMessages()
+                                        }
+                                    )
+                                }
                                 if (isGroup) {
                                     DropdownMenuItem(
                                         text = { Text("Group Members") },
@@ -1090,6 +1107,7 @@ fun ChatDetailScreen(
             activeTheme = activeTheme,
             chatNicknames = chat?.nicknames.orEmpty(),
             quickEmoji = chat?.quickEmoji?.takeIf { it.isNotBlank() } ?: "👍",
+            savedIds = savedIds,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -1638,6 +1656,47 @@ fun ChatDetailScreen(
                             )
                         }
 
+                        if (onToggleBookmark != null && !msg.deleted) {
+                            val isSavedMsg = savedIds.contains(
+                                SavedMessagesRepository.bookmarkIdFor(msg.chatId, msg.id)
+                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        val cType = if (isGroup) ChatType.GROUP else ChatType.DIRECT
+                                        onToggleBookmark(msg, headerTitle, cType)
+                                        selectedMessageActions = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .testTag("msg_action_bookmark")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSavedMsg) activeTheme.accent.copy(alpha = 0.22f)
+                                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isSavedMsg) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                            contentDescription = if (isSavedMsg) "Remove bookmark" else "Save message",
+                                            tint = if (isSavedMsg) activeTheme.accent else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    if (isSavedMsg) "Saved" else "Save",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isSavedMsg) activeTheme.accent else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+
                         if (MessageType.safeValueOf(msg.type) == MessageType.IMAGE) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1675,7 +1734,7 @@ fun ChatDetailScreen(
                                 }
                                 Spacer(Modifier.height(3.dp))
                                 Text(
-                                    "Save",
+                                    "Gallery",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -2274,6 +2333,7 @@ private fun MessagesFeedList(
     activeTheme: ChatThemeSpec = ChatThemes.Classic,
     chatNicknames: Map<String, String> = emptyMap(),
     quickEmoji: String = "👍",
+    savedIds: Set<String> = emptySet(),
     onToggleReactionPicker: (Message) -> Unit,
     onSelectReaction: (Message, String) -> Unit,
     onTogglePlayVoice: (Message) -> Unit,
@@ -2360,6 +2420,9 @@ private fun MessagesFeedList(
                             activeTheme = activeTheme,
                             senderDisplayName = chatNicknames[msg.senderId]?.takeIf { it.isNotBlank() } ?: msg.senderName,
                             quickEmoji = quickEmoji,
+                            isBookmarked = savedIds.contains(
+                                SavedMessagesRepository.bookmarkIdFor(msg.chatId, msg.id)
+                            ),
                             onToggleReactionPicker = onToggleReactionPicker,
                             onSelectReaction = onSelectReaction,
                             onTogglePlayVoice = onTogglePlayVoice,
@@ -2449,6 +2512,7 @@ private fun MessageBubble(
     activeTheme: ChatThemeSpec = ChatThemes.Classic,
     senderDisplayName: String = message.senderName,
     quickEmoji: String = "👍",
+    isBookmarked: Boolean = false,
     onToggleReactionPicker: (Message) -> Unit,
     onSelectReaction: (Message, String) -> Unit,
     onTogglePlayVoice: (Message) -> Unit,
@@ -3008,6 +3072,15 @@ private fun MessageBubble(
                             modifier = Modifier.align(Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isBookmarked && !message.deleted) {
+                                Icon(
+                                    imageVector = Icons.Filled.Bookmark,
+                                    contentDescription = "Saved message",
+                                    tint = subColor,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                            }
                             if (message.edited && !message.deleted) {
                                 Text(
                                     text = "Edited • ",

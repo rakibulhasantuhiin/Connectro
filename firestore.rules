@@ -243,12 +243,76 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidPost(data) {
+      return data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.authorUsername is string && data.authorUsername.size() <= 30 &&
+             (!('authorAvatar' in data) || data.authorAvatar == null || (data.authorAvatar is string && data.authorAvatar.size() <= 550000)) &&
+             data.authorVerified is bool &&
+             data.text is string && data.text.size() <= 1000 &&
+             (!('mediaData' in data) || data.mediaData == null || (data.mediaData is string && data.mediaData.size() <= 820000)) &&
+             (!('moodTag' in data) || data.moodTag == null || (data.moodTag is string && data.moodTag.size() <= 24)) &&
+             (!('feeling' in data) || data.feeling == null || (data.feeling is string && data.feeling.size() <= 40)) &&
+             (!('location' in data) || data.location == null || (data.location is string && data.location.size() <= 80)) &&
+             (!('cardTheme' in data) || data.cardTheme == null || (data.cardTheme is string && data.cardTheme.size() <= 24)) &&
+             (data.text.size() >= 1 || (('mediaData' in data) && data.mediaData is string && data.mediaData.size() >= 1)) &&
+             data.visibility == 'PUBLIC' &&
+             data.reactionsCount is int && data.reactionsCount >= 0 &&
+             data.reactionCounts is map && data.reactionCounts.size() <= 7 &&
+             data.reactionCounts.keys().hasOnly(['LIKE', 'LOVE', 'CARE', 'HAHA', 'WOW', 'SAD', 'ANGRY']) &&
+             data.commentsCount is int && data.commentsCount >= 0 &&
+             data.sharesCount is int && data.sharesCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPostReaction(data) {
+      return data.postId is string && data.postId.size() >= 1 && data.postId.size() <= 128 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.userUsername is string && data.userUsername.size() <= 30 &&
+             (!('userAvatar' in data) || data.userAvatar == null || (data.userAvatar is string && data.userAvatar.size() <= 550000)) &&
+             data.type in ['LIKE', 'LOVE', 'CARE', 'HAHA', 'WOW', 'SAD', 'ANGRY'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPostComment(data) {
+      return data.postId is string && data.postId.size() >= 1 && data.postId.size() <= 128 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.userUsername is string && data.userUsername.size() <= 30 &&
+             (!('userAvatar' in data) || data.userAvatar == null || (data.userAvatar is string && data.userAvatar.size() <= 550000)) &&
+             data.userVerified is bool &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 500 &&
+             data.edited is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSavedMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.chatId is string && data.chatId.size() >= 1 && data.chatId.size() <= 128 &&
+             data.chatTitle is string && data.chatTitle.size() <= 120 &&
+             data.chatType in ['DIRECT', 'GROUP', 'FEED'] &&
+             data.messageId is string && data.messageId.size() >= 1 && data.messageId.size() <= 128 &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() <= 80 &&
+             data.type in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE', 'CALL', 'POST'] &&
+             data.text is string && data.text.size() <= 4000 &&
+             (!('mediaData' in data) || data.mediaData == null || (data.mediaData is string && data.mediaData.size() <= 820000)) &&
+             (!('fileName' in data) || data.fileName == null || (data.fileName is string && data.fileName.size() <= 200)) &&
+             (!('audioDurationMs' in data) || data.audioDurationMs == null || (data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 300000)) &&
+             (!('messageCreatedAt' in data) || data.messageCreatedAt == null || (data.messageCreatedAt is timestamp && data.messageCreatedAt <= request.time)) &&
+             data.savedAt is timestamp && data.savedAt <= request.time;
+    }
+
     function isValidNotification(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
              (!('actorAvatar' in data) || data.actorAvatar == null || (data.actorAvatar is string && data.actorAvatar.size() <= 550000)) &&
-             data.type in ['FOLLOW', 'FOLLOW_REQUEST', 'FOLLOW_ACCEPTED', 'MESSAGE', 'VERIFICATION', 'STORY_REACTION', 'SYSTEM'] &&
+             data.type in ['FOLLOW', 'FOLLOW_REQUEST', 'FOLLOW_ACCEPTED', 'MESSAGE', 'VERIFICATION', 'STORY_REACTION', 'POST_REACTION', 'POST_COMMENT', 'SYSTEM'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              data.body is string && data.body.size() >= 1 && data.body.size() <= 300 &&
              (!('targetId' in data) || data.targetId == null || (data.targetId is string && data.targetId.size() <= 128)) &&
@@ -401,6 +465,19 @@ service cloud.firestore {
                           (incoming().followingCount == existing().followingCount + 1 || incoming().followingCount == existing().followingCount - 1 || incoming().followingCount == existing().followingCount))
                        );
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+
+      match /savedMessages/{bookmarkId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(bookmarkId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         bookmarkId == (incoming().chatId + '_' + incoming().messageId) &&
+                         incoming().keys().hasAll(['userId', 'chatId', 'chatTitle', 'chatType', 'messageId', 'senderId', 'senderName', 'type', 'text', 'savedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'chatId', 'chatTitle', 'chatType', 'messageId', 'senderId', 'senderName', 'type', 'text', 'mediaData', 'fileName', 'audioDurationMs', 'messageCreatedAt', 'savedAt']) &&
+                         isValidSavedMessage(incoming());
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(bookmarkId) && request.auth.uid == userId;
+      }
     }
 
     match /userPrivate/{userId} {
@@ -790,6 +867,85 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && isValidId(callId) &&
                          request.auth.uid in get(/databases/$(database)/documents/calls/$(callId)).data.memberUids;
+      }
+    }
+
+    match /posts/{postId} {
+      allow get: if isSignedIn() && isValidId(postId) && (resource == null || resource.data.visibility == 'PUBLIC' || resource.data.authorUid == request.auth.uid);
+      allow list: if isSignedIn() && resource.data.visibility == 'PUBLIC';
+      allow create: if isSignedIn() && isValidId(postId) && isNotBanned() &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().visibility == 'PUBLIC' &&
+                       incoming().reactionsCount == 0 &&
+                       incoming().reactionCounts.size() == 0 &&
+                       incoming().commentsCount == 0 &&
+                       incoming().sharesCount == 0 &&
+                       incoming().keys().hasAll(['authorUid', 'authorName', 'authorUsername', 'authorVerified', 'text', 'visibility', 'reactionsCount', 'reactionCounts', 'commentsCount', 'sharesCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authorUid', 'authorName', 'authorUsername', 'authorAvatar', 'authorVerified', 'text', 'mediaData', 'moodTag', 'feeling', 'location', 'cardTheme', 'visibility', 'reactionsCount', 'reactionCounts', 'commentsCount', 'sharesCount', 'createdAt', 'updatedAt']) &&
+                       isValidPost(incoming());
+      allow update: if isSignedIn() && isValidId(postId) && isNotBanned() &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().visibility == existing().visibility &&
+                       (!('createdAt' in existing()) || !(existing().createdAt is timestamp) || incoming().createdAt == existing().createdAt) &&
+                       isValidPost(incoming()) && (
+                         (existing().authorUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'moodTag', 'feeling', 'location', 'cardTheme', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['reactionsCount', 'reactionCounts', 'updatedAt']) &&
+                          incoming().reactionsCount >= existing().reactionsCount - 1 &&
+                          incoming().reactionsCount <= existing().reactionsCount + 1) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt']) &&
+                          incoming().commentsCount >= existing().commentsCount - 1 &&
+                          incoming().commentsCount <= existing().commentsCount + 1) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['sharesCount', 'updatedAt']) &&
+                          incoming().sharesCount == existing().sharesCount + 1)
+                       );
+      allow delete: if isSignedIn() && isValidId(postId) && (existing().authorUid == request.auth.uid || isAdmin());
+
+      match /reactions/{userId} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() && isValidId(postId) && isValidId(userId) && isNotBanned() &&
+                         userId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().postId == postId &&
+                         incoming().keys().hasAll(['postId', 'userId', 'userName', 'userUsername', 'type', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['postId', 'userId', 'userName', 'userUsername', 'userAvatar', 'type', 'createdAt', 'updatedAt']) &&
+                         isValidPostReaction(incoming()) &&
+                         exists(/databases/$(database)/documents/posts/$(postId));
+        allow update: if isSignedIn() && isValidId(postId) && isValidId(userId) && isNotBanned() &&
+                         userId == request.auth.uid &&
+                         existing().userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().postId == existing().postId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['userName', 'userUsername', 'userAvatar', 'type', 'updatedAt']) &&
+                         isValidPostReaction(incoming());
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(userId) && (existing().userId == request.auth.uid || isAdmin());
+      }
+
+      match /comments/{userId} {
+        allow get, list: if isSignedIn() && isValidId(postId);
+        allow create: if isSignedIn() && isValidId(postId) && isValidId(userId) && isNotBanned() &&
+                         userId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().postId == postId &&
+                         incoming().edited == false &&
+                         incoming().keys().hasAll(['postId', 'userId', 'userName', 'userUsername', 'userVerified', 'text', 'edited', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['postId', 'userId', 'userName', 'userUsername', 'userAvatar', 'userVerified', 'text', 'edited', 'createdAt', 'updatedAt']) &&
+                         isValidPostComment(incoming()) &&
+                         exists(/databases/$(database)/documents/posts/$(postId));
+        allow update: if isSignedIn() && isValidId(postId) && isValidId(userId) && isNotBanned() &&
+                         userId == request.auth.uid &&
+                         existing().userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().postId == existing().postId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'userName', 'userUsername', 'userAvatar', 'userVerified', 'edited', 'updatedAt']) &&
+                         isValidPostComment(incoming());
+        allow delete: if isSignedIn() && isValidId(postId) && isValidId(userId) && (
+                         existing().userId == request.auth.uid ||
+                         get(/databases/$(database)/documents/posts/$(postId)).data.authorUid == request.auth.uid ||
+                         isAdmin()
+                       );
       }
     }
   }

@@ -60,6 +60,158 @@ enum class StoryReactionType(val emoji: String, val label: String) {
     }
 }
 
+enum class PostReactionType(val emoji: String, val label: String, val colorHex: Long) {
+    LIKE("👍", "Like", 0xFF1E6FFF),
+    LOVE("❤️", "Love", 0xFFF43F5E),
+    CARE("🥰", "Care", 0xFFF59E0B),
+    HAHA("😂", "Haha", 0xFFEAB308),
+    WOW("😮", "Wow", 0xFFF97316),
+    SAD("😢", "Sad", 0xFF38BDF8),
+    ANGRY("😡", "Angry", 0xFFEF4444);
+
+    companion object {
+        fun safeValueOf(raw: String?): PostReactionType? =
+            entries.firstOrNull { it.name == raw }
+    }
+}
+
+@Immutable
+@Keep
+@IgnoreExtraProperties
+data class FeedPost(
+    @DocumentId val id: String = "",
+    val authorUid: String = "",
+    val authorName: String = "",
+    val authorUsername: String = "",
+    val authorAvatar: String = "",
+    val authorVerified: Boolean = false,
+    val text: String = "",
+    val mediaData: String = "",
+    val moodTag: String = "",
+    val feeling: String = "",
+    val location: String = "",
+    val cardTheme: String = "",
+    val visibility: String = "PUBLIC",
+    val reactionsCount: Long = 0L,
+    val reactionCounts: Map<String, Long> = emptyMap(),
+    val commentsCount: Long = 0L,
+    val sharesCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun topReactionTypes(max: Int = 3): List<PostReactionType> =
+        reactionCounts.entries
+            .filter { it.value > 0L }
+            .sortedByDescending { it.value }
+            .mapNotNull { PostReactionType.safeValueOf(it.key) }
+            .take(max)
+
+    fun resolvedReactionsTotal(): Long {
+        val fromMap = reactionCounts.values.filter { it > 0L }.sum()
+        return maxOf(reactionsCount, fromMap).coerceAtLeast(0L)
+    }
+
+    companion object {
+        val MOOD_TAGS: List<String> = listOf(
+            "✨ Vibe",
+            "📸 Shot",
+            "💭 Thought",
+            "🎵 Mood",
+            "🔥 Hot Take",
+            "🎉 Update"
+        )
+
+        val FEELING_OPTIONS: List<String> = listOf(
+            "😊 Happy",
+            "😍 Loved",
+            "🥰 Blessed",
+            "🔥 Motivated",
+            "😎 Chill",
+            "🎉 Celebrating",
+            "😂 Laughing",
+            "🤔 Thinking",
+            "☕ Coffee Time",
+            "✈️ Traveling",
+            "🎵 Vibing",
+            "💪 Focused"
+        )
+
+        val LOCATION_SUGGESTIONS: List<String> = listOf(
+            "Dhaka",
+            "Chattogram",
+            "Sylhet",
+            "Rajshahi",
+            "Khulna",
+            "Home",
+            "Cafe",
+            "Office",
+            "Campus"
+        )
+
+        val CARD_THEMES: List<String> = listOf(
+            "OCEAN",
+            "SUNSET",
+            "AURORA",
+            "MIDNIGHT",
+            "BERRY",
+            "EMERALD"
+        )
+    }
+}
+
+@Immutable
+@Keep
+@IgnoreExtraProperties
+data class PostReaction(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userUsername: String = "",
+    val userAvatar: String = "",
+    val type: String = PostReactionType.LIKE.name,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Immutable
+@Keep
+@IgnoreExtraProperties
+data class PostComment(
+    @DocumentId val id: String = "",
+    val postId: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val userUsername: String = "",
+    val userAvatar: String = "",
+    val userVerified: Boolean = false,
+    val text: String = "",
+    val edited: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Immutable
+@Keep
+@IgnoreExtraProperties
+data class SavedMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val chatId: String = "",
+    val chatTitle: String = "",
+    val chatType: String = ChatType.DIRECT.name,
+    val messageId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val type: String = MessageType.TEXT.name,
+    val text: String = "",
+    val mediaData: String = "",
+    val fileName: String = "",
+    val audioDurationMs: Long = 0L,
+    val messageCreatedAt: Timestamp? = null,
+    @ServerTimestamp val savedAt: Timestamp? = null
+)
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>

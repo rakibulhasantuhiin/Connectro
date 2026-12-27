@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.DeleteForever
@@ -113,6 +114,8 @@ fun SettingsScreen(
     onOpenVerification: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenCallHistory: () -> Unit,
+    savedMessagesCount: Int = 0,
+    onOpenSavedMessages: () -> Unit = {},
     onOpenAdminPanel: () -> Unit,
     onSignOut: () -> Unit,
     onDeleteAccount: (onError: (String) -> Unit) -> Unit
@@ -210,6 +213,18 @@ fun SettingsScreen(
                 iconTint = MaterialTheme.colorScheme.primary,
                 onClick = onOpenCallHistory,
                 modifier = Modifier.testTag("settings_call_history_tile")
+            )
+            SettingsTile(
+                icon = Icons.Filled.Bookmark,
+                title = "Saved Messages",
+                subtitle = when (savedMessagesCount) {
+                    0 -> "Bookmark important messages from any chat"
+                    1 -> "1 bookmarked message"
+                    else -> "$savedMessagesCount bookmarked messages"
+                },
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = onOpenSavedMessages,
+                modifier = Modifier.testTag("settings_saved_messages_tile")
             )
 
             Box(

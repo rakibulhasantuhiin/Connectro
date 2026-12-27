@@ -1375,6 +1375,361 @@ test("Message Messenger reactions and call iceRestartNonce signaling rules", asy
   );
 });
 
+test("Feed posts: create, filtered list, single reaction per user, single comment per user, share counter, and auth bounds", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const postId = "post_test_001";
+  const created = pastDate(5000);
+
+  await assertFails(unauthDb.collection("posts").where("visibility", "==", "PUBLIC").get());
+  await assertFails(
+    unauthDb.collection("posts").doc(postId).set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice",
+      authorVerified: false,
+      text: "Hello",
+      visibility: "PUBLIC",
+      reactionsCount: 0,
+      reactionCounts: {},
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Empty post rejected
+  await assertFails(
+    aliceDb.collection("posts").doc("post_empty").set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice",
+      authorVerified: false,
+      text: "",
+      visibility: "PUBLIC",
+      reactionsCount: 0,
+      reactionCounts: {},
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Valid create matching Kotlin FeedRepository payload
+  await assertSucceeds(
+    aliceDb.collection("posts").doc(postId).set({
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      authorUsername: "alice",
+      authorVerified: true,
+      text: "Hello Connectro Pulse!",
+      moodTag: "✨ Vibe",
+      feeling: "😊 Happy",
+      location: "Dhaka",
+      cardTheme: "OCEAN",
+      visibility: "PUBLIC",
+      reactionsCount: 0,
+      reactionCounts: {},
+      commentsCount: 0,
+      sharesCount: 0,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("posts").where("visibility", "==", "PUBLIC").get());
+  await assertFails(bobDb.collection("posts").get());
+
+  // Cannot spoof another user's reaction doc ID
+  await assertFails(
+    bobDb.collection("posts").doc(postId).collection("reactions").doc(ALICE_UID).set({
+      postId,
+      userId: ALICE_UID,
+      userName: "Alice",
+      userUsername: "alice",
+      type: "LOVE",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Single reaction per user (doc ID == BOB_UID)
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).collection("reactions").doc(BOB_UID).set({
+      postId,
+      userId: BOB_UID,
+      userName: "Bob",
+      userUsername: "bob",
+      type: "LOVE",
+      createdAt: pastDate(4000),
+      updatedAt: pastDate(4000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).update({
+      reactionsCount: 1,
+      reactionCounts: { LOVE: 1 },
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Counter jump rejected
+  await assertFails(
+    bobDb.collection("posts").doc(postId).update({
+      reactionsCount: 5,
+      reactionCounts: { LOVE: 5 },
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Switch reaction LOVE -> CARE (count stays 1)
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).collection("reactions").doc(BOB_UID).update({
+      userName: "Bob",
+      userUsername: "bob",
+      type: "CARE",
+      updatedAt: pastDate(3000),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).update({
+      reactionsCount: 1,
+      reactionCounts: { CARE: 1 },
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Invalid reaction type rejected
+  await assertFails(
+    bobDb.collection("posts").doc(postId).collection("reactions").doc(BOB_UID).update({
+      userName: "Bob",
+      userUsername: "bob",
+      type: "PARTY",
+      updatedAt: pastDate(2900),
+    })
+  );
+
+  // Single comment per user (doc ID == BOB_UID)
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).collection("comments").doc(BOB_UID).set({
+      postId,
+      userId: BOB_UID,
+      userName: "Bob",
+      userUsername: "bob",
+      userVerified: false,
+      text: "Nice post!",
+      edited: false,
+      createdAt: pastDate(2500),
+      updatedAt: pastDate(2500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).update({
+      commentsCount: 1,
+      updatedAt: pastDate(2500),
+    })
+  );
+
+  // Edit own comment allowed
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).collection("comments").doc(BOB_UID).update({
+      text: "Super nice post!",
+      edited: true,
+      updatedAt: pastDate(2000),
+    })
+  );
+
+  // Second comment with random doc ID rejected
+  await assertFails(
+    bobDb.collection("posts").doc(postId).collection("comments").doc("second_comment_id").set({
+      postId,
+      userId: BOB_UID,
+      userName: "Bob",
+      userUsername: "bob",
+      userVerified: false,
+      text: "Duplicate!",
+      edited: false,
+      createdAt: pastDate(1500),
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  // Share increments by +1 only
+  await assertSucceeds(
+    bobDb.collection("posts").doc(postId).update({
+      sharesCount: 1,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("posts").doc(postId).update({
+      sharesCount: 10,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  // POST_REACTION notification allowed
+  await assertSucceeds(
+    bobDb.collection("notifications").doc("ntf_post_react_1").set({
+      userId: ALICE_UID,
+      actorUid: BOB_UID,
+      actorName: "Bob",
+      type: "POST_REACTION",
+      title: "Bob reacted 🥰",
+      body: "Reacted Care to your post",
+      targetId: postId,
+      read: false,
+      createdAt: pastDate(800),
+    })
+  );
+
+  // Cross-user edit/delete rejected
+  await assertFails(
+    bobDb.collection("posts").doc(postId).update({
+      text: "Hacked",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(bobDb.collection("posts").doc(postId).delete());
+
+  // Delete comment & own post allowed
+  await assertSucceeds(bobDb.collection("posts").doc(postId).collection("comments").doc(BOB_UID).delete());
+  await assertSucceeds(aliceDb.collection("posts").doc(postId).delete());
+});
+
+test("Saved messages: owner-only create, list, duplicate/update denial, cross-user isolation, and delete", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  const chatId = "direct_alice_bob";
+  const messageId = "999999_msg1";
+  const bookmarkId = `${chatId}_${messageId}`;
+  const savedAt = pastDate(2000);
+  const msgCreatedAt = pastDate(10000);
+
+  const validPayload = {
+    userId: ALICE_UID,
+    chatId,
+    chatTitle: "Bob",
+    chatType: "DIRECT",
+    messageId,
+    senderId: BOB_UID,
+    senderName: "Bob",
+    type: "TEXT",
+    text: "Don't forget the meeting at 5 PM",
+    messageCreatedAt: msgCreatedAt,
+    savedAt,
+  };
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("savedMessages").get());
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).set(validPayload)
+  );
+
+  // Cross-user write denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).set({
+      ...validPayload,
+      userId: BOB_UID,
+    })
+  );
+
+  // Mismatched bookmarkId denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc("wrong_id").set(validPayload)
+  );
+
+  // Invalid chatType denied
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).set({
+      ...validPayload,
+      chatType: "SECRET",
+    })
+  );
+
+  // Valid create & list by owner
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).set(validPayload)
+  );
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").get());
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).get()
+  );
+
+  // Cross-user read & delete denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("savedMessages").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).delete()
+  );
+
+  // Update disallowed (immutable bookmark snapshot)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).update({
+      text: "Tampered",
+    })
+  );
+
+  // Valid optional fields (media/file/audio) accepted
+  const voiceMsgId = "999999_voice1";
+  const voiceBookmarkId = `${chatId}_${voiceMsgId}`;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(voiceBookmarkId).set({
+      userId: ALICE_UID,
+      chatId,
+      chatTitle: "Project Team",
+      chatType: "GROUP",
+      messageId: voiceMsgId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      type: "VOICE",
+      text: "Voice message",
+      audioDurationMs: 14500,
+      savedAt: pastDate(1500),
+    })
+  );
+
+  // Valid feed POST bookmark (bookmarking another user's public post)
+  const postId = "post_abc123";
+  const postBookmarkId = `feed_${postId}`;
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(postBookmarkId).set({
+      userId: ALICE_UID,
+      chatId: "feed",
+      chatTitle: "Home Feed",
+      chatType: "FEED",
+      messageId: postId,
+      senderId: BOB_UID,
+      senderName: "Bob",
+      type: "POST",
+      text: "Check out this sunset photo!",
+      messageCreatedAt: pastDate(5000),
+      savedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(postBookmarkId).get()
+  );
+
+  // Owner delete succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(bookmarkId).delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(voiceBookmarkId).delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("savedMessages").doc(postBookmarkId).delete()
+  );
+});
+
 
 
 

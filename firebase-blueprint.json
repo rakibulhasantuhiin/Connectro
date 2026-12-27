@@ -416,6 +416,88 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["storyId", "storyOwnerId", "reactorUid", "reactorName", "reactorUsername", "reactionType", "createdAt", "updatedAt"]
+    },
+    "FeedPost": {
+      "title": "FeedPost",
+      "description": "Public social feed post with single-count reaction, comment, and share counters",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorAvatar": { "type": "string" },
+        "authorVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "moodTag": { "type": "string" },
+        "feeling": { "type": "string" },
+        "location": { "type": "string" },
+        "cardTheme": { "type": "string" },
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "reactionsCount": { "type": "integer" },
+        "reactionCounts": { "type": "object" },
+        "commentsCount": { "type": "integer" },
+        "sharesCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "authorUsername", "authorVerified", "text", "visibility", "reactionsCount", "reactionCounts", "commentsCount", "sharesCount", "createdAt", "updatedAt"]
+    },
+    "PostReaction": {
+      "title": "PostReaction",
+      "description": "Deterministic single reaction per user per post (doc ID = userId)",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userUsername": { "type": "string" },
+        "userAvatar": { "type": "string" },
+        "type": { "type": "string", "enum": ["LIKE", "LOVE", "CARE", "HAHA", "WOW", "SAD", "ANGRY"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "userName", "userUsername", "type", "createdAt", "updatedAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "Deterministic single comment per user per post (doc ID = userId)",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "userUsername": { "type": "string" },
+        "userAvatar": { "type": "string" },
+        "userVerified": { "type": "boolean" },
+        "text": { "type": "string" },
+        "edited": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "userName", "userUsername", "userVerified", "text", "edited", "createdAt", "updatedAt"]
+    },
+    "SavedMessage": {
+      "title": "SavedMessage",
+      "description": "Bookmarked chat message stored privately under the user's Saved Messages collection (doc ID = chatId_messageId)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "chatId": { "type": "string" },
+        "chatTitle": { "type": "string" },
+        "chatType": { "type": "string", "enum": ["DIRECT", "GROUP", "FEED"] },
+        "messageId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "type": { "type": "string", "enum": ["TEXT", "VOICE", "IMAGE", "VIDEO", "FILE", "CALL", "POST"] },
+        "text": { "type": "string" },
+        "mediaData": { "type": "string" },
+        "fileName": { "type": "string" },
+        "audioDurationMs": { "type": "integer" },
+        "messageCreatedAt": { "type": "string", "format": "date-time" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "chatId", "chatTitle", "chatType", "messageId", "senderId", "senderName", "type", "text", "savedAt"]
     }
   },
   "firestore": {
@@ -510,6 +592,22 @@
     "/calls/{callId}/candidates/{candidateId}": {
       "schema": { "$ref": "#/entities/IceCandidateDoc" },
       "description": "ICE candidates for active WebRTC voice call negotiation"
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/FeedPost" },
+      "description": "Public Connectro Pulse feed posts"
+    },
+    "/posts/{postId}/reactions/{userId}": {
+      "schema": { "$ref": "#/entities/PostReaction" },
+      "description": "Single reaction per user per post (doc ID = userId)"
+    },
+    "/posts/{postId}/comments/{userId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Single comment per user per post (doc ID = userId)"
+    },
+    "/users/{userId}/savedMessages/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/SavedMessage" },
+      "description": "Private bookmarked chat messages per user"
     }
   }
 }
