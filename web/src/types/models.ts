@@ -616,3 +616,184 @@ export function isIncomingRequestFor(chat: Chat | null | undefined, uid: string)
 export function isOutgoingRequestFrom(chat: Chat | null | undefined, uid: string): boolean {
   return isPendingDirectRequest(chat) && chat?.createdBy === uid;
 }
+
+// ---------- News Feed & Universal Saved Types (exact parity with Android) ----------
+
+export type PostReactionType = 'LIKE' | 'LOVE' | 'CARE' | 'HAHA' | 'WOW' | 'SAD' | 'ANGRY';
+
+export interface PostReactionMeta {
+  type: PostReactionType;
+  emoji: string;
+  label: string;
+  color: string;
+}
+
+export const POST_REACTIONS: ReadonlyArray<PostReactionMeta> = [
+  { type: 'LIKE', emoji: '👍', label: 'Like', color: '#1E6FFF' },
+  { type: 'LOVE', emoji: '❤️', label: 'Love', color: '#F43F5E' },
+  { type: 'CARE', emoji: '🥰', label: 'Care', color: '#F59E0B' },
+  { type: 'HAHA', emoji: '😂', label: 'Haha', color: '#EAB308' },
+  { type: 'WOW', emoji: '😮', label: 'Wow', color: '#F97316' },
+  { type: 'SAD', emoji: '😢', label: 'Sad', color: '#38BDF8' },
+  { type: 'ANGRY', emoji: '😡', label: 'Angry', color: '#EF4444' }
+];
+
+export function getPostReactionMeta(type?: string | null): PostReactionMeta | null {
+  if (!type) return null;
+  return POST_REACTIONS.find((r) => r.type === type) || null;
+}
+
+export const POST_MOOD_TAGS: ReadonlyArray<string> = [
+  '✨ Vibe',
+  '📸 Shot',
+  '💭 Thought',
+  '🎵 Mood',
+  '🔥 Hot Take',
+  '🎉 Update'
+];
+
+export const POST_FEELING_OPTIONS: ReadonlyArray<string> = [
+  '😊 Happy',
+  '😍 Loved',
+  '🥰 Blessed',
+  '🔥 Motivated',
+  '😎 Chill',
+  '🎉 Celebrating',
+  '😂 Laughing',
+  '🤔 Thinking',
+  '☕ Coffee Time',
+  '✈️ Traveling',
+  '🎵 Vibing',
+  '💪 Focused'
+];
+
+export const POST_LOCATION_SUGGESTIONS: ReadonlyArray<string> = [
+  'Dhaka',
+  'Chattogram',
+  'Sylhet',
+  'Rajshahi',
+  'Khulna',
+  'Home',
+  'Cafe',
+  'Office',
+  'Campus'
+];
+
+export const POST_CARD_THEMES: ReadonlyArray<{ id: string; label: string; gradient: string }> = [
+  { id: 'OCEAN', label: 'Ocean', gradient: 'linear-gradient(135deg, #0284C7 0%, #1D4ED8 50%, #0F172A 100%)' },
+  { id: 'SUNSET', label: 'Sunset', gradient: 'linear-gradient(135deg, #F97316 0%, #EC4899 55%, #7C3AED 100%)' },
+  { id: 'AURORA', label: 'Aurora', gradient: 'linear-gradient(135deg, #4F46E5 0%, #06B6D4 55%, #10B981 100%)' },
+  { id: 'MIDNIGHT', label: 'Midnight', gradient: 'linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #334155 100%)' },
+  { id: 'BERRY', label: 'Berry', gradient: 'linear-gradient(135deg, #9333EA 0%, #E11D48 100%)' },
+  { id: 'EMERALD', label: 'Emerald', gradient: 'linear-gradient(135deg, #059669 0%, #0D9488 50%, #0284C7 100%)' }
+];
+
+export function getPostCardGradient(theme?: string | null): string | null {
+  if (!theme) return null;
+  const key = theme.trim().toUpperCase();
+  return POST_CARD_THEMES.find((t) => t.id === key)?.gradient || null;
+}
+
+export interface FeedPost {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar?: string;
+  authorVerified: boolean;
+  text: string;
+  mediaData?: string;
+  moodTag?: string;
+  feeling?: string;
+  location?: string;
+  cardTheme?: string;
+  visibility: 'PUBLIC';
+  reactionsCount: number;
+  reactionCounts: Partial<Record<PostReactionType, number>>;
+  commentsCount: number;
+  sharesCount: number;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface PostReaction {
+  id: string;
+  postId: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  userAvatar?: string;
+  type: PostReactionType;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface PostComment {
+  id: string;
+  postId: string;
+  userId: string;
+  userName: string;
+  userUsername: string;
+  userAvatar?: string;
+  userVerified: boolean;
+  text: string;
+  edited: boolean;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface SavedMessage {
+  id: string;
+  userId: string;
+  chatId: string;
+  chatTitle: string;
+  chatType: 'DIRECT' | 'GROUP' | 'FEED';
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  type: 'TEXT' | 'VOICE' | 'IMAGE' | 'VIDEO' | 'FILE' | 'CALL' | 'POST';
+  text: string;
+  mediaData?: string;
+  fileName?: string;
+  audioDurationMs?: number;
+  messageCreatedAt?: Timestamp | null;
+  savedAt?: Timestamp | null;
+}
+
+export function topReactionTypes(
+  counts?: Partial<Record<PostReactionType, number>>,
+  max = 3
+): PostReactionMeta[] {
+  if (!counts) return [];
+  return Object.entries(counts)
+    .filter(([, count]) => typeof count === 'number' && count > 0)
+    .sort((a, b) => (b[1] || 0) - (a[1] || 0))
+    .map(([key]) => getPostReactionMeta(key))
+    .filter((m): m is PostReactionMeta => m !== null)
+    .slice(0, max);
+}
+
+export function resolvedReactionsTotal(post: FeedPost): number {
+  const fromMap = Object.values(post.reactionCounts || {}).reduce<number>(
+    (acc, n) => acc + (typeof n === 'number' && n > 0 ? n : 0),
+    0
+  );
+  return Math.max(0, post.reactionsCount || 0, fromMap);
+}
+
+export function formatFeedTimestamp(ts?: Timestamp | null): string {
+  const ms = tsToMillis(ts);
+  if (!ms) return 'Just now';
+  const diff = Math.max(0, Date.now() - ms);
+  const min = Math.floor(diff / 60_000);
+  const hr = Math.floor(min / 60);
+  const day = Math.floor(hr / 24);
+  if (min < 1) return 'Just now';
+  if (min < 60) return `${min}m`;
+  if (hr < 24) return `${hr}h`;
+  if (day < 7) return `${day}d`;
+  return new Date(ms).toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+export type ComposerInitialTab = 'NONE' | 'PHOTO' | 'FEELING' | 'LOCATION' | 'THEME';
+

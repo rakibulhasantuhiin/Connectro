@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   CloudOff,
+  Home,
   MessageSquare,
   Phone,
   Pin,
@@ -37,6 +38,16 @@ import {
   setChatPinned,
   updatePresence
 } from './services/connectroService';
+import {
+  deleteFeedPost,
+  getMyPostReaction,
+  incrementPostShareCount,
+  observePublicPosts,
+  observeSavedMessages,
+  postBookmarkIdFor,
+  toggleOrSetPostReaction,
+  togglePostBookmark
+} from './services/feedService';
 import { playReceiveChime, warmupSoundEffects } from './services/soundEffects';
 import {
   loadCachedChatMembers,
@@ -54,6 +65,10 @@ import { WebCallController, type WebCallState } from './services/webCallManager'
 import {
   type Chat,
   type ChatMember,
+  type ComposerInitialTab,
+  type FeedPost,
+  type PostReactionType,
+  type SavedMessage,
   type Story,
   type ThemeMode,
   type UserProfile,
@@ -74,6 +89,9 @@ import { CallOverlay } from './components/CallOverlay';
 import { VideoCallComponent } from './components/VideoCallComponent';
 import { ChatDetailPane } from './components/ChatDetailPane';
 import { AvatarView, LoadingSpinner, NameWithBadge } from './components/CommonUi';
+import { CreatePostModal, PostDetailModal } from './components/FeedComponents';
+import { FeedPane } from './components/FeedPane';
+import { SavedItemsModal } from './components/SavedItemsModal';
 import { PeoplePane, SettingsAndProfilePane, AdminPane } from './components/SocialAndSettingsPanes';
 import {
   CreateStoryStudioModal,
@@ -107,7 +125,10 @@ export function App() {
   );
   const [isOnlineNet, setIsOnlineNet] = useState<boolean>(() => navigator.onLine);
 
-  const [mainTab, setMainTab] = useState<'CHATS' | 'PEOPLE' | 'SETTINGS'>('CHATS');
+  const [mainTab, setMainTab] = useState<'FEED' | 'CHATS' | 'PEOPLE' | 'SETTINGS'>(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('chat') ? 'CHATS' : 'FEED';
+  });
   const [showAdmin, setShowAdmin] = useState(false);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -128,6 +149,22 @@ export function App() {
   const [viewingStoryOwnerUid, setViewingStoryOwnerUid] = useState<string | null>(null);
   const [showNewGroup, setShowNewGroup] = useState(false);
   const [callHistory, setCallHistory] = useState<VoiceCall[]>([]);
+
+  // News Feed & Saved Items
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
+  const [feedLoading, setFeedLoading] = useState(true);
+  const [myReactions, setMyReactions] = useState<Record<string, PostReactionType>>({});
+  const [savedItems, setSavedItems] = useState<SavedMessage[]>([]);
+  const [showSavedModal, setShowSavedModal] = useState(false);
+  const [createPostTab, setCreatePostTab] = useState<ComposerInitialTab | null>(null);
+  const [draftRevision, setDraftRevision] = useState(0);
+  const [postDetailState, setPostDetailState] = useState<{
+    postId: string;
+    focusComment: boolean;
+  } | null>(null);
+  const [feedToast, setFeedToast] = useState<string | null>(null);
+  const fetchedReactionPostIdsRef = useRef<Set<string>>(new Set());
+  const feedToastTimerRef = useRef<number | null>(null);
 
   // Toast alert for incoming message in another chat (shows sender avatar!)
   const [toastMsg, setToastMsg] = useState<{
@@ -269,6 +306,14 @@ export function App() {
         setCallHistory([]);
         setChatMembers({});
         setUsersCache({});
+        setFeedPosts([]);
+        setFeedLoading(true);
+        setMyReactions({});
+        setSavedItems([]);
+        setShowSavedModal(false);
+        setCreatePostTab(null);
+        setPostDetailState(null);
+        fetchedReactionPostIdsRef.current.clear();
         setProfileError(null);
         setProfileLoading(false);
         setIsAdmin(false);
@@ -412,6 +457,26 @@ export function App() {
     });
     const unsubPubStories = observePublicStories(setPublicStories);
     const unsubOwnStories = observeOwnStories(uid, setOwnStories);
+    const unsubFeed = observePublicPosts(
+      (posts) => {
+        setFeedPosts(posts);
+        setFeedLoading(false);
+        posts.slice(0, 30).forEach((p) => {
+          if (fetchedReactionPostIdsRef.current.has(p.id)) return;
+          fetchedReactionPostIdsRef.current.add(p.id);
+          getMyPostReaction(p.id, uid)
+            .then((rx) => {
+              if (!rx) return;
+              setMyReactions((prev) => (prev[p.id] === rx ? prev : { ...prev, [p.id]: rx }));
+            })
+            .catch(() => {
+              fetchedReactionPostIdsRef.current.delete(p.id);
+            });
+        });
+      },
+      () => setFeedLoading(false)
+    );
+    const unsubSaved = observeSavedMessages(uid, setSavedItems);
     const unsubCallHistory = observeCallHistory(uid, async (calls) => {
       setCallHistory(calls);
       const callPeerIds = calls.flatMap((c) => c.memberUids).filter((id) => id && id !== uid);
@@ -439,6 +504,8 @@ export function App() {
       unsubMembers();
       unsubPubStories();
       unsubOwnStories();
+      unsubFeed();
+      unsubSaved();
       unsubCallHistory();
     };
   }, [userProfile?.uid, userProfile?.profileCompleted, userProfile?.banned]);
@@ -585,6 +652,111 @@ export function App() {
     [chatMembers]
   );
 
+  const savedIds = useMemo(
+    () => new Set(savedItems.map((s) => s.id)),
+    [savedItems]
+  );
+
+  const showFeedToast = (msg: string) => {
+    setFeedToast(msg);
+    if (feedToastTimerRef.current) window.clearTimeout(feedToastTimerRef.current);
+    feedToastTimerRef.current = window.setTimeout(() => setFeedToast(null), 2600);
+  };
+
+  const handleReactPost = async (
+    post: FeedPost,
+    type: PostReactionType,
+    forceSet: boolean
+  ) => {
+    if (!userProfile) return;
+    const prevReaction = myReactions[post.id] || null;
+    const nextReaction: PostReactionType | null =
+      prevReaction === type && !forceSet ? null : type;
+
+    // Optimistic update for snappy zero-lag reaction feedback
+    setMyReactions((prev) => {
+      const copy = { ...prev };
+      if (nextReaction) copy[post.id] = nextReaction;
+      else delete copy[post.id];
+      return copy;
+    });
+    setFeedPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== post.id) return p;
+        const counts = { ...(p.reactionCounts || {}) };
+        if (prevReaction) {
+          counts[prevReaction] = Math.max(0, (counts[prevReaction] || 0) - 1);
+          if (counts[prevReaction] === 0) delete counts[prevReaction];
+        }
+        if (nextReaction) {
+          counts[nextReaction] = (counts[nextReaction] || 0) + 1;
+        }
+        const total = Object.values(counts).reduce((a, b) => a + b, 0);
+        return { ...p, reactionCounts: counts, reactionsCount: total };
+      })
+    );
+
+    try {
+      const applied = await toggleOrSetPostReaction(post, userProfile, type, forceSet);
+      setMyReactions((prev) => {
+        const copy = { ...prev };
+        if (applied) copy[post.id] = applied;
+        else delete copy[post.id];
+        return copy;
+      });
+    } catch {
+      // Roll back reaction state on failure
+      setMyReactions((prev) => {
+        const copy = { ...prev };
+        if (prevReaction) copy[post.id] = prevReaction;
+        else delete copy[post.id];
+        return copy;
+      });
+      showFeedToast('Could not update reaction');
+    }
+  };
+
+  const handleSharePost = async (post: FeedPost) => {
+    const shareText = `${post.authorName}: ${post.text || 'Shared a post on Connectro'}`;
+    try {
+      await incrementPostShareCount(post.id);
+    } catch {}
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `${post.authorName} on Connectro`, text: shareText });
+        return;
+      } catch {
+        // User cancelled or share failed; fall through only if clipboard wanted
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareText);
+      showFeedToast('Post link text copied');
+    } catch {
+      showFeedToast('Shared!');
+    }
+  };
+
+  const handleToggleSavePost = async (post: FeedPost) => {
+    if (!userProfile) return;
+    try {
+      const nowSaved = await togglePostBookmark(post);
+      showFeedToast(nowSaved ? 'Saved to your profile' : 'Removed from Saved');
+    } catch {
+      showFeedToast('Could not update Saved items');
+    }
+  };
+
+  const handleDeletePost = async (post: FeedPost) => {
+    try {
+      await deleteFeedPost(post.id);
+      setPostDetailState((cur) => (cur?.postId === post.id ? null : cur));
+      showFeedToast('Post deleted');
+    } catch {
+      showFeedToast('Could not delete post');
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--bg-app)]">
@@ -695,6 +867,19 @@ export function App() {
           <nav className="flex flex-col gap-3">
             <button
               type="button"
+              onClick={() => setMainTab('FEED')}
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer ${
+                mainTab === 'FEED'
+                  ? 'bg-[#1E6FFF] text-white shadow-lg shadow-blue-600/25'
+                  : 'liquid-glass-icon text-[var(--text-secondary)]'
+              }`}
+              title="Home Feed"
+            >
+              <Home size={22} />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMainTab('CHATS')}
               className={`relative w-12 h-12 rounded-2xl flex items-center justify-center cursor-pointer ${
                 mainTab === 'CHATS'
@@ -750,7 +935,33 @@ export function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 flex min-w-0 min-h-0 relative">
-        {mainTab === 'CHATS' ? (
+        {mainTab === 'FEED' ? (
+          <div key="tab-feed" className="flex-1 h-full min-w-0 animate-liquid-fade">
+            <FeedPane
+              currentUser={userProfile}
+              isAdmin={isAdmin}
+              posts={feedPosts}
+              loading={feedLoading}
+              stories={allStories}
+              myReactions={myReactions}
+              savedIds={savedIds}
+              draftRevision={draftRevision}
+              onCreateStory={() => setShowCreateStory(true)}
+              onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
+              onOpenSearch={() => setMainTab('PEOPLE')}
+              onOpenSettings={() => setMainTab('SETTINGS')}
+              onOpenCreatePost={(tab) => setCreatePostTab(tab)}
+              onOpenPostDetail={(postId, focusComment) =>
+                setPostDetailState({ postId, focusComment })
+              }
+              onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
+              onReact={handleReactPost}
+              onShare={handleSharePost}
+              onToggleSave={handleToggleSavePost}
+              onDeletePost={handleDeletePost}
+            />
+          </div>
+        ) : mainTab === 'CHATS' ? (
           <>
             {/* Chats Sidebar (Full width on mobile when no chat selected, left 360px column on desktop) */}
             <section
@@ -1076,6 +1287,7 @@ export function App() {
               onToggleLowData={setLowDataMode}
               callHistory={callHistory}
               usersCache={usersCache}
+              savedCount={savedItems.length}
               onStartCall={(target, cId, isVideo = false) =>
                 callControllerRef.current?.startOutgoingCall(userProfile, target, cId, isVideo)
               }
@@ -1083,6 +1295,8 @@ export function App() {
                 setSelectedChatId(cid);
                 setMainTab('CHATS');
               }}
+              onOpenSaved={() => setShowSavedModal(true)}
+              onOpenMyProfile={() => setViewingProfileUid(userProfile.uid)}
               onOpenAdmin={() => setShowAdmin(true)}
             />
           </div>
@@ -1092,18 +1306,28 @@ export function App() {
       {/* Mobile Bottom Navigation (Messenger Floating Liquid Glass Dock) */}
       {!(mainTab === 'CHATS' && selectedChatId) && (
         <div className="md:hidden fixed bottom-3 inset-x-4 z-30">
-          <nav className="h-16 rounded-3xl liquid-glass-strong px-3 flex items-center justify-around">
+          <nav className="h-16 rounded-3xl liquid-glass-strong px-2 flex items-center justify-around">
+            <button
+              type="button"
+              onClick={() => setMainTab('FEED')}
+              className={`px-3.5 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+                mainTab === 'FEED' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
+              }`}
+            >
+              <Home size={20} />
+              <span>Home</span>
+            </button>
             <button
               type="button"
               onClick={() => setMainTab('CHATS')}
-              className={`relative px-4 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+              className={`relative px-3.5 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
                 mainTab === 'CHATS' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
               }`}
             >
               <MessageSquare size={20} />
               <span>Chats</span>
               {totalUnread > 0 && (
-                <span className="absolute -top-0.5 right-1 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                <span className="absolute -top-0.5 right-0.5 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
                   {totalUnread}
                 </span>
               )}
@@ -1111,7 +1335,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setMainTab('PEOPLE')}
-              className={`px-4 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+              className={`px-3.5 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
                 mainTab === 'PEOPLE' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
               }`}
             >
@@ -1121,7 +1345,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setMainTab('SETTINGS')}
-              className={`px-4 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
+              className={`px-3.5 py-1.5 rounded-2xl flex flex-col items-center gap-0.5 text-xs font-semibold cursor-pointer transition ${
                 mainTab === 'SETTINGS' ? 'bg-[#1E6FFF]/14 text-[#1E6FFF]' : 'text-[var(--text-secondary)]'
               }`}
             >
@@ -1166,6 +1390,10 @@ export function App() {
         <UserProfileModal
           targetUid={viewingProfileUid}
           currentUser={userProfile}
+          isAdmin={isAdmin}
+          allStories={allStories}
+          myReactions={myReactions}
+          savedIds={savedIds}
           onClose={() => setViewingProfileUid(null)}
           onOpenChat={(cid) => {
             setSelectedChatId(cid);
@@ -1174,7 +1402,84 @@ export function App() {
           onStartCall={(target, isVideo = false) =>
             callControllerRef.current?.startOutgoingCall(userProfile, target, '', isVideo)
           }
+          onOpenStoryGroup={(uid) => setViewingStoryOwnerUid(uid)}
+          onOpenPostDetail={(postId, focusComment) =>
+            setPostDetailState({ postId, focusComment })
+          }
+          onOpenSaved={() => setShowSavedModal(true)}
+          onReact={handleReactPost}
+          onShare={handleSharePost}
+          onToggleSave={handleToggleSavePost}
+          onDeletePost={handleDeletePost}
         />
+      )}
+
+      {/* Create Post Studio Modal */}
+      {createPostTab !== null && (
+        <CreatePostModal
+          currentUser={userProfile}
+          initialTab={createPostTab}
+          onClose={(savedDraft) => {
+            setCreatePostTab(null);
+            setDraftRevision((n) => n + 1);
+            if (savedDraft) showFeedToast('Draft saved');
+          }}
+          onPublished={() => {
+            setCreatePostTab(null);
+            setDraftRevision((n) => n + 1);
+            showFeedToast('Post published!');
+          }}
+        />
+      )}
+
+      {/* Full Post Detail & Comments Modal */}
+      {postDetailState && (() => {
+        const detailPost = feedPosts.find((p) => p.id === postDetailState.postId);
+        const authorHasStory = detailPost
+          ? allStories.some((s) => s.userId === detailPost.authorUid)
+          : false;
+        return (
+          <PostDetailModal
+            postId={postDetailState.postId}
+            currentUser={userProfile}
+            isAdmin={isAdmin}
+            myReaction={myReactions[postDetailState.postId] || null}
+            isSaved={savedIds.has(postBookmarkIdFor(postDetailState.postId))}
+            hasActiveStory={authorHasStory}
+            focusCommentOnOpen={postDetailState.focusComment}
+            onBack={() => setPostDetailState(null)}
+            onReact={handleReactPost}
+            onShare={handleSharePost}
+            onToggleSave={handleToggleSavePost}
+            onDeletePost={handleDeletePost}
+            onOpenUserProfile={(uid) => setViewingProfileUid(uid)}
+            onOpenAuthorStory={(uid) => setViewingStoryOwnerUid(uid)}
+          />
+        );
+      })()}
+
+      {/* Universal Saved Items Modal */}
+      {showSavedModal && (
+        <SavedItemsModal
+          items={savedItems}
+          onClose={() => setShowSavedModal(false)}
+          onOpenChat={(cid) => {
+            setShowSavedModal(false);
+            setSelectedChatId(cid);
+            setMainTab('CHATS');
+          }}
+          onOpenPost={(postId) => {
+            setShowSavedModal(false);
+            setPostDetailState({ postId, focusComment: false });
+          }}
+        />
+      )}
+
+      {/* Subtle Feed Toast Pill */}
+      {feedToast && (
+        <div className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-[#0F172A]/92 text-white text-xs font-semibold shadow-xl border border-white/15 backdrop-blur-md pointer-events-none animate-liquid-pop">
+          {feedToast}
+        </div>
       )}
 
       {/* Story Studio & Viewer */}

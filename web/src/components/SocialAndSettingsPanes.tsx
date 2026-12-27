@@ -3,10 +3,12 @@ import { signOut } from 'firebase/auth';
 import {
   BadgeCheck,
   Bell,
+  Bookmark,
   Cake,
   Contact,
   Edit3,
   Globe,
+  Grid,
   History,
   Lock,
   LogOut,
@@ -791,8 +793,11 @@ export const SettingsAndProfilePane: React.FC<{
   onToggleLowData: (v: boolean) => void;
   callHistory?: VoiceCall[];
   usersCache?: Record<string, UserProfile>;
+  savedCount?: number;
   onStartCall?: (target: UserProfile, chatId: string, isVideo: boolean) => void;
   onOpenChat?: (chatId: string) => void;
+  onOpenSaved?: () => void;
+  onOpenMyProfile?: () => void;
   onOpenAdmin: () => void;
 }> = ({
   currentUser,
@@ -803,8 +808,11 @@ export const SettingsAndProfilePane: React.FC<{
   onToggleLowData,
   callHistory = [],
   usersCache = {},
+  savedCount = 0,
   onStartCall,
   onOpenChat,
+  onOpenSaved,
+  onOpenMyProfile,
   onOpenAdmin
 }) => {
   const [editingProfile, setEditingProfile] = useState(false);
@@ -870,14 +878,38 @@ export const SettingsAndProfilePane: React.FC<{
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => setEditingProfile(true)}
-            className="px-4 py-2.5 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <Edit3 size={14} />
-            <span>Edit Profile</span>
-          </button>
+          <div className="flex flex-wrap sm:flex-col items-center justify-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setEditingProfile(true)}
+              className="px-4 py-2.5 rounded-xl bg-[#1E6FFF] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Edit3 size={14} />
+              <span>Edit Profile</span>
+            </button>
+            <div className="flex items-center gap-2">
+              {onOpenSaved && (
+                <button
+                  type="button"
+                  onClick={onOpenSaved}
+                  className="px-3.5 py-2 rounded-xl bg-[#1E6FFF]/12 hover:bg-[#1E6FFF]/20 text-[#1E6FFF] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Bookmark size={14} />
+                  <span>Saved{savedCount > 0 ? ` (${savedCount})` : ''}</span>
+                </button>
+              )}
+              {onOpenMyProfile && (
+                <button
+                  type="button"
+                  onClick={onOpenMyProfile}
+                  className="px-3.5 py-2 rounded-xl liquid-glass-icon text-[var(--text-primary)] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Grid size={14} />
+                  <span>My Posts</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {isAdmin && (
