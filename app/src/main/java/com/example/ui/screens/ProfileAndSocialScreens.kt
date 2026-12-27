@@ -1045,8 +1045,8 @@ fun UserProfileScreen(
                             items = authorPosts,
                             key = { it.id }
                         ) { post ->
-                            LaunchedEffect(post.id) {
-                                feedViewModel?.ensureMyReactionLoaded(post.id)
+                            LaunchedEffect(post.id, post.reactionsCount) {
+                                feedViewModel?.ensureMyReactionLoaded(post.id, post.reactionsCount)
                             }
                             FeedPostCard(
                                 post = post,

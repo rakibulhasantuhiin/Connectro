@@ -202,7 +202,7 @@ export async function checkIsAdmin(uid: string): Promise<boolean> {
   }
 }
 
-const USER_MEMORY_TTL_MS = 10 * 60 * 1000;
+const USER_MEMORY_TTL_MS = 30 * 60 * 1000;
 const userMemoryCache = new Map<string, { user: UserProfile; fetchedAt: number }>();
 
 export function seedUsersMemoryCache(users: UserProfile[]): void {
@@ -236,7 +236,13 @@ export function observeUser(
   );
 }
 
-export async function getUser(uid: string): Promise<UserProfile | null> {
+export async function getUser(uid: string, forceRefresh = false): Promise<UserProfile | null> {
+  if (!forceRefresh) {
+    const cached = userMemoryCache.get(uid);
+    if (cached && Date.now() - cached.fetchedAt < USER_MEMORY_TTL_MS) {
+      return cached.user;
+    }
+  }
   const snap = await getDoc(doc(db, 'users', uid));
   if (!snap.exists()) return null;
   const model = docToModel<UserProfile>(snap);
@@ -402,10 +408,10 @@ export async function updatePresence(
   if (opts?.knownBanned) return;
   const now = Date.now();
 
-  if (online && !opts?.force && lastPresenceOnlineState === true && now - lastPresenceWriteMs < 60_000) {
+  if (online && !opts?.force && lastPresenceOnlineState === true && now - lastPresenceWriteMs < 300_000) {
     return;
   }
-  if (!online && !opts?.force && lastPresenceOnlineState === false && now - lastPresenceWriteMs < 15_000) {
+  if (!online && !opts?.force && lastPresenceOnlineState === false && now - lastPresenceWriteMs < 60_000) {
     return;
   }
 
@@ -439,7 +445,7 @@ export async function updatePresence(
 export async function touchPresenceIfStale(sessionId: string, knownBanned = false): Promise<void> {
   if (knownBanned || !navigator.onLine) return;
   const now = Date.now();
-  if (lastPresenceOnlineState === true && now - lastPresenceWriteMs < 90_000) return;
+  if (lastPresenceOnlineState === true && now - lastPresenceWriteMs < 300_000) return;
   await updatePresence(true, sessionId, { knownBanned, force: true });
 }
 

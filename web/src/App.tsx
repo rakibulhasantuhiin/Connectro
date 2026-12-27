@@ -42,9 +42,11 @@ import {
   deleteFeedPost,
   getMyPostReaction,
   incrementPostShareCount,
+  loadCachedMyReactions,
   observePublicPosts,
   observeSavedMessages,
   postBookmarkIdFor,
+  saveCachedMyReactions,
   toggleOrSetPostReaction,
   togglePostBookmark
 } from './services/feedService';
@@ -415,13 +417,13 @@ export function App() {
     updatePresence(true, sessionId, presenceOpts);
     const hb = window.setInterval(() => {
       if (!document.hidden) updatePresence(true, sessionId, presenceOpts);
-    }, 180_000);
+    }, 600_000);
 
     const onVis = () => {
       updatePresence(!document.hidden, sessionId, presenceOpts);
     };
     const onUnload = () => {
-      updatePresence(false, sessionId, { ...presenceOpts, force: true });
+      updatePresence(false, sessionId, presenceOpts);
     };
     document.addEventListener('visibilitychange', onVis);
     window.addEventListener('beforeunload', onUnload);
@@ -457,17 +459,28 @@ export function App() {
     });
     const unsubPubStories = observePublicStories(setPublicStories);
     const unsubOwnStories = observeOwnStories(uid, setOwnStories);
+    const initialMyReactions = loadCachedMyReactions(uid);
+    if (Object.keys(initialMyReactions).length > 0) {
+      setMyReactions((prev) => ({ ...initialMyReactions, ...prev }));
+      Object.keys(initialMyReactions).forEach((pid) => fetchedReactionPostIdsRef.current.add(pid));
+    }
     const unsubFeed = observePublicPosts(
       (posts) => {
         setFeedPosts(posts);
         setFeedLoading(false);
-        posts.slice(0, 30).forEach((p) => {
+        posts.slice(0, 25).forEach((p) => {
+          if ((p.reactionsCount || 0) <= 0) return;
           if (fetchedReactionPostIdsRef.current.has(p.id)) return;
           fetchedReactionPostIdsRef.current.add(p.id);
           getMyPostReaction(p.id, uid)
             .then((rx) => {
               if (!rx) return;
-              setMyReactions((prev) => (prev[p.id] === rx ? prev : { ...prev, [p.id]: rx }));
+              setMyReactions((prev) => {
+                if (prev[p.id] === rx) return prev;
+                const next = { ...prev, [p.id]: rx };
+                saveCachedMyReactions(uid, next);
+                return next;
+              });
             })
             .catch(() => {
               fetchedReactionPostIdsRef.current.delete(p.id);
@@ -498,7 +511,7 @@ export function App() {
       clearInterval(hb);
       document.removeEventListener('visibilitychange', onVis);
       window.removeEventListener('beforeunload', onUnload);
-      updatePresence(false, sessionId, { ...presenceOpts, force: true });
+      updatePresence(false, sessionId, presenceOpts);
       callControllerRef.current?.stopObservingIncoming();
       unsubChats();
       unsubMembers();
@@ -702,6 +715,7 @@ export function App() {
         const copy = { ...prev };
         if (applied) copy[post.id] = applied;
         else delete copy[post.id];
+        saveCachedMyReactions(userProfile.uid, copy);
         return copy;
       });
     } catch {
@@ -710,6 +724,7 @@ export function App() {
         const copy = { ...prev };
         if (prevReaction) copy[post.id] = prevReaction;
         else delete copy[post.id];
+        saveCachedMyReactions(userProfile.uid, copy);
         return copy;
       });
       showFeedToast('Could not update reaction');

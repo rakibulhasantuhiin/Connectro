@@ -78,8 +78,9 @@ class FeedViewModel(
         }
     }
 
-    fun ensureMyReactionLoaded(postId: String) {
+    fun ensureMyReactionLoaded(postId: String, reactionsCount: Long = -1L) {
         if (postId.isBlank() || currentUid.isBlank()) return
+        if (reactionsCount == 0L) return
         if (!fetchedReactionPostIds.add(postId)) return
         viewModelScope.launch {
             val reaction = feedRepo.getMyReaction(postId, currentUid)

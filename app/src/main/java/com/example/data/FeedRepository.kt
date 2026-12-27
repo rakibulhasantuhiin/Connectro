@@ -12,6 +12,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -164,11 +165,17 @@ class FeedRepository(
 
     suspend fun getMyReaction(postId: String, uid: String): PostReactionType? {
         if (postId.isBlank() || uid.isBlank()) return null
-        return try {
-            val snap = db.collection("posts").document(postId)
-                .collection("reactions").document(uid)
-                .get()
-                .await()
+        val ref = db.collection("posts").document(postId)
+            .collection("reactions").document(uid)
+        val cached = try {
+            val snap = ref.get(Source.CACHE).await()
+            if (snap.exists()) return PostReactionType.safeValueOf(snap.getString("type"))
+            false
+        } catch (_: Exception) {
+            false
+        }
+        return if (cached) null else try {
+            val snap = ref.get().await()
             if (!snap.exists()) null else PostReactionType.safeValueOf(snap.getString("type"))
         } catch (_: Exception) {
             null

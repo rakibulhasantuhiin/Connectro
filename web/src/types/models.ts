@@ -436,7 +436,7 @@ export function isActuallyOnline(user?: UserProfile | null, nowMs = Date.now()):
   if (!user || !user.online) return false;
   const hb = tsToMillis(user.lastHeartbeatAt) || tsToMillis(user.lastSeenAt);
   if (!hb) return false;
-  return nowMs - hb <= 270_000;
+  return nowMs - hb <= 750_000;
 }
 
 export function resolveLastSeenMs(user?: UserProfile | null, fallbackRecentMs = 0): number {

@@ -43,7 +43,7 @@ class UserRepository(
 
     companion object {
         const val ADMIN_EMAIL = "rakibulhasantohin@gmail.com"
-        private const val PROFILE_CACHE_TTL_MS = 10L * 60L * 1000L
+        private const val PROFILE_CACHE_TTL_MS = 30L * 60L * 1000L
         private val profileMemoryCache = ConcurrentHashMap<String, Pair<UserProfile, Long>>()
 
         private fun cacheProfile(profile: UserProfile?) {
@@ -235,7 +235,10 @@ class UserRepository(
                 throw error
             }
 
-    suspend fun getUser(uid: String): Result<UserProfile?> = try {
+    suspend fun getUser(uid: String, forceRefresh: Boolean = false): Result<UserProfile?> = try {
+        if (!forceRefresh) {
+            getCachedProfile(uid)?.let { return Result.success(it) }
+        }
         val snap = db.collection("users").document(uid).get().await()
         val profile = if (snap.exists()) {
             snap.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -431,7 +434,7 @@ class UserRepository(
         if (knownBanned) return Result.success(Unit)
         val now = System.currentTimeMillis()
         if (!force && lastPresenceOnlineState == online) {
-            val minGap = if (online) 60_000L else 15_000L
+            val minGap = if (online) 300_000L else 60_000L
             if (now - lastPresenceWriteMs < minGap) {
                 return Result.success(Unit)
             }
@@ -474,7 +477,7 @@ class UserRepository(
     suspend fun touchPresenceIfStale(sessionId: String, knownBanned: Boolean = false) {
         if (knownBanned) return
         val now = System.currentTimeMillis()
-        if (lastPresenceOnlineState == true && now - lastPresenceWriteMs < 90_000L) return
+        if (lastPresenceOnlineState == true && now - lastPresenceWriteMs < 300_000L) return
         try {
             updatePresence(online = true, sessionId = sessionId, knownBanned = false, force = true)
         } catch (_: Exception) {}

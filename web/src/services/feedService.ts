@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   increment,
   limit,
   onSnapshot,
@@ -137,7 +138,7 @@ export function clearPostDraft(uid: string): void {
 export function observePublicPosts(
   onData: (posts: FeedPost[]) => void,
   onError?: (err: Error) => void,
-  limitCount = 40
+  limitCount = 25
 ): Unsubscribe {
   const safeLimit = Math.min(120, Math.max(10, limitCount));
   const q = query(
@@ -275,13 +276,51 @@ export async function deleteFeedPost(postId: string): Promise<void> {
 
 // ---------- Reactions (1 reaction per user, atomic transaction) ----------
 
+function myReactionsStorageKey(uid: string): string {
+  return `connectro_my_reactions_${uid}`;
+}
+
+export function loadCachedMyReactions(uid: string): Record<string, PostReactionType> {
+  if (!uid) return {};
+  try {
+    const raw = localStorage.getItem(myReactionsStorageKey(uid));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    const clean: Record<string, PostReactionType> = {};
+    for (const [postId, type] of Object.entries(parsed)) {
+      const meta = getPostReactionMeta(type);
+      if (meta) clean[postId] = meta.type;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveCachedMyReactions(uid: string, map: Record<string, PostReactionType>): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(myReactionsStorageKey(uid), JSON.stringify(map));
+  } catch {}
+}
+
 export async function getMyPostReaction(
   postId: string,
   uid: string
 ): Promise<PostReactionType | null> {
   if (!postId || !uid) return null;
+  const ref = doc(db, 'posts', postId, 'reactions', uid);
   try {
-    const snap = await getDoc(doc(db, 'posts', postId, 'reactions', uid));
+    const cachedSnap = await getDocFromCache(ref);
+    if (cachedSnap.exists()) {
+      const raw = cachedSnap.data()?.type as string | undefined;
+      return getPostReactionMeta(raw)?.type || null;
+    }
+  } catch {
+    // Cache miss — fall back to server read once
+  }
+  try {
+    const snap = await getDoc(ref);
     if (!snap.exists()) return null;
     const raw = snap.data()?.type as string | undefined;
     return getPostReactionMeta(raw)?.type || null;

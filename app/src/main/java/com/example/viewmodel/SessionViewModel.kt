@@ -195,7 +195,7 @@ class SessionViewModel(
                     sessionId = sessionId,
                     knownBanned = profile?.banned == true
                 )
-                delay(180_000L)
+                delay(600_000L)
             }
         }
     }

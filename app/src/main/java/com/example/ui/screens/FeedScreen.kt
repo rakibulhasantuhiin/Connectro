@@ -422,8 +422,8 @@ fun FeedScreen(
                             ) { post ->
                                 val authorStories = storiesByUser[post.authorUid]
                                 val isPostSaved = savedIds.contains(SavedMessagesRepository.postBookmarkIdFor(post.id))
-                                LaunchedEffect(post.id) {
-                                    feedViewModel.ensureMyReactionLoaded(post.id)
+                                LaunchedEffect(post.id, post.reactionsCount) {
+                                    feedViewModel.ensureMyReactionLoaded(post.id, post.reactionsCount)
                                 }
                                 FeedPostCard(
                                     post = post,

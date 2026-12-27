@@ -253,7 +253,7 @@ data class UserProfile(
     fun isActuallyOnline(nowMillis: Long = System.currentTimeMillis()): Boolean {
         if (!online) return false
         val hb = (lastHeartbeatAt ?: lastSeenAt)?.toDate()?.time ?: return false
-        return (nowMillis - hb) <= 270_000L
+        return (nowMillis - hb) <= 750_000L
     }
 
     fun resolvedLastSeenMs(fallbackRecentMs: Long = 0L): Long {
